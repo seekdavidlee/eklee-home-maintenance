@@ -34,13 +34,13 @@ builder.Services
 	.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 	.AddJwtBearer(options =>
 {
+	options.MapInboundClaims = false;
 	if (!string.IsNullOrWhiteSpace(tenantId) && !string.IsNullOrWhiteSpace(clientId))
 	{
 		options.Authority = $"{instance.TrimEnd('/')}/{tenantId}/v2.0";
-		options.Audience = audience;
 		options.TokenValidationParameters = new TokenValidationParameters
 		{
-			ValidAudience = audience,
+			ValidAudiences = new[] { audience, clientId },
 			ValidateIssuer = true
 		};
 	}
