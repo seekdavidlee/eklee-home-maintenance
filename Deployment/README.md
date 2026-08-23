@@ -38,8 +38,8 @@ run the initializer.
 ## Initialize Azure and Entra
 
 Run the initializer from the repository root after signing in to the intended tenant and
-subscription. It creates the resource group, API app registration, SPA app registration,
-API delegated scope, SPA permission, and local `azd` environment values. It also sets the
+subscription. It creates the resource group, one shared API and SPA app registration,
+its delegated scope, and local `azd` environment values. It also sets the
 signed-in user's Entra object ID as the only permitted user.
 
 The prefix must be 4 to 11 characters, start with a lowercase letter, and contain only
@@ -56,8 +56,7 @@ The command creates or updates these names:
 | Resource | Name |
 | --- | --- |
 | Resource group | `<prefix>-home-maintenance-app` |
-| API registration | `<prefix>-home-maintenance-api` |
-| SPA registration | `<prefix>-home-maintenance-spa` |
+| Shared API and SPA registration | `<prefix>-home-maintenance` |
 | Container App | `<prefix>` |
 | Container Apps environment | `<prefix>-env` |
 | Managed identity | `<prefix>-identity` |
@@ -100,7 +99,7 @@ can set `CONTAINER_IMAGE` before the first `azd provision` and complete both sta
 deployment.
 
 The deployment outputs the Container App URL. Add that URL as the SPA redirect URI in the
-frontend app registration by rerunning the initializer. The default frontend code uses the
+shared app registration by rerunning the initializer. The default frontend code uses the
 browser origin, so this URI must be registered before users sign in to the deployed app:
 
 ```powershell
@@ -118,8 +117,7 @@ Configure these GitHub Actions variables in the `production` environment:
 | Variable | Purpose |
 | --- | --- |
 | `ENTRA_TENANT_ID` | Microsoft Entra tenant ID |
-| `ENTRA_API_CLIENT_ID` | API app registration client ID |
-| `ENTRA_FRONTEND_CLIENT_ID` | SPA app registration client ID |
+| `ENTRA_CLIENT_ID` | Shared API and SPA app registration client ID |
 | `ENTRA_ALLOWED_USER_OBJECT_ID` | Object ID of the permitted user |
 
 The initializer prints the values. Copy them into the GitHub environment before the first

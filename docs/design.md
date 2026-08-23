@@ -279,6 +279,10 @@ All `/api/*` routes require a valid Entra token and pass the single-user allowli
 
 ### 6.3 Configuration (environment variables)
 
+The application uses one Microsoft Entra app registration for both the API and the React
+SPA. That registration owns the `api://<client-id>/access_as_user` delegated scope and the
+SPA redirect URIs, so the API and frontend share the same client ID.
+
 Mirrors the eklee-keyvault variable style:
 
 | Variable                | Purpose                                             |
@@ -288,7 +292,7 @@ Mirrors the eklee-keyvault variable style:
 | `StorageContainerName`  | Blob container name (`maintenance`).                |
 | `AuthenticationMode`    | `mi` in Azure, CLI credential locally.              |
 | `AzureAd__TenantId`     | Entra tenant id.                                    |
-| `AzureAd__ClientId`     | API app registration client id.                     |
+| `AzureAd__ClientId`     | Shared API and SPA app registration client id.      |
 | `AzureAd__Audience`     | `api://<client-id>`.                                |
 | `AllowedUserObjectId`   | The single authorized user's Entra object id.       |
 
@@ -312,7 +316,8 @@ Mirrors the eklee-keyvault variable style:
 
 ### 7.2 Auth and API Calls
 
-- MSAL acquires an access token for `api://<client-id>` and attaches it as a Bearer token.
+- MSAL uses the shared app registration and acquires an access token for
+  `api://<client-id>/access_as_user`, then attaches it as a Bearer token.
 - The Vite dev server proxies `/api` to the local API (`http://localhost:5000`), matching
   the reference project's local workflow.
 - Environment variables: `VITE_AZURE_AD_CLIENT_ID`, `VITE_AZURE_AD_AUTHORITY`,

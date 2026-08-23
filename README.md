@@ -7,6 +7,19 @@ ms.topic: how-to
 
 ## Run Locally
 
+For authenticated local development, initialize the Azure and Entra resources before
+starting either development server:
+
+```powershell
+az login
+.\Deployment\Initialize-Deployment.ps1 -Prefix contoso
+```
+
+The initializer creates or updates one shared API and SPA app registration and configures the
+local redirect URI. Use the values it prints to complete the API user secrets and
+frontend `.env.local` setup in [Configuration](#configuration). The frontend can run in
+preview mode without this step, but sign-in and API access require it.
+
 The application has two development servers:
 
 * A React and Vite frontend at `http://localhost:5173`
@@ -110,9 +123,9 @@ Set these values in `frontend/.env.local`:
 
 | Setting | Required | Purpose |
 | --- | --- | --- |
-| `VITE_AZURE_AD_CLIENT_ID` | Yes for sign-in | Frontend app registration client ID |
+| `VITE_AZURE_AD_CLIENT_ID` | Yes for sign-in | Shared API and frontend app registration client ID |
 | `VITE_AZURE_AD_AUTHORITY` | Yes for sign-in | Entra authority, such as `https://login.microsoftonline.com/<tenant-id>` |
-| `VITE_AZURE_AD_API_SCOPE` | Yes for API calls | API delegated permission, such as `api://<api-application-client-id>/access_as_user` |
+| `VITE_AZURE_AD_API_SCOPE` | Yes for API calls | Delegated permission on the shared app registration, such as `api://<application-client-id>/access_as_user` |
 | `VITE_AZURE_AD_REDIRECT_URI` | No | Redirect URI; defaults to the frontend's current URL |
 | `VITE_API_PROXY_TARGET` | No | Vite API proxy target; defaults to `http://localhost:5219` |
 

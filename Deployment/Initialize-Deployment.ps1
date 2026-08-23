@@ -37,12 +37,21 @@ function Invoke-MicrosoftGraph {
     )
 
     $arguments = @('rest', '--method', $Method, '--uri', $Uri, '--output', 'json')
+    $bodyPath = $null
     if ($null -ne $Body) {
-        $arguments += @('--headers', 'Content-Type=application/json', '--body', ($Body | ConvertTo-Json -Depth 20 -Compress))
+        $bodyPath = Join-Path ([System.IO.Path]::GetTempPath()) "home-maintenance-graph-$([guid]::NewGuid()).json"
+        [System.IO.File]::WriteAllText($bodyPath, ($Body | ConvertTo-Json -Depth 20 -Compress), [System.Text.UTF8Encoding]::new($false))
+        $arguments += @('--headers', 'Content-Type=application/json', '--body', "@$bodyPath")
     }
 
-    $output = Invoke-AzureCli -Arguments $arguments
-    return ($output | ConvertFrom-Json)
+    try {
+        return (Invoke-AzureCli -Arguments $arguments | ConvertFrom-Json)
+    }
+    finally {
+        if ($bodyPath -and (Test-Path -LiteralPath $bodyPath)) {
+            Remove-Item -LiteralPath $bodyPath -Force
+        }
+    }
 }
 
 function Get-ApplicationByDisplayName {
@@ -112,32 +121,25 @@ if ([string]::IsNullOrWhiteSpace($allowedUserObjectId)) {
 }
 
 $resourceGroupName = "${Prefix}-home-maintenance-app"
-$apiDisplayName = "${Prefix}-home-maintenance-api"
-$frontendDisplayName = "${Prefix}-home-maintenance-spa"
+$applicationDisplayName = "${Prefix}-home-maintenance"
 $localRedirectUri = 'http://localhost:5173'
 
 Invoke-AzureCli -Arguments @('group', 'create', '--name', $resourceGroupName, '--location', $Location, '--output', 'none') | Out-Null
 Write-Host "Created or updated resource group '$resourceGroupName'."
 
-$apiApplication = Get-OrCreateApplication -DisplayName $apiDisplayName -CreateBody @{
-    displayName = $apiDisplayName
-    signInAudience = 'AzureADMyOrg'
-}
-
-$frontendApplication = Get-OrCreateApplication -DisplayName $frontendDisplayName -CreateBody @{
-    displayName = $frontendDisplayName
+$application = Get-OrCreateApplication -DisplayName $applicationDisplayName -CreateBody @{
+    displayName = $applicationDisplayName
     signInAudience = 'AzureADMyOrg'
     spa = @{ redirectUris = @($localRedirectUri) }
 }
 
-$apiApplication = Invoke-MicrosoftGraph -Method GET -Uri "https://graph.microsoft.com/v1.0/applications/$($apiApplication.id)"
-$frontendApplication = Invoke-MicrosoftGraph -Method GET -Uri "https://graph.microsoft.com/v1.0/applications/$($frontendApplication.id)"
+$application = Invoke-MicrosoftGraph -Method GET -Uri "https://graph.microsoft.com/v1.0/applications/$($application.id)"
 
-$existingScope = @($apiApplication.api.oauth2PermissionScopes | Where-Object { $_.value -eq 'access_as_user' }) | Select-Object -First 1
+$existingScope = @($application.api.oauth2PermissionScopes | Where-Object { $_.value -eq 'access_as_user' }) | Select-Object -First 1
 $scopeId = if ($null -eq $existingScope) { [guid]::NewGuid().ToString() } else { $existingScope.id }
 
-Invoke-MicrosoftGraph -Method PATCH -Uri "https://graph.microsoft.com/v1.0/applications/$($apiApplication.id)" -Body @{
-    identifierUris = @("api://$($apiApplication.appId)")
+Invoke-MicrosoftGraph -Method PATCH -Uri "https://graph.microsoft.com/v1.0/applications/$($application.id)" -Body @{
+    identifierUris = @("api://$($application.appId)")
     api = @{
         requestedAccessTokenVersion = 2
         oauth2PermissionScopes = @(@{
@@ -150,27 +152,17 @@ Invoke-MicrosoftGraph -Method PATCH -Uri "https://graph.microsoft.com/v1.0/appli
             userConsentDisplayName = 'Access Home Maintenance'
             value = 'access_as_user'
         })
-        preAuthorizedApplications = @(@{
-            appId = $frontendApplication.appId
-            delegatedPermissionIds = @($scopeId)
-        })
     }
+    spa = @{ redirectUris = @($localRedirectUri) }
 } | Out-Null
 
-$redirectUris = @($frontendApplication.spa.redirectUris) + $localRedirectUri
+$redirectUris = @($application.spa.redirectUris) + $localRedirectUri
 if ($FrontendRedirectUri) {
     $redirectUris += $FrontendRedirectUri.TrimEnd('/')
 }
 
-Invoke-MicrosoftGraph -Method PATCH -Uri "https://graph.microsoft.com/v1.0/applications/$($frontendApplication.id)" -Body @{
+Invoke-MicrosoftGraph -Method PATCH -Uri "https://graph.microsoft.com/v1.0/applications/$($application.id)" -Body @{
     spa = @{ redirectUris = @($redirectUris | Sort-Object -Unique) }
-    requiredResourceAccess = @(@{
-        resourceAppId = $apiApplication.appId
-        resourceAccess = @(@{
-            id = $scopeId
-            type = 'Scope'
-        })
-    })
 } | Out-Null
 
 $environmentCreated = $false
@@ -192,8 +184,7 @@ $environmentValues = [ordered]@{
     AZURE_LOCATION = $Location
     APP_NAME = $Prefix
     ENTRA_TENANT_ID = $account.tenantId
-    ENTRA_API_CLIENT_ID = $apiApplication.appId
-    ENTRA_FRONTEND_CLIENT_ID = $frontendApplication.appId
+    ENTRA_CLIENT_ID = $application.appId
     ENTRA_ALLOWED_USER_OBJECT_ID = $allowedUserObjectId.Trim()
 }
 
@@ -204,8 +195,7 @@ foreach ($environmentValue in $environmentValues.GetEnumerator()) {
 Write-Host ''
 Write-Host 'Deployment initialization completed.'
 Write-Host "Resource group: $resourceGroupName"
-Write-Host "API app registration client ID: $($apiApplication.appId)"
-Write-Host "SPA app registration client ID: $($frontendApplication.appId)"
+Write-Host "Entra app registration client ID: $($application.appId)"
 Write-Host 'Set the ENTRA_* values printed above as GitHub Actions production-environment variables before publishing an image.'
 if (-not $FrontendRedirectUri) {
     Write-Host 'After the Container App exists, rerun this script with -FrontendRedirectUri <container-app-url> to allow browser sign-in there.'

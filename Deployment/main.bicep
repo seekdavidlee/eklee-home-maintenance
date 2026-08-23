@@ -18,17 +18,14 @@ param containerImage string = ''
 @description('Microsoft Entra tenant ID used by the API and frontend.')
 param tenantId string
 
-@description('Client ID of the API app registration.')
-param apiClientId string
-
-@description('Client ID of the frontend SPA app registration.')
-param frontendClientId string
+@description('Client ID of the shared API and frontend app registration.')
+param clientId string
 
 @description('Object ID of the only user allowed to access the API.')
 param allowedUserObjectId string
 
-@description('Optional API audience. Defaults to the API app registration scope identifier.')
-param apiAudience string = 'api://${apiClientId}'
+@description('Optional API audience. Defaults to the shared app registration scope identifier.')
+param apiAudience string = 'api://${clientId}'
 
 @description('Container Apps CPU allocation.')
 param containerCpu string = '0.5'
@@ -53,7 +50,7 @@ var logAnalyticsName = '${appName}-logs'
 var environmentName = '${appName}-env'
 var containerAppName = appName
 var frontendAuthority = '${environment().authentication.loginEndpoint}/${tenantId}'
-var frontendApiScope = 'api://${apiClientId}/access_as_user'
+var frontendApiScope = 'api://${clientId}/access_as_user'
 var deployContainerApp = !empty(containerImage)
 
 resource storageAccount 'Microsoft.Storage/storageAccounts@2023-05-01' = {
@@ -190,7 +187,7 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = if (deployConta
             }
             {
               name: 'AzureAd__ClientId'
-              value: apiClientId
+              value: clientId
             }
             {
               name: 'AzureAd__Audience'
@@ -235,5 +232,5 @@ output containerAppUrl string = empty(containerAppFqdn)
 output storageAccountName string = storageAccount.name
 output managedIdentityClientId string = maintenanceIdentity.properties.clientId
 output frontendBuildAuthority string = frontendAuthority
-output frontendBuildClientId string = frontendClientId
+output frontendBuildClientId string = clientId
 output frontendBuildApiScope string = frontendApiScope
