@@ -22,7 +22,8 @@ managed identity through `DefaultAzureCredential`.
 ## Prerequisites
 
 * An Azure subscription and resource group
-* Azure CLI with the Container Apps extension
+* Azure Developer CLI (`azd`)
+* Azure CLI signed in with the subscription owner account
 * A public GitHub Container Registry image, or a repository that makes its package public
 * Two Microsoft Entra app registrations:
   * An API registration exposing `api://<api-client-id>/access_as_user`
@@ -30,21 +31,40 @@ managed identity through `DefaultAzureCredential`.
     delegated permission to the API scope
 * The Entra object ID of the only permitted user
 
-Create the resource group before deployment:
+The signed-in Azure identity must be able to create the Container App identity and assign
+the `Storage Blob Data Contributor` role to it. Subscription Owner satisfies this
+requirement. GitHub Actions does not deploy Azure infrastructure and must not be granted
+permission to create role assignments.
+
+## Local infrastructure deployment
+
+GitHub Actions publishes the image first. Use its immutable commit-SHA tag when provisioning
+or updating the Container App locally.
 
 ```powershell
-az group create --name <resource-group> --location eastus
+azd auth login
+azd env new production --subscription <subscription-id> --location eastus
+azd env set AZURE_RESOURCE_GROUP <resource-group>
+azd env set APP_NAME home-maintenance
+azd env set CONTAINER_IMAGE ghcr.io/<github-owner>/<repository>:<commit-sha>
+azd env set ENTRA_TENANT_ID <tenant-id>
+azd env set ENTRA_API_CLIENT_ID <api-client-id>
+azd env set ENTRA_FRONTEND_CLIENT_ID <frontend-client-id>
+azd env set ENTRA_ALLOWED_USER_OBJECT_ID <allowed-user-object-id>
+azd provision
 ```
 
-## Manual deployment
+`azd provision` creates or updates all resources defined in `Deployment/main.bicep`,
+including the user-assigned managed identity, its attachment to the Container App, and its
+Storage Blob Data Contributor role assignment. The local `azd` environment is stored under
+`.azure/` and is not committed.
 
-Copy the parameter example, replace every placeholder, and deploy it:
+To deploy a later image, publish it through GitHub Actions, set `CONTAINER_IMAGE` to the new
+immutable tag, then run `azd provision` again:
 
 ```powershell
-Copy-Item .\Deployment\main.bicepparam.example .\Deployment\main.bicepparam
-az deployment group create `
-  --resource-group <resource-group> `
-  --parameters .\Deployment\main.bicepparam
+azd env set CONTAINER_IMAGE ghcr.io/<github-owner>/<repository>:<commit-sha>
+azd provision
 ```
 
 The deployment outputs the Container App URL. Add that URL as the SPA redirect URI in the
@@ -52,33 +72,23 @@ frontend app registration, then run the deployment again if the frontend build n
 fixed redirect URI. The default frontend code uses the browser origin, so a fixed redirect
 URI is not required for the standard single-domain deployment.
 
-## GitHub Actions deployment
+## GitHub Actions image publication
 
-The workflow at `.github/workflows/build-and-deploy.yml` builds the multi-stage `Dockerfile`,
-pushes immutable and `latest` tags to GHCR, and deploys the immutable commit tag.
+The workflow at `.github/workflows/build-and-deploy.yml` builds the multi-stage `Dockerfile`
+and pushes immutable commit-SHA and `latest` tags to GHCR. It does not sign in to Azure,
+run Bicep, create a managed identity, or assign Azure RBAC roles.
 
 Configure these GitHub Actions variables in the `production` environment:
 
 | Variable | Purpose |
 | --- | --- |
-| `AZURE_RESOURCE_GROUP` | Target resource group |
-| `AZURE_APP_NAME` | Optional Container App name; defaults to `home-maintenance` |
 | `ENTRA_TENANT_ID` | Microsoft Entra tenant ID |
 | `ENTRA_API_CLIENT_ID` | API app registration client ID |
 | `ENTRA_FRONTEND_CLIENT_ID` | SPA app registration client ID |
 | `ENTRA_ALLOWED_USER_OBJECT_ID` | Object ID of the permitted user |
 
-Configure these GitHub Actions secrets:
-
-| Secret | Purpose |
-| --- | --- |
-| `AZURE_DEPLOYMENT_CLIENT_ID` | Client ID of the Azure federated deployment identity |
-| `AZURE_TENANT_ID` | Azure tenant ID |
-| `AZURE_SUBSCRIPTION_ID` | Azure subscription ID |
-
-The Azure deployment identity needs permission to deploy resources in the target resource
-group. The GitHub repository's package must be public for Container Apps to pull the image
-without a registry credential.
+The GitHub repository's package must be public for Container Apps to pull the image without
+a registry credential.
 
 ## Entra configuration
 

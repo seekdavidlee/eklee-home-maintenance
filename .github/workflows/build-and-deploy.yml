@@ -1,4 +1,4 @@
-name: Build and deploy
+name: Build and publish image
 
 on:
   push:
@@ -9,7 +9,6 @@ on:
 permissions:
   contents: read
   packages: write
-  id-token: write
 
 env:
   IMAGE_NAME: ghcr.io/${{ github.repository }}
@@ -41,36 +40,3 @@ jobs:
             VITE_AZURE_AD_CLIENT_ID=${{ vars.ENTRA_FRONTEND_CLIENT_ID }}
             VITE_AZURE_AD_AUTHORITY=https://login.microsoftonline.com/${{ vars.ENTRA_TENANT_ID }}
             VITE_AZURE_AD_API_SCOPE=api://${{ vars.ENTRA_API_CLIENT_ID }}/access_as_user
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment: production
-    env:
-      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
-      APP_NAME: ${{ vars.AZURE_APP_NAME || 'home-maintenance' }}
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-
-      - name: Log in to Azure
-        uses: azure/login@v2
-        with:
-          client-id: ${{ secrets.AZURE_DEPLOYMENT_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      - name: Deploy infrastructure and application
-        uses: azure/cli@v2
-        with:
-          inlineScript: |
-            az deployment group create \
-              --resource-group "${{ env.RESOURCE_GROUP }}" \
-              --template-file Deployment/main.bicep \
-              --parameters \
-                appName="${{ env.APP_NAME }}" \
-                containerImage="${{ env.IMAGE_NAME }}:${{ github.sha }}" \
-                tenantId="${{ vars.ENTRA_TENANT_ID }}" \
-                apiClientId="${{ vars.ENTRA_API_CLIENT_ID }}" \
-                frontendClientId="${{ vars.ENTRA_FRONTEND_CLIENT_ID }}" \
-                allowedUserObjectId="${{ vars.ENTRA_ALLOWED_USER_OBJECT_ID }}"

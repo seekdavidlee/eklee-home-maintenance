@@ -142,7 +142,7 @@ dotnet build .\HomeMaintenance.Api\HomeMaintenance.Api.csproj
 
 ## Deploy to Azure
 
-The production deployment provisions Azure Container Apps, Blob Storage, a user-assigned
-managed identity, and Log Analytics. It builds the SPA and API into one image and publishes
-that image to GitHub Container Registry. See the [deployment guide](Deployment/README.md)
-for manual Azure CLI deployment and GitHub Actions configuration.
+GitHub Actions builds the SPA and API into one image and publishes it to GitHub Container
+Registry. The subscription owner then provisions Azure Container Apps, Blob Storage, the
+user-assigned managed identity, and Log Analytics locally through `azd`. See the
+[deployment guide](Deployment/README.md) for the required local `azd` workflow and inputs.

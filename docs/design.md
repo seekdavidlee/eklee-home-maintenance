@@ -325,13 +325,10 @@ Following the eklee-keyvault `Deployment/` conventions.
 ### 8.1 Deployment Folder
 
 ```text
+azure.yaml                         // azd configuration for local infrastructure provisioning
 Deployment/
-  main.bicep                    // storage, key vault, container apps env, managed identity, log analytics
-  networking.bicep              // optional VNET, private endpoints, NSGs, private DNS
-  azd.bicep / azd-resources.bicep
-  azd.parameters.json
-  assign-mi-rbac.ps1            // assigns RBAC roles to managed identity post-deploy
-  setup-gh-deploy.ps1           // deployment service principal + GitHub env vars
+  main.bicep                    // storage, container apps env, managed identity, RBAC, log analytics
+  main.bicepparam               // maps local azd environment variables to Bicep parameters
   README.md
 ```
 
@@ -347,24 +344,34 @@ Deployment/
 | Log Analytics Workspace            | Logging and monitoring.                                  |
 | (Optional) VNET + Private Endpoints | Private networking mode for Storage/Key Vault.          |
 
-### 8.3 RBAC (assigned via script, not Bicep)
+### 8.3 RBAC and Managed Identity
 
-Matching the reference project's rationale (control over timing, avoid role-propagation
-delays):
+The Bicep deployment creates a user-assigned managed identity, attaches it to the Container
+App, and assigns it the following role:
 
 - **Storage Blob Data Contributor** — managed identity reads/writes maintenance blobs.
-- **Key Vault Secrets User** — managed identity reads secrets.
-- **AcrPull** — managed identity pulls the container image (if using ACR).
 
-### 8.4 CI/CD (GitHub Actions)
+Creating the role assignment requires `Microsoft.Authorization/roleAssignments/write` at
+the storage account scope. The subscription owner performs this operation locally through
+`azd provision` using their Azure CLI sign-in. No storage account key or connection string
+is used.
 
-- `deploy-infra.yml` — deploys Bicep infrastructure (manual/workflow dispatch).
-- `cicd.yml` — builds the single container image (SPA + API) and deploys to the Container
-  App on push.
-- Setup scripts (`setup-gh-deploy.ps1`, `setup-app-registration.ps1`) configure the
-  deployment identity and Entra app registration and populate the required GitHub
-  environment variables (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`,
-  `RESOURCE_GROUP`, `VITE_AZURE_AD_*`).
+### 8.4 Build and Deployment Responsibilities
+
+The deployment process intentionally separates image publication from Azure infrastructure
+provisioning:
+
+- `.github/workflows/build-and-deploy.yml` builds the single SPA and API container image
+  and pushes immutable commit-SHA and `latest` tags to GHCR. It has no Azure credentials or
+  federated identity permission.
+- The subscription owner runs `azd provision` locally. The local `azd` environment supplies
+  the GHCR commit-SHA image tag and Entra parameters to `Deployment/main.bicep`.
+- Each local provisioning run creates or updates the Container App configuration together
+  with its user-assigned managed identity and Storage Blob Data Contributor assignment.
+
+This boundary is deliberate: the GitHub federated credential lacks permission to create the
+managed identity role assignment, while the owner account has the authority required to make
+that deployment safely.
 
 ## 9. Security Considerations
 

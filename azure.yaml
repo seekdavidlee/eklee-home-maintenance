@@ -1,0 +1,7 @@
+name: home-maintenance
+resourceGroup: ${AZURE_RESOURCE_GROUP}
+
+infra:
+  provider: bicep
+  path: Deployment
+  module: main

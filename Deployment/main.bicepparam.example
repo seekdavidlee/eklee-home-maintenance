@@ -1,9 +1,0 @@
-using './main.bicep'
-
-param appName = 'home-maintenance'
-param location = 'eastus'
-param containerImage = 'ghcr.io/your-github-owner/home-maintenance:latest'
-param tenantId = '00000000-0000-0000-0000-000000000000'
-param apiClientId = '00000000-0000-0000-0000-000000000000'
-param frontendClientId = '00000000-0000-0000-0000-000000000000'
-param allowedUserObjectId = '00000000-0000-0000-0000-000000000000'
