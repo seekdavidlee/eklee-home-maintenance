@@ -98,7 +98,7 @@ function SignInScreen({ onSignIn }: { onSignIn: () => Promise<void> }) {
   return (
     <main className="auth-screen">
       <div className="auth-mark"><House size={24} strokeWidth={1.8} /></div>
-      <p className="eyebrow">HEARTHLINE</p>
+      <p className="eyebrow">HOME MAINTENANCE</p>
       <h1>Keep the small things<br /><em>in order.</em></h1>
       <p className="auth-copy">A quiet place for the recurring work that keeps your home feeling like home.</p>
       <Button appearance="primary" size="large" icon={<ArrowLeft size={17} className="flip-horizontal" />} onClick={() => void onSignIn()}>
@@ -200,7 +200,7 @@ function MaintenanceApp({ accessToken, account, onSignOut, preview = false }: { 
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <div className="brand"><span className="brand-icon"><House size={19} /></span><span>hearthline</span></div>
+        <div className="brand"><span className="brand-icon"><House size={19} /></span><span>Home Maintenance</span></div>
         <div className="sidebar-rule" />
         <p className="nav-label">Your home</p>
         <nav>
@@ -214,7 +214,7 @@ function MaintenanceApp({ accessToken, account, onSignOut, preview = false }: { 
       </aside>
       <main className="main-content">
         <header className="topbar">
-          <div className="mobile-brand"><span className="brand-icon"><House size={17} /></span>hearthline</div>
+          <div className="mobile-brand"><span className="brand-icon"><House size={17} /></span>Home Maintenance</div>
           <div className="topbar-actions">
             {preview && <span className="preview-pill">Preview mode</span>}
             <button className="icon-button" title="Help"><CircleHelp size={19} /></button>
@@ -323,7 +323,7 @@ function TaskDetail({ task, preview, accessToken, onClose, onDone, onDelete }: {
 }
 
 function SettingsView() {
-  return <section className="settings-view"><p className="eyebrow">PREFERENCES</p><h1>Make it feel like yours.</h1><p className="lede">A few thoughtful defaults keep Hearthline out of the way.</p><div className="settings-list"><div className="settings-row"><div><strong>Due soon window</strong><p>Show a task as due soon before its actual due date.</p></div><span className="setting-value">7 days</span></div><div className="settings-row"><div><strong>Time zone</strong><p>Dates are displayed in your local time.</p></div><span className="setting-value">Local time</span></div><div className="settings-row"><div><strong>Account</strong><p>Your maintenance data belongs only to your signed-in account.</p></div><span className="setting-value">Private</span></div></div></section>;
+  return <section className="settings-view"><p className="eyebrow">PREFERENCES</p><h1>Make it feel like yours.</h1><p className="lede">A few thoughtful defaults keep Home Maintenance out of the way.</p><div className="settings-list"><div className="settings-row"><div><strong>Due soon window</strong><p>Show a task as due soon before its actual due date.</p></div><span className="setting-value">7 days</span></div><div className="settings-row"><div><strong>Time zone</strong><p>Dates are displayed in your local time.</p></div><span className="setting-value">Local time</span></div><div className="settings-row"><div><strong>Account</strong><p>Your maintenance data belongs only to your signed-in account.</p></div><span className="setting-value">Private</span></div></div></section>;
 }
 
 function formatDate(value?: string | null) {
