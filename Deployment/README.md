@@ -25,16 +25,47 @@ managed identity through `DefaultAzureCredential`.
 * Azure Developer CLI (`azd`)
 * Azure CLI signed in with the subscription owner account
 * A public GitHub Container Registry image, or a repository that makes its package public
-* Two Microsoft Entra app registrations:
-  * An API registration exposing `api://<api-client-id>/access_as_user`
-  * A SPA registration configured with the deployed HTTPS URL as a redirect URI and a
-    delegated permission to the API scope
-* The Entra object ID of the only permitted user
 
 The signed-in Azure identity must be able to create the Container App identity and assign
 the `Storage Blob Data Contributor` role to it. Subscription Owner satisfies this
 requirement. GitHub Actions does not deploy Azure infrastructure and must not be granted
 permission to create role assignments.
+
+The signed-in Entra user must also be allowed to create app registrations. In tenants that
+restrict registration creation, use an Application Administrator or ask an administrator to
+run the initializer.
+
+## Initialize Azure and Entra
+
+Run the initializer from the repository root after signing in to the intended tenant and
+subscription. It creates the resource group, API app registration, SPA app registration,
+API delegated scope, SPA permission, and local `azd` environment values. It also sets the
+signed-in user's Entra object ID as the only permitted user.
+
+The prefix must be 4 to 11 characters, start with a lowercase letter, and contain only
+lowercase letters, digits, and hyphens. The 11-character limit leaves room for the unique
+suffix in the Azure Storage account name.
+
+```powershell
+az login
+.\Deployment\Initialize-Deployment.ps1 -Prefix contoso
+```
+
+The command creates or updates these names:
+
+| Resource | Name |
+| --- | --- |
+| Resource group | `<prefix>-home-maintenance-app` |
+| API registration | `<prefix>-home-maintenance-api` |
+| SPA registration | `<prefix>-home-maintenance-spa` |
+| Container App | `<prefix>` |
+| Container Apps environment | `<prefix>-env` |
+| Managed identity | `<prefix>-identity` |
+| Log Analytics workspace | `<prefix>-logs` |
+| Storage account | `<prefix-without-hyphens><unique-suffix>` |
+
+The script is safe to rerun. Pass `-SubscriptionId <subscription-id>` to select a different
+subscription or `-Location <azure-region>` to use a location other than `eastus`.
 
 ## Local infrastructure deployment
 
@@ -45,14 +76,6 @@ created when a later provisioning run receives a GitHub-published image.
 ### Provision shared infrastructure
 
 ```powershell
-azd auth login
-azd env new production --subscription <subscription-id> --location eastus
-azd env set AZURE_RESOURCE_GROUP <resource-group>
-azd env set APP_NAME home-maintenance
-azd env set ENTRA_TENANT_ID <tenant-id>
-azd env set ENTRA_API_CLIENT_ID <api-client-id>
-azd env set ENTRA_FRONTEND_CLIENT_ID <frontend-client-id>
-azd env set ENTRA_ALLOWED_USER_OBJECT_ID <allowed-user-object-id>
 azd provision
 ```
 
@@ -77,9 +100,12 @@ can set `CONTAINER_IMAGE` before the first `azd provision` and complete both sta
 deployment.
 
 The deployment outputs the Container App URL. Add that URL as the SPA redirect URI in the
-frontend app registration, then run the deployment again if the frontend build needs a
-fixed redirect URI. The default frontend code uses the browser origin, so a fixed redirect
-URI is not required for the standard single-domain deployment.
+frontend app registration by rerunning the initializer. The default frontend code uses the
+browser origin, so this URI must be registered before users sign in to the deployed app:
+
+```powershell
+.\Deployment\Initialize-Deployment.ps1 -Prefix contoso -FrontendRedirectUri https://<container-app-url>
+```
 
 ## GitHub Actions image publication
 
@@ -95,6 +121,10 @@ Configure these GitHub Actions variables in the `production` environment:
 | `ENTRA_API_CLIENT_ID` | API app registration client ID |
 | `ENTRA_FRONTEND_CLIENT_ID` | SPA app registration client ID |
 | `ENTRA_ALLOWED_USER_OBJECT_ID` | Object ID of the permitted user |
+
+The initializer prints the values. Copy them into the GitHub environment before the first
+image publication. This remains a separate step because the local Azure sign-in does not
+grant access to your GitHub repository.
 
 The GitHub repository's package must be public for Container Apps to pull the image without
 a registry credential.

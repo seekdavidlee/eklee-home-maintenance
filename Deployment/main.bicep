@@ -4,7 +4,7 @@ targetScope = 'resourceGroup'
 param location string = resourceGroup().location
 
 @description('Base name for the Container App and supporting resources.')
-@minLength(3)
+@minLength(4)
 @maxLength(20)
 param appName string = 'home-maintenance'
 
@@ -44,7 +44,8 @@ param minReplicas int = 0
 @minValue(1)
 param maxReplicas int = 1
 
-var derivedStorageAccountName = 'hm${uniqueString(resourceGroup().id)}'
+var storageAccountPrefix = take(replace(toLower(appName), '-', ''), 11)
+var derivedStorageAccountName = '${storageAccountPrefix}${uniqueString(resourceGroup().id)}'
 var effectiveStorageAccountName = empty(storageAccountName) ? derivedStorageAccountName : toLower(storageAccountName)
 var containerName = 'maintenance'
 var identityName = '${appName}-identity'

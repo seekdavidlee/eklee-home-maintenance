@@ -144,5 +144,6 @@ dotnet build .\HomeMaintenance.Api\HomeMaintenance.Api.csproj
 
 GitHub Actions builds the SPA and API into one image and publishes it to GitHub Container
 Registry. The subscription owner then provisions Azure Container Apps, Blob Storage, the
-user-assigned managed identity, and Log Analytics locally through `azd`. See the
-[deployment guide](Deployment/README.md) for the required local `azd` workflow and inputs.
+user-assigned managed identity, and Log Analytics locally through `azd`. Start with the
+prefix-driven Azure and Entra initializer, then follow the image publication and `azd`
+provisioning steps in the [deployment guide](Deployment/README.md).
