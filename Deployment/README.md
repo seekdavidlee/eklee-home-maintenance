@@ -10,7 +10,7 @@ ms.topic: how-to
 
 The deployment provisions the application resources in one Azure resource group:
 
-* Azure Container App with external HTTPS ingress and scale-to-zero
+* Azure Container App with external HTTPS ingress and scale-to-zero when an image is supplied
 * Azure Container Apps environment backed by Log Analytics
 * Azure Storage account and the `maintenance` blob container
 * User-assigned managed identity with `Storage Blob Data Contributor`
@@ -38,15 +38,17 @@ permission to create role assignments.
 
 ## Local infrastructure deployment
 
-GitHub Actions publishes the image first. Use its immutable commit-SHA tag when provisioning
-or updating the Container App locally.
+The first `azd provision` run does not need an application image. It creates the shared
+infrastructure and the owner-required managed identity role assignment. The Container App is
+created when a later provisioning run receives a GitHub-published image.
+
+### Provision shared infrastructure
 
 ```powershell
 azd auth login
 azd env new production --subscription <subscription-id> --location eastus
 azd env set AZURE_RESOURCE_GROUP <resource-group>
 azd env set APP_NAME home-maintenance
-azd env set CONTAINER_IMAGE ghcr.io/<github-owner>/<repository>:<commit-sha>
 azd env set ENTRA_TENANT_ID <tenant-id>
 azd env set ENTRA_API_CLIENT_ID <api-client-id>
 azd env set ENTRA_FRONTEND_CLIENT_ID <frontend-client-id>
@@ -54,18 +56,25 @@ azd env set ENTRA_ALLOWED_USER_OBJECT_ID <allowed-user-object-id>
 azd provision
 ```
 
-`azd provision` creates or updates all resources defined in `Deployment/main.bicep`,
-including the user-assigned managed identity, its attachment to the Container App, and its
-Storage Blob Data Contributor role assignment. The local `azd` environment is stored under
-`.azure/` and is not committed.
+Without `CONTAINER_IMAGE`, `azd provision` creates the Storage account, blob container,
+Log Analytics workspace, Container Apps environment, user-assigned managed identity, and
+Storage Blob Data Contributor role assignment. It deliberately does not create a Container
+App. The local `azd` environment is stored under `.azure/` and is not committed.
 
-To deploy a later image, publish it through GitHub Actions, set `CONTAINER_IMAGE` to the new
-immutable tag, then run `azd provision` again:
+### Create or update the Container App
+
+After GitHub Actions publishes an image, set `CONTAINER_IMAGE` to its immutable commit-SHA
+tag and run `azd provision` again:
 
 ```powershell
 azd env set CONTAINER_IMAGE ghcr.io/<github-owner>/<repository>:<commit-sha>
 azd provision
 ```
+
+This run creates the Container App, attaches the managed identity, and deploys the specified
+image. Subsequent image releases use the same two commands. If an image already exists, you
+can set `CONTAINER_IMAGE` before the first `azd provision` and complete both stages in one
+deployment.
 
 The deployment outputs the Container App URL. Add that URL as the SPA redirect URI in the
 frontend app registration, then run the deployment again if the frontend build needs a

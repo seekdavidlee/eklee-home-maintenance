@@ -12,8 +12,8 @@ param appName string = 'home-maintenance'
 @maxLength(24)
 param storageAccountName string = ''
 
-@description('Public GHCR image, for example ghcr.io/owner/home-maintenance:latest.')
-param containerImage string
+@description('Public GHCR image, for example ghcr.io/owner/home-maintenance:latest. Leave empty to provision shared infrastructure only.')
+param containerImage string = ''
 
 @description('Microsoft Entra tenant ID used by the API and frontend.')
 param tenantId string
@@ -53,6 +53,7 @@ var environmentName = '${appName}-env'
 var containerAppName = appName
 var frontendAuthority = '${environment().authentication.loginEndpoint}/${tenantId}'
 var frontendApiScope = 'api://${apiClientId}/access_as_user'
+var deployContainerApp = !empty(containerImage)
 
 resource storageAccount 'Microsoft.Storage/storageAccounts@2023-05-01' = {
   name: effectiveStorageAccountName
@@ -130,7 +131,7 @@ resource containerAppEnvironment 'Microsoft.App/managedEnvironments@2024-03-01' 
   }
 }
 
-resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
+resource containerApp 'Microsoft.App/containerApps@2024-03-01' = if (deployContainerApp) {
   name: containerAppName
   location: location
   identity: {
@@ -225,7 +226,11 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
   ]
 }
 
-output containerAppUrl string = 'https://${containerApp.properties.configuration.ingress.fqdn}'
+var containerAppFqdn = containerApp.?properties.?configuration.?ingress.?fqdn ?? ''
+
+output containerAppUrl string = empty(containerAppFqdn)
+  ? ''
+  : 'https://${containerAppFqdn}'
 output storageAccountName string = storageAccount.name
 output managedIdentityClientId string = maintenanceIdentity.properties.clientId
 output frontendBuildAuthority string = frontendAuthority

@@ -340,21 +340,22 @@ Deployment/
 | Azure Key Vault                   | Any secrets/config (RBAC authorization model).           |
 | User-Assigned Managed Identity    | Passwordless access to Storage and Key Vault.            |
 | Container Apps Environment         | Serverless host for the single-container app.            |
-| Container App                     | Runs SPA + API image, scale-to-zero, external ingress.   |
+| Container App                     | Runs the SPA and API image after an image reference is supplied. |
 | Log Analytics Workspace            | Logging and monitoring.                                  |
 | (Optional) VNET + Private Endpoints | Private networking mode for Storage/Key Vault.          |
 
 ### 8.3 RBAC and Managed Identity
 
-The Bicep deployment creates a user-assigned managed identity, attaches it to the Container
-App, and assigns it the following role:
+The first Bicep deployment creates a user-assigned managed identity and assigns it the
+following role:
 
 - **Storage Blob Data Contributor** — managed identity reads/writes maintenance blobs.
 
 Creating the role assignment requires `Microsoft.Authorization/roleAssignments/write` at
 the storage account scope. The subscription owner performs this operation locally through
 `azd provision` using their Azure CLI sign-in. No storage account key or connection string
-is used.
+is used. When a GitHub image reference is supplied in a later provisioning run, Bicep creates
+the Container App and attaches this identity to it.
 
 ### 8.4 Build and Deployment Responsibilities
 
@@ -364,10 +365,11 @@ provisioning:
 - `.github/workflows/build-and-deploy.yml` builds the single SPA and API container image
   and pushes immutable commit-SHA and `latest` tags to GHCR. It has no Azure credentials or
   federated identity permission.
-- The subscription owner runs `azd provision` locally. The local `azd` environment supplies
-  the GHCR commit-SHA image tag and Entra parameters to `Deployment/main.bicep`.
-- Each local provisioning run creates or updates the Container App configuration together
-  with its user-assigned managed identity and Storage Blob Data Contributor assignment.
+- The subscription owner can run `azd provision` without an image reference to create the
+  shared infrastructure, managed identity, and Storage Blob Data Contributor assignment.
+- After the GitHub image is available, the owner sets the GHCR commit-SHA image tag in the
+  local `azd` environment and runs `azd provision` again. This creates or updates the
+  Container App and attaches the existing managed identity.
 
 This boundary is deliberate: the GitHub federated credential lacks permission to create the
 managed identity role assignment, while the owner account has the authority required to make
