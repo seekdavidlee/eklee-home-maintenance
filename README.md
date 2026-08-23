@@ -15,20 +15,13 @@ az login
 .\Deployment\Initialize-Deployment.ps1 -Prefix contoso
 ```
 
-To configure the local API and frontend automatically after provisioning, include
-`-ConfigureLocalDevelopment`:
-
-```powershell
-.\Deployment\Initialize-Deployment.ps1 -Prefix contoso -ConfigureLocalDevelopment
-```
-
-This writes the API values to .NET user secrets and creates `frontend/.env.local` with the
-Entra and Vite proxy settings. The file contains local configuration and is ignored by Git.
+The initializer writes the API values to .NET user secrets and creates `frontend/.env.local`
+with the Entra and Vite proxy settings. The file contains local configuration and is ignored
+by Git.
 
 The initializer creates or updates one shared API and SPA app registration and configures the
-local redirect URI. Use the values it prints to complete the API user secrets and
-frontend `.env.local` setup in [Configuration](#configuration). The frontend can run in
-preview mode without this step, but sign-in and API access require it.
+local redirect URI. The frontend can run in preview mode without authentication, but sign-in
+and API access require the initializer to complete successfully.
 
 The application has two development servers:
 
@@ -103,10 +96,9 @@ The table lists all supported backend settings. You can use user secrets locally
 environment variables in deployment, or `HomeMaintenance.Api/appsettings.json` for
 non-secret defaults. Do not place secrets in an appsettings file that will be committed.
 
-When `-ConfigureLocalDevelopment` is used, the script configures `StorageUri`,
-`StorageContainerName`, `AzureAd:TenantId`, `AzureAd:ClientId`, and `AllowedUserObjectId` as
-.NET user secrets. The Blob endpoint is read from the single storage account provisioned in
-the resource group.
+The initializer configures `StorageUri`, `StorageContainerName`, `AzureAd:TenantId`,
+`AzureAd:ClientId`, and `AllowedUserObjectId` as .NET user secrets. The Blob endpoint is read
+from the single storage account provisioned in the resource group.
 
 | Setting | Required | Purpose |
 | --- | --- | --- |

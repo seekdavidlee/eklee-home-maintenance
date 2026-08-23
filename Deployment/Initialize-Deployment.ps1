@@ -13,9 +13,7 @@ param(
     [string]$EnvironmentName = "${Prefix}-production",
 
     [ValidatePattern('^https?://')]
-    [string]$FrontendRedirectUri,
-
-    [switch]$ConfigureLocalDevelopment
+    [string]$FrontendRedirectUri
 )
 
 $ErrorActionPreference = 'Stop'
@@ -149,7 +147,11 @@ function Set-LocalDevelopmentConfiguration {
         }
     }
 
-    Set-Content -LiteralPath $frontendEnvironmentFile -Value $frontendEnvironment -Encoding utf8NoBOM
+    [System.IO.File]::WriteAllText(
+        $frontendEnvironmentFile,
+        ($frontendEnvironment -join [System.Environment]::NewLine) + [System.Environment]::NewLine,
+        [System.Text.UTF8Encoding]::new($false)
+    )
     Write-Host "Configured local API user secrets and '$frontendEnvironmentFile'."
 }
 
@@ -257,22 +259,17 @@ if ($LASTEXITCODE -ne 0) {
     throw "Azure Developer CLI command failed: azd provision"
 }
 
-if ($ConfigureLocalDevelopment) {
-    Set-LocalDevelopmentConfiguration `
-        -TenantId $account.tenantId `
-        -ClientId $application.appId `
-        -AllowedUserObjectId $allowedUserObjectId.Trim() `
-        -ResourceGroupName $resourceGroupName
-}
+Set-LocalDevelopmentConfiguration `
+    -TenantId $account.tenantId `
+    -ClientId $application.appId `
+    -AllowedUserObjectId $allowedUserObjectId.Trim() `
+    -ResourceGroupName $resourceGroupName
 
 Write-Host ''
 Write-Host 'Deployment initialization and provisioning completed.'
 Write-Host "Resource group: $resourceGroupName"
 Write-Host "Entra app registration client ID: $($application.appId)"
 Write-Host 'Set the ENTRA_* values printed above as GitHub Actions production-environment variables before publishing an image.'
-if (-not $ConfigureLocalDevelopment) {
-    Write-Host 'Use -ConfigureLocalDevelopment to configure API user secrets and frontend/.env.local for local development.'
-}
 if (-not $FrontendRedirectUri) {
     Write-Host 'After the Container App exists, rerun this script with -FrontendRedirectUri <container-app-url> to allow browser sign-in there.'
 }
