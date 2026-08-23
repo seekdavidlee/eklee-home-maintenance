@@ -48,7 +48,7 @@ suffix in the Azure Storage account name.
 
 ```powershell
 az login
-.\Deployment\Initialize-Deployment.ps1 -Prefix contoso
+	.\Deployment\Initialize-Deployment.ps1 -Prefix contoso
 ```
 
 The command creates or updates these names:
@@ -68,14 +68,13 @@ subscription or `-Location <azure-region>` to use a location other than `eastus`
 
 ## Local infrastructure deployment
 
-The first `azd provision` run does not need an application image. It creates the shared
-infrastructure and the owner-required managed identity role assignment. The Container App is
-created when a later provisioning run receives a GitHub-published image.
-
-### Provision shared infrastructure
+The initializer automatically selects the `azd` environment and runs `azd provision`. The first
+provisioning run does not need an application image. It creates the shared infrastructure and the
+owner-required managed identity role assignment. The Container App is created when a later
+provisioning run receives a GitHub-published image.
 
 ```powershell
-azd provision
+.\Deployment\Initialize-Deployment.ps1 -Prefix contoso
 ```
 
 Without `CONTAINER_IMAGE`, `azd provision` creates the Storage account, blob container,

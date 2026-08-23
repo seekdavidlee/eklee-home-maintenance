@@ -192,8 +192,18 @@ foreach ($environmentValue in $environmentValues.GetEnumerator()) {
     Set-AzdEnvironmentValue -Name $environmentValue.Key -Value $environmentValue.Value
 }
 
+& azd env select $EnvironmentName *> $null
+if ($LASTEXITCODE -ne 0) {
+    throw "Azure Developer CLI command failed: azd env select $EnvironmentName"
+}
+
+& azd provision
+if ($LASTEXITCODE -ne 0) {
+    throw "Azure Developer CLI command failed: azd provision"
+}
+
 Write-Host ''
-Write-Host 'Deployment initialization completed.'
+Write-Host 'Deployment initialization and provisioning completed.'
 Write-Host "Resource group: $resourceGroupName"
 Write-Host "Entra app registration client ID: $($application.appId)"
 Write-Host 'Set the ENTRA_* values printed above as GitHub Actions production-environment variables before publishing an image.'
