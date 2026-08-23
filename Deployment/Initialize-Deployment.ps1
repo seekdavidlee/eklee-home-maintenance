@@ -13,7 +13,9 @@ param(
     [string]$EnvironmentName = "${Prefix}-production",
 
     [ValidatePattern('^https?://')]
-    [string]$FrontendRedirectUri
+    [string]$FrontendRedirectUri,
+
+    [switch]$ConfigureLocalDevelopment
 )
 
 $ErrorActionPreference = 'Stop'
@@ -92,10 +94,63 @@ function Set-AzdEnvironmentValue {
         [Parameter(Mandatory)][string]$Value
     )
 
-    $output = & azd env set $Name $Value
+    & azd env set $Name $Value
     if ($LASTEXITCODE -ne 0) {
         throw "Azure Developer CLI command failed: azd env set $Name"
     }
+}
+
+function Set-LocalDevelopmentConfiguration {
+    param(
+        [Parameter(Mandatory)][string]$TenantId,
+        [Parameter(Mandatory)][string]$ClientId,
+        [Parameter(Mandatory)][string]$AllowedUserObjectId,
+        [Parameter(Mandatory)][string]$ResourceGroupName
+    )
+
+    if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
+        throw 'The .NET SDK is required to configure local development settings.'
+    }
+
+    $storageAccounts = @(Invoke-AzureCli -Arguments @(
+        'storage', 'account', 'list',
+        '--resource-group', $ResourceGroupName,
+        '--query', '[].{name:name,blobEndpoint:primaryEndpoints.blob}',
+        '--output', 'json'
+    ) | ConvertFrom-Json)
+
+    if ($storageAccounts.Count -ne 1) {
+        throw "Expected exactly one storage account in resource group '$ResourceGroupName', found $($storageAccounts.Count)."
+    }
+
+    $storageUri = $storageAccounts[0].blobEndpoint.TrimEnd('/')
+    $apiProject = Join-Path $PSScriptRoot '..\HomeMaintenance.Api\HomeMaintenance.Api.csproj'
+    $frontendEnvironmentFile = Join-Path $PSScriptRoot '..\frontend\.env.local'
+    $frontendEnvironment = @(
+        "VITE_AZURE_AD_CLIENT_ID=$ClientId"
+        "VITE_AZURE_AD_AUTHORITY=https://login.microsoftonline.com/$TenantId"
+        "VITE_AZURE_AD_API_SCOPE=api://$ClientId/access_as_user"
+        "VITE_AZURE_AD_REDIRECT_URI=$localRedirectUri"
+        'VITE_API_PROXY_TARGET=http://localhost:5219'
+    )
+
+    $apiSecrets = [ordered]@{
+        StorageUri = $storageUri
+        StorageContainerName = 'maintenance'
+        'AzureAd:TenantId' = $TenantId
+        'AzureAd:ClientId' = $ClientId
+        AllowedUserObjectId = $AllowedUserObjectId
+    }
+
+    foreach ($apiSecret in $apiSecrets.GetEnumerator()) {
+        & dotnet user-secrets set $apiSecret.Key $apiSecret.Value --project $apiProject
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not set the local API user secret '$($apiSecret.Key)'."
+        }
+    }
+
+    Set-Content -LiteralPath $frontendEnvironmentFile -Value $frontendEnvironment -Encoding utf8NoBOM
+    Write-Host "Configured local API user secrets and '$frontendEnvironmentFile'."
 }
 
 if (-not (Get-Command az -ErrorAction SilentlyContinue)) {
@@ -202,11 +257,22 @@ if ($LASTEXITCODE -ne 0) {
     throw "Azure Developer CLI command failed: azd provision"
 }
 
+if ($ConfigureLocalDevelopment) {
+    Set-LocalDevelopmentConfiguration `
+        -TenantId $account.tenantId `
+        -ClientId $application.appId `
+        -AllowedUserObjectId $allowedUserObjectId.Trim() `
+        -ResourceGroupName $resourceGroupName
+}
+
 Write-Host ''
 Write-Host 'Deployment initialization and provisioning completed.'
 Write-Host "Resource group: $resourceGroupName"
 Write-Host "Entra app registration client ID: $($application.appId)"
 Write-Host 'Set the ENTRA_* values printed above as GitHub Actions production-environment variables before publishing an image.'
+if (-not $ConfigureLocalDevelopment) {
+    Write-Host 'Use -ConfigureLocalDevelopment to configure API user secrets and frontend/.env.local for local development.'
+}
 if (-not $FrontendRedirectUri) {
     Write-Host 'After the Container App exists, rerun this script with -FrontendRedirectUri <container-app-url> to allow browser sign-in there.'
 }
