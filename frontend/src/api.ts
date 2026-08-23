@@ -12,7 +12,9 @@ async function request<T>(path: string, options: RequestInit = {}, accessToken?:
   const response = await fetch(`${apiBaseUrl}${path}`, { ...options, headers });
   if (!response.ok) {
     const message = await response.text();
-    throw new Error(message || `Request failed with status ${response.status}`);
+    const errorMessage = message || `Request failed with status ${response.status}`;
+    console.error(`API request failed (${response.status}) ${path}:`, errorMessage);
+    throw new Error(response.status >= 500 ? 'A server error occurred. Please try again.' : errorMessage);
   }
 
   if (response.status === 204) {
