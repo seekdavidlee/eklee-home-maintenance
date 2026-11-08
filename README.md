@@ -20,8 +20,10 @@ with the Entra and Vite proxy settings. The file contains local configuration an
 by Git.
 
 The initializer creates or updates one shared API and SPA app registration and configures the
-local redirect URI. The frontend can run in preview mode without authentication, but sign-in
-and API access require the initializer to complete successfully.
+local redirect URI. It also assigns the signed-in Azure CLI user the `Storage Blob Data
+Contributor` role on the provisioned storage account so local API development can use
+`DefaultAzureCredential`. The frontend can run in preview mode without authentication, but
+sign-in and API access require the initializer to complete successfully.
 
 The application has two development servers:
 

@@ -13,7 +13,7 @@ The deployment provisions the application resources in one Azure resource group:
 * Azure Container App with external HTTPS ingress and scale-to-zero when an image is supplied
 * Azure Container Apps environment backed by Log Analytics
 * Azure Storage account and the `maintenance` blob container
-* User-assigned managed identity with `Storage Blob Data Contributor`
+* User-assigned managed identity and signed-in user with `Storage Blob Data Contributor`
 * A public GHCR image supplied through the `containerImage` parameter
 
 The storage account rejects shared-key access and public blob access. The API uses the
@@ -26,10 +26,10 @@ managed identity through `DefaultAzureCredential`.
 * Azure CLI signed in with the subscription owner account
 * A public GitHub Container Registry image, or a repository that makes its package public
 
-The signed-in Azure identity must be able to create the Container App identity and assign
-the `Storage Blob Data Contributor` role to it. Subscription Owner satisfies this
-requirement. GitHub Actions does not deploy Azure infrastructure and must not be granted
-permission to create role assignments.
+The signed-in Azure identity must be able to create the Container App identity and assign the
+`Storage Blob Data Contributor` role to both the managed identity and signed-in user. Subscription
+Owner satisfies this requirement. GitHub Actions does not deploy Azure infrastructure and must
+not be granted permission to create role assignments.
 
 The signed-in Entra user must also be allowed to create app registrations. In tenants that
 restrict registration creation, use an Application Administrator or ask an administrator to
@@ -79,8 +79,9 @@ provisioning run receives a GitHub-published image.
 
 Without `CONTAINER_IMAGE`, `azd provision` creates the Storage account, blob container,
 Log Analytics workspace, Container Apps environment, user-assigned managed identity, and
-Storage Blob Data Contributor role assignment. It deliberately does not create a Container
-App. The local `azd` environment is stored under `.azure/` and is not committed.
+Storage Blob Data Contributor role assignments for both the managed identity and the signed-in
+user. It deliberately does not create a Container App. The local `azd` environment is stored
+under `.azure/` and is not committed.
 
 ### Create or update the Container App
 
@@ -133,6 +134,7 @@ passes these settings as Container App environment variables. The SPA's client I
 authority, and API scope are embedded at image build time through the `VITE_*` build
 arguments in the workflow.
 
-The Container App's user-assigned identity is created by Bicep and assigned the Storage Blob
-Data Contributor role on the storage account. No storage account key or connection string
-is needed.
+The Container App's user-assigned identity and the signed-in initializer user are assigned the
+Storage Blob Data Contributor role on the storage account. The former supports deployed API
+access and the latter supports local development with `DefaultAzureCredential`. No storage
+account key or connection string is needed.
