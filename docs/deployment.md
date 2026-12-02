@@ -377,20 +377,6 @@ local azd environments, profiles, database files, or backups.
 
 ## Verification
 
-Run the offline setup-hook tests without Azure authentication or resources:
-
-```powershell
-pwsh -NoProfile -File ./Deployment/Test-Setup.ps1
-pwsh -NoProfile -File ./Deployment/Test-ConsumerSetup.ps1
-```
-
-These use mocked Azure and azd commands to cover new/existing environments,
-ownership rejection, incomplete shutdown, Entra scope/redirect preservation, and
-rejection of multiple active revisions.
-Consumer tests also cover first-time collection, catalog migration, both menus,
-dry runs, cancellation, release digest validation, and image-only updates without
-provisioning or identity hooks.
-
 With Bash and jq installed, run the offline CI deployment tests:
 
 ```bash

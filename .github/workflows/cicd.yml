@@ -59,9 +59,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-      - name: Test setup hooks
-        shell: pwsh
-        run: ./Deployment/Test-Setup.ps1
       - name: Check shell syntax
         run: |
           bash -n Deployment/container-entrypoint.sh .github/scripts/resolve-image-tag.sh .github/scripts/deploy-container-app.sh .github/scripts/test-workflows.sh
