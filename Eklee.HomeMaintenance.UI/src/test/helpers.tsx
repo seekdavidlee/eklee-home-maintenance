@@ -1,0 +1,43 @@
+import { useState } from 'react';
+import type { ReactNode } from 'react';
+import { ThemeProvider } from '@mui/material';
+import { MemoryRouter } from 'react-router-dom';
+import { vi } from 'vitest';
+import type { Session } from '../auth/session';
+import { SessionContext } from '../auth/context';
+import { RuntimeContext } from '../services/Runtime';
+import type { Api } from '../services/api';
+import { ActivityLookup } from '../services/activityLookup';
+import { theme } from '../theme';
+
+export const activity = { id: 1, name: 'Activity one', description: 'Description', isArchived: false };
+export const entry = { id: 12, activityId: 1, maintenanceDate: '2026-11-08', notes: 'Entry notes' };
+
+export function testApi() {
+  return {
+    listActivities: vi.fn().mockResolvedValue({ items: [activity], page: 1, pageSize: 100, totalCount: 1 }),
+    getActivity: vi.fn().mockResolvedValue(activity),
+    createActivity: vi.fn().mockResolvedValue(activity),
+    updateActivity: vi.fn().mockResolvedValue(activity),
+    archiveActivity: vi.fn().mockResolvedValue({ ...activity, isArchived: true }),
+    listEntries: vi.fn().mockResolvedValue({ items: [entry], page: 1, pageSize: 20, totalCount: 1 }),
+    getEntry: vi.fn().mockResolvedValue(entry),
+    createEntry: vi.fn().mockResolvedValue(entry),
+    updateEntry: vi.fn().mockResolvedValue(entry),
+    deleteEntry: vi.fn().mockResolvedValue(undefined),
+  };
+}
+
+export function TestProviders({ api, path = '/', children }: { api: Api; path?: string; children: ReactNode }) {
+  const [lookup] = useState(() => new ActivityLookup(api));
+  const [revision, setRevision] = useState(0);
+  const [session] = useState(() => {
+    const snapshot = { status: 'ready', interacting: false };
+    return { getSnapshot: () => snapshot, subscribe: () => () => {}, interact: vi.fn() } as unknown as Session;
+  });
+  return <ThemeProvider theme={theme}><SessionContext.Provider value={session}>
+    <RuntimeContext.Provider value={{ api, lookup, revision, changed: (activities = false) => { if (activities) lookup.invalidate(); setRevision(value => value + 1); } }}>
+      <MemoryRouter initialEntries={[path]}>{children}</MemoryRouter>
+    </RuntimeContext.Provider>
+  </SessionContext.Provider></ThemeProvider>;
+}

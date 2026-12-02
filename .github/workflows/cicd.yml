@@ -1,0 +1,155 @@
+name: CI/CD
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  test-dotnet:
+    name: Test .NET Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Restore dependencies
+        run: dotnet restore Eklee.HomeMaintenance.slnx
+      - name: Build solution
+        run: dotnet build Eklee.HomeMaintenance.slnx --no-restore --configuration Release
+      - name: Run .NET tests
+        run: dotnet test Eklee.HomeMaintenance.slnx --no-restore --no-build --configuration Release
+
+  test-npm:
+    name: Test npm Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Eklee.HomeMaintenance.UI
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: Eklee.HomeMaintenance.UI/package-lock.json
+      - name: Install dependencies
+        run: npm ci --include=dev --ignore-scripts --engine-strict --no-audit --no-fund
+      - name: Lint UI
+        run: npm run lint
+      - name: Run UI unit tests
+        run: npm test -- --run
+      - name: Build UI
+        env:
+          VITE_RUNTIME_CONFIG: 'true'
+        run: npm run build
+
+  test-automation:
+    name: Test Deployment Automation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Test setup hooks
+        shell: pwsh
+        run: ./Deployment/Test-Setup.ps1
+      - name: Check shell syntax
+        run: |
+          bash -n Deployment/container-entrypoint.sh .github/scripts/resolve-image-tag.sh .github/scripts/deploy-container-app.sh .github/scripts/test-workflows.sh
+          bash .github/scripts/test-workflows.sh
+
+  build-and-push:
+    name: Build and Push Docker Image
+    needs: [test-dotnet, test-npm, test-automation]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.image-digest.outputs.image }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Set image tag
+        id: image-tag
+        run: |
+          set -euo pipefail
+          tag=$(REF_NAME="$GITHUB_REF_NAME" bash .github/scripts/resolve-image-tag.sh)
+          {
+            echo "repository=ghcr.io/${GITHUB_REPOSITORY,,}"
+            echo "tag=$tag"
+            echo "commit_tag=sha-${GITHUB_SHA}"
+            if [[ "$GITHUB_REF_NAME" == main ]]; then
+              echo "run_tag=run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            fi
+          } >> "$GITHUB_OUTPUT"
+      - name: Build Docker image
+        env:
+          IMAGE_REPOSITORY: ${{ steps.image-tag.outputs.repository }}
+          IMAGE_TAG: ${{ steps.image-tag.outputs.tag }}
+        run: docker build --platform linux/amd64 --target runtime --tag "$IMAGE_REPOSITORY:$IMAGE_TAG" .
+      - name: Push Docker image to GHCR
+        id: image-digest
+        env:
+          IMAGE_REPOSITORY: ${{ steps.image-tag.outputs.repository }}
+          IMAGE_TAG: ${{ steps.image-tag.outputs.tag }}
+          COMMIT_TAG: ${{ steps.image-tag.outputs.commit_tag }}
+          RUN_TAG: ${{ steps.image-tag.outputs.run_tag }}
+        run: |
+          set -euo pipefail
+          docker push "$IMAGE_REPOSITORY:$IMAGE_TAG"
+          docker tag "$IMAGE_REPOSITORY:$IMAGE_TAG" "$IMAGE_REPOSITORY:$COMMIT_TAG"
+          docker push "$IMAGE_REPOSITORY:$COMMIT_TAG"
+          if [[ -n "$RUN_TAG" ]]; then
+            docker tag "$IMAGE_REPOSITORY:$IMAGE_TAG" "$IMAGE_REPOSITORY:$RUN_TAG"
+            docker push "$IMAGE_REPOSITORY:$RUN_TAG"
+          fi
+          digest=$(docker buildx imagetools inspect "$IMAGE_REPOSITORY:${RUN_TAG:-$COMMIT_TAG}" --format '{{.Manifest.Digest}}')
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo '::error::Invalid image digest.'; exit 1; }
+          echo "image=$IMAGE_REPOSITORY@$digest" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: Deploy to Azure Container Apps
+    needs: build-and-push
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: dev
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: home-maintenance-dev-deployment
+      cancel-in-progress: false
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Login to Azure with OIDC
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Update the single SQLite writer
+        env:
+          RESOURCE_GROUP: ${{ vars.RESOURCE_GROUP }}
+          CONTAINER_APP_NAME: ${{ vars.CONTAINER_APP_NAME }}
+          APP_URL: ${{ vars.APP_URL }}
+          IMAGE: ${{ needs.build-and-push.outputs.image }}
+        run: bash .github/scripts/deploy-container-app.sh

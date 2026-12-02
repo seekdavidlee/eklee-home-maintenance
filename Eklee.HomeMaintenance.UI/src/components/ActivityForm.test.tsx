@@ -1,0 +1,45 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { ActivityDialog, ActivityForm } from './ActivityForm';
+import { RuntimeContext } from '../services/Runtime';
+import type { Runtime } from '../services/Runtime';
+import { ApiError } from '../services/errors';
+import { TestProviders, testApi } from '../test/helpers';
+
+function runtime(createActivity = vi.fn().mockResolvedValue({ id: 1, name: 'Inspection', description: null, isArchived: false })) {
+  return { api: { createActivity }, changed: vi.fn() } as unknown as Runtime;
+}
+
+describe('shared activity form', () => {
+  it('validates nonblank names before requesting', async () => {
+    const value = runtime();
+    render(<RuntimeContext.Provider value={value}><ActivityForm saved={vi.fn()} cancel={vi.fn()} /></RuntimeContext.Provider>);
+    await userEvent.click(screen.getByRole('button', { name: 'Create activity' }));
+    expect(screen.getByText('A nonblank name is required.')).toBeInTheDocument();
+    expect(value.api.createActivity).not.toHaveBeenCalled();
+  });
+  it('retains fields and safe server validation after failed save', async () => {
+    const value = runtime(vi.fn().mockRejectedValue(new ApiError(422, 'Check fields.', { name: 'Name rejected.' })));
+    render(<RuntimeContext.Provider value={value}><ActivityForm saved={vi.fn()} cancel={vi.fn()} /></RuntimeContext.Provider>);
+    await userEvent.type(screen.getByRole('textbox', { name: 'Name' }), 'Inspection');
+    await userEvent.click(screen.getByRole('button', { name: 'Create activity' }));
+    expect(await screen.findByText('Name rejected.')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Inspection');
+  });
+  it('disables duplicate writes and trims the submitted name', async () => {
+    const createActivity = vi.fn().mockReturnValue(new Promise(() => {}));
+    const value = runtime(createActivity);
+    render(<RuntimeContext.Provider value={value}><ActivityForm saved={vi.fn()} cancel={vi.fn()} /></RuntimeContext.Provider>);
+    await userEvent.type(screen.getByRole('textbox', { name: 'Name' }), ' Inspection ');
+    await userEvent.dblClick(screen.getByRole('button', { name: 'Create activity' }));
+    expect(createActivity).toHaveBeenCalledTimes(1);
+    expect(createActivity).toHaveBeenCalledWith({ name: 'Inspection', description: null });
+    expect(screen.getByRole('button', { name: 'Saving activity...' })).toBeDisabled();
+  });
+  it('opens a named dialog with focused form controls', async () => {
+    render(<TestProviders api={testApi()}><ActivityDialog saved={vi.fn()} close={vi.fn()} /></TestProviders>);
+    expect(screen.getByRole('dialog', { name: 'Create activity' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Name' })).toHaveFocus());
+  });
+});

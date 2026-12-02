@@ -1,0 +1,231 @@
+Set-StrictMode -Version Latest
+
+function Invoke-SetupCommand {
+    param([string]$Command, [string[]]$Arguments)
+    $result = & $Command @Arguments
+    if ($LASTEXITCODE -ne 0) {
+        $operation = [System.Collections.Generic.List[string]]::new()
+        $operation.Add($Command)
+        foreach ($argument in @($Arguments | Select-Object -First 3)) {
+            if ($argument -notmatch '^[a-z][a-z-]*$') { break }
+            $operation.Add($argument)
+        }
+        throw "$($operation -join ' ') failed (exit $LASTEXITCODE). Setup stopped. No further setup steps were run."
+    }
+    return $result
+}
+
+function Invoke-AzureJson {
+    param([string[]]$Arguments)
+    $result = Invoke-SetupCommand az ($Arguments + @('--output', 'json', '--only-show-errors'))
+    return ($result -join "`n") | ConvertFrom-Json -AsHashtable
+}
+
+function ConvertTo-SetupCustomDomain {
+    param([AllowNull()][string]$Value)
+    if ([string]::IsNullOrWhiteSpace($Value)) { return '' }
+    $hostname = $Value.Trim().ToLowerInvariant()
+    if ($hostname.EndsWith('.')) { $hostname = $hostname.Substring(0, $hostname.Length - 1) }
+    if ($hostname.Length -gt 253 -or $hostname -match '^(?:\d+\.){3}\d+$' -or
+        $hostname -notmatch '^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$') {
+        throw 'Custom domain must be a fully qualified DNS hostname.'
+    }
+    return $hostname
+}
+
+function Assert-SetupTarget {
+    param([System.Collections.IDictionary]$Target, [string]$Purpose, [switch]$AllowMissingImage)
+    foreach ($property in @('purpose', 'tenantId', 'subscriptionId', 'environmentName', 'location', 'prefix',
+            'resourceGroupName', 'appRegistrationName', 'allowedUserObjectId', 'containerImage')) {
+        if ($property -eq 'containerImage' -and $AllowMissingImage -and -not $Target[$property]) { continue }
+        if ([string]::IsNullOrWhiteSpace([string]$Target[$property])) { throw "Profile requires '$property'." }
+    }
+    if ($Target.purpose -ne $Purpose) { throw "Use a dedicated $Purpose profile; do not reuse another deployment's resources." }
+    foreach ($property in @('tenantId', 'subscriptionId', 'allowedUserObjectId')) {
+        $identifier = [guid]::Empty
+        if (-not [guid]::TryParse($Target[$property], [ref]$identifier) -or $identifier -eq [guid]::Empty) {
+            throw "Profile '$property' must be a non-empty GUID."
+        }
+    }
+    if ($Target.environmentName -notmatch '^[a-z0-9][a-z0-9-]{0,31}$') { throw 'Invalid azd environment name.' }
+    if ($Target.prefix -notmatch '^[a-z][a-z0-9]{2,9}$') { throw 'Prefix requires 3-10 lowercase letters/digits, starting with a letter.' }
+    if ($Target.resourceGroupName -notmatch '^[a-zA-Z0-9_().-]{1,90}$' -or $Target.resourceGroupName.EndsWith('.')) { throw 'Invalid resource group name.' }
+    if ($Target.location -notmatch '^[a-z0-9]+$') { throw 'Use an Azure region name such as eastus.' }
+    if ($Target.appRegistrationName -notmatch '^[a-zA-Z0-9_.-]{3,100}$') { throw 'Invalid app registration name.' }
+    $null = ConvertTo-SetupCustomDomain $Target['customDomainName']
+    if (-not ($AllowMissingImage -and -not $Target['containerImage']) -and $Target.containerImage -notmatch '^ghcr\.io/[a-z0-9._-]+/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$') {
+        throw 'Use a public GHCR application image pinned as ghcr.io/owner/package@sha256:<64 lowercase hex digits>.'
+    }
+}
+
+function Read-SetupProfile {
+    param([string]$Path, [string]$Purpose)
+    if (-not (Test-Path -LiteralPath $Path)) { throw "Create the $Purpose profile at '$Path'; see docs/deployment.md." }
+    $target = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -AsHashtable
+    if ($target -isnot [System.Collections.IDictionary]) { throw 'Profile must contain exactly one target object.' }
+    Assert-SetupTarget -Target $target -Purpose $Purpose
+    return $target
+}
+
+function Invoke-SetupDeployment {
+    param([System.Collections.IDictionary]$Target, [string]$RepositoryPath)
+    foreach ($command in @('az', 'azd')) { Get-Command $command -ErrorAction Stop | Out-Null }
+    Push-Location $RepositoryPath
+    try {
+        Connect-ToTarget -Target $Target
+        Set-AzdEnvironment -Target $Target -RepositoryPath $RepositoryPath
+        $null = Invoke-SetupCommand azd @('up')
+        Write-Host "Application URL: $((Get-SetupEnvironment).APP_URL)"
+    }
+    finally { Pop-Location }
+}
+
+function Connect-ToTarget {
+    param([System.Collections.IDictionary]$Target)
+    $currentOutput = & az account show --output json 2>$null
+    $account = if ($LASTEXITCODE -eq 0 -and $currentOutput) { ($currentOutput -join "`n") | ConvertFrom-Json -AsHashtable } else { $null }
+    $reuseTenant = $null -ne $account -and $account.tenantId -eq $Target.tenantId
+    if (-not $reuseTenant) { $null = Invoke-SetupCommand az @('login', '--tenant', $Target.tenantId, '--output', 'none') }
+    $null = Invoke-SetupCommand az @('account', 'set', '--subscription', $Target.subscriptionId)
+    $account = Invoke-AzureJson @('account', 'show')
+    if ($account.id -ne $Target.subscriptionId -or $account.tenantId -ne $Target.tenantId) { throw 'Active Azure CLI subscription/tenant does not match the selected target.' }
+    $status = & azd auth login --check-status 2>$null
+    $signedIn = $LASTEXITCODE -eq 0
+    $accountLine = @($status | Where-Object { $_ -match '^Logged in to Azure as\s+(.+)$' } | Select-Object -First 1)
+    $azdAccount = if ($accountLine.Count -eq 1) { ($accountLine[0] -replace '^Logged in to Azure as\s+', '').Trim() } else { '' }
+    if ($reuseTenant -and $signedIn -and $account.user.name -and $azdAccount -eq $account.user.name) {
+        Write-Host 'Reusing existing Azure CLI and azd authentication.'
+    } else { $null = Invoke-SetupCommand azd @('auth', 'login', '--tenant-id', $Target.tenantId) }
+}
+
+function Set-AzdEnvironment {
+    param([System.Collections.IDictionary]$Target, [string]$RepositoryPath)
+    Push-Location $RepositoryPath
+    try {
+        $environments = (Invoke-SetupCommand azd @('env', 'list', '--output', 'json') -join "`n") | ConvertFrom-Json
+        if (@($environments | Where-Object Name -eq $Target.environmentName).Count -gt 0) {
+            $null = Invoke-SetupCommand azd @('env', 'select', $Target.environmentName)
+            $existing = Get-SetupEnvironment
+            foreach ($property in @('AZURE_TENANT_ID', 'AZURE_SUBSCRIPTION_ID', 'RESOURCE_GROUP', 'RESOURCE_PREFIX', 'APP_REGISTRATION_NAME', 'SETUP_PURPOSE')) {
+                $expected = switch ($property) {
+                    'AZURE_TENANT_ID' { $Target.tenantId }
+                    'AZURE_SUBSCRIPTION_ID' { $Target.subscriptionId }
+                    'RESOURCE_GROUP' { $Target.resourceGroupName }
+                    'RESOURCE_PREFIX' { $Target.prefix }
+                    'APP_REGISTRATION_NAME' { $Target.appRegistrationName }
+                    'SETUP_PURPOSE' { $Target.purpose }
+                }
+                if ($existing[$property] -and $existing[$property] -ne $expected) { throw "Existing environment '$property' differs; use a new environment instead." }
+            }
+        }
+        else {
+            $null = Invoke-SetupCommand azd @('env', 'new', $Target.environmentName, '--subscription', $Target.subscriptionId, '--location', $Target.location)
+        }
+        $values = @{
+            AZURE_TENANT_ID = $Target.tenantId
+            AZURE_SUBSCRIPTION_ID = $Target.subscriptionId
+            AZURE_LOCATION = $Target.location
+            RESOURCE_GROUP = $Target.resourceGroupName
+            RESOURCE_PREFIX = $Target.prefix
+            APP_REGISTRATION_NAME = $Target.appRegistrationName
+            ALLOWED_USER_OBJECT_ID = $Target.allowedUserObjectId
+            SETUP_PURPOSE = $Target.purpose
+            CUSTOM_DOMAIN_NAME = ConvertTo-SetupCustomDomain $Target['customDomainName']
+        }
+        if ($Target['containerImage']) { $values['CONTAINER_IMAGE'] = $Target.containerImage }
+        foreach ($entry in $values.GetEnumerator()) { $null = Invoke-SetupCommand azd @('env', 'set', $entry.Key, $entry.Value) }
+    }
+    finally { Pop-Location }
+}
+
+function Stop-SetupRevisions {
+    param([string]$ContainerAppName, [string]$ResourceGroupName, [string]$SubscriptionId)
+    $arguments = @('--name', $ContainerAppName, '--resource-group', $ResourceGroupName, '--subscription', $SubscriptionId)
+    $revisions = @(Invoke-AzureJson (@('containerapp', 'revision', 'list') + $arguments))
+    foreach ($revision in $revisions) {
+        if ($revision.properties.active) {
+            $null = Invoke-SetupCommand az @('containerapp', 'revision', 'deactivate', '--revision', $revision.name,
+                '--resource-group', $ResourceGroupName, '--subscription', $SubscriptionId, '--output', 'none')
+        }
+        $replicas = @(Invoke-AzureJson (@('containerapp', 'replica', 'list', '--revision', $revision.name) + $arguments))
+        if ($replicas.Count -gt 0) { throw 'Old replicas are still shutting down. Rerun setup after they stop; no new revision was started.' }
+    }
+}
+
+function Assert-SingleSetupRevision {
+    param([string]$ContainerAppName, [string]$ResourceGroupName, [string]$SubscriptionId)
+    $arguments = @('--name', $ContainerAppName, '--resource-group', $ResourceGroupName, '--subscription', $SubscriptionId)
+    $app = Invoke-AzureJson (@('containerapp', 'show') + $arguments)
+    $revisions = @(Invoke-AzureJson (@('containerapp', 'revision', 'list') + $arguments))
+    $active = @($revisions | Where-Object { $_.properties.active })
+    if ($active.Count -ne 1 -or $app.properties.template.scale.minReplicas -ne 1 -or $app.properties.template.scale.maxReplicas -ne 1) {
+        throw 'Deployment must have exactly one active revision and min/max replicas set to one.'
+    }
+}
+
+function Get-SetupEnvironment {
+    return (Invoke-SetupCommand azd @('env', 'get-values', '--output', 'json') -join "`n") | ConvertFrom-Json -AsHashtable
+}
+
+function Get-SetupApplication {
+    param([string]$DisplayName)
+    $applications = @(Invoke-AzureJson @('ad', 'app', 'list', '--display-name', $DisplayName) | Where-Object { $_.displayName -eq $DisplayName })
+    if ($applications.Count -gt 1) { throw "Duplicate app registrations named '$DisplayName'. Resolve them before setup." }
+    if ($applications.Count -eq 1) { return $applications[0] }
+    return Invoke-AzureJson @('ad', 'app', 'create', '--display-name', $DisplayName, '--sign-in-audience', 'AzureADMyOrg')
+}
+
+function Invoke-SetupGraph {
+    param([string]$Method, [string]$Uri, [object]$Body)
+    $temporaryFile = New-TemporaryFile
+    try {
+        $Body | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $temporaryFile.FullName -Encoding utf8NoBOM
+        $null = Invoke-SetupCommand az @('rest', '--method', $Method, '--url', $Uri, '--body', "@$($temporaryFile.FullName)",
+            '--headers', 'Content-Type=application/json', '--output', 'none', '--only-show-errors')
+    }
+    finally { Remove-Item -LiteralPath $temporaryFile.FullName -Force }
+}
+
+function Set-MaintainerIdentity {
+    param([System.Collections.IDictionary]$Target, [string]$Repository)
+    $null = Invoke-SetupCommand gh @('api', '--method', 'PUT', "repos/$Repository/environments/dev", '--silent')
+    $variables = (Invoke-SetupCommand gh @('variable', 'list', '--repo', $Repository, '--env', 'dev', '--json', 'name,value') -join "`n") | ConvertFrom-Json
+    $existingClient = @($variables | Where-Object name -eq AZURE_CLIENT_ID)
+    $application = if ($existingClient.Count -eq 1) {
+        Invoke-AzureJson @('ad', 'app', 'show', '--id', $existingClient[0].value)
+    } else { Get-SetupApplication "$($Target.appRegistrationName)-github" }
+    if ($application.displayName -ne "$($Target.appRegistrationName)-github") { throw 'Existing dev deployment identity belongs to another target.' }
+    $principals = @(Invoke-AzureJson @('ad', 'sp', 'list', '--filter', "appId eq '$($application.appId)'"))
+    $principal = if ($principals.Count -eq 1) { $principals[0] } else { Invoke-AzureJson @('ad', 'sp', 'create', '--id', $application.appId) }
+    $credential = @{
+        name = 'github-dev'
+        issuer = 'https://token.actions.githubusercontent.com'
+        subject = "repo:${Repository}:environment:dev"
+        audiences = @('api://AzureADTokenExchange')
+    }
+    $credentials = @(Invoke-AzureJson @('ad', 'app', 'federated-credential', 'list', '--id', $application.id))
+    $existing = @($credentials | Where-Object { $_.name -eq 'github-dev' })
+    if ($existing.Count -eq 1 -and $existing[0].subject -ne $credential.subject) { throw 'Deployment identity is already bound to another repository.' }
+    if ($existing.Count -eq 0) {
+        Invoke-SetupGraph POST "https://graph.microsoft.com/v1.0/applications/$($application.id)/federatedIdentityCredentials" $credential
+    }
+    $scope = "/subscriptions/$($Target.subscriptionId)/resourceGroups/$($Target.resourceGroupName)"
+    $assignments = @(Invoke-AzureJson @('role', 'assignment', 'list', '--scope', $scope, '--assignee', $principal.id, '--role', 'Contributor'))
+    if ($assignments.Count -eq 0) {
+        $null = Invoke-AzureJson @('role', 'assignment', 'create', '--scope', $scope, '--assignee-object-id', $principal.id,
+            '--assignee-principal-type', 'ServicePrincipal', '--role', 'Contributor')
+    }
+    $environment = Get-SetupEnvironment
+    $values = @{
+        AZURE_CLIENT_ID = $application.appId
+        AZURE_TENANT_ID = $Target.tenantId
+        AZURE_SUBSCRIPTION_ID = $Target.subscriptionId
+        RESOURCE_GROUP = $Target.resourceGroupName
+        CONTAINER_APP_NAME = $environment.CONTAINER_APP_NAME
+        APP_URL = $environment.APP_URL
+    }
+    foreach ($entry in $values.GetEnumerator()) {
+        $null = Invoke-SetupCommand gh @('variable', 'set', $entry.Key, '--body', $entry.Value, '--repo', $Repository, '--env', 'dev')
+    }
+    Write-Host 'Configure dev branch restrictions and required reviewers before allowing GitHub deployments. No hosted E2E role was granted.'
+}

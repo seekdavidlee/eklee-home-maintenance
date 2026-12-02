@@ -1,0 +1,412 @@
+---
+title: Azure Deployment
+description: Consumer and maintainer azd setup with persistent single-writer SQLite storage
+---
+
+## Setup Paths
+
+The setup follows the profile, azd, Entra registration, and GitHub OIDC patterns in
+[eklee-keyvault](https://github.com/seekdavidlee/eklee-keyvault).
+Run [Setup.ps1](../Setup.ps1) as a consumer, or
+[Setup-Maintainer.ps1](../Deployment/Setup-Maintainer.ps1) for a dedicated non-production
+maintainer environment. Full setup uses [azure.yaml](../azure.yaml) and `azd up`;
+consumer version-only updates skip infrastructure provisioning.
+The consumer entry point is `Setup.ps1`, not `Setip.ps1`.
+
+Unlike the reference, every environment has one Container App and its own file
+share. There are no Key Vault resources, test-role bypasses,
+three-target deployments, or hosted E2E provisioning. The single-user API
+authorization remains unchanged.
+
+## Prerequisites
+
+- PowerShell 7.4+, Azure CLI, Azure Developer CLI, and an Azure subscription
+- Git and a checkout with a canonical GitHub HTTPS or SSH `origin`
+- Permission to create resource groups and resources and manage Entra applications
+- GitHub CLI authenticated to the intended repository for maintainer setup
+- Permission to configure GitHub environments and assign resource-group roles for maintainer setup
+- A public Linux amd64 application image in GHCR, pinned by its SHA-256 digest,
+  or Docker and GHCR package write access to publish the initial image
+
+Azure public cloud is required by the current MSAL and API authority validation.
+Setup signs Azure CLI and azd into the specified tenant. Neither script stores
+credentials or asks for client secrets. Consumers do not need Node, .NET, Docker,
+or GitHub CLI when deploying a published image.
+
+## Publish An Image
+
+When no stable release exists, consumer setup offers to build and push the
+initial image with tag `0.1`. Start Docker and authenticate it to GHCR with
+package write access before choosing this option. Setup uses the checkout's
+GitHub `origin` for the package path and asks for confirmation before pushing;
+the push can replace an existing `0.1` tag. Setup checks the public digest after
+the push. If the check fails, verify that the package is public in GitHub and
+that GHCR is reachable, then retry. This does not create a GitHub Release. If an
+image already exists, choose the manual tag option instead.
+
+You can also publish [Dockerfile](../Dockerfile) manually. With Docker and GHCR
+authentication already configured, replace the owner and version:
+
+```powershell
+docker build --platform linux/amd64 -t ghcr.io/<owner>/eklee-home-maintenance:<version> .
+docker push ghcr.io/<owner>/eklee-home-maintenance:<version>
+docker buildx imagetools inspect ghcr.io/<owner>/eklee-home-maintenance:<version>
+```
+
+Make the package public. Consumer setup lists the five recent stable GitHub
+releases or accepts a manual image tag, then resolves the GHCR manifest digest.
+The package path comes from the checkout's GitHub `origin`; no Key Vault image
+or arbitrary registry is used. Maintainer profiles still specify a published
+digest. Building requires Node 24 and .NET 10 inside the
+build stages; the frontend uses the repository's lockfile and npm registry.
+The image serves the SPA and proxies `/api` to the API. Browser configuration is
+generated as JSON from public container environment variables at startup and
+validated before MSAL initializes. Local Vite builds retain build-time settings.
+
+## Consumer Setup
+
+Run from the repository root:
+
+```powershell
+./Setup.ps1
+```
+
+The process mirrors the reference script:
+
+1. Choose full setup, version-only update, or quit.
+2. For full setup, collect one or more tenant/subscription targets on first run.
+3. Select a saved target, add another, or quit.
+4. Reconcile missing resource group, registration, and allowed-user settings.
+5. Align Azure CLI and azd authentication, reusing a matching signed-in account.
+6. Select or create the azd environment, then choose a release or manual image tag.
+7. Resolve that public GHCR image to a digest, display the target, and confirm `azd up`.
+
+Consumer targets are saved under `$HOME/.eklee-home-maintenance/setup.json` in a
+catalog. You no longer need to create this file before running setup. Example:
+
+```json
+{
+  "version": 1,
+  "targets": [
+    {
+      "displayName": "Home",
+      "purpose": "consumer",
+      "tenantId": "<tenant-guid>",
+      "subscriptionId": "<subscription-guid>",
+      "environmentName": "home-consumer",
+      "location": "eastus",
+      "prefix": "hmhome",
+      "resourceGroupName": "hmhome-rg",
+      "appRegistrationName": "hmhome-consumer",
+      "allowedUserObjectId": "<allowed-user-object-guid-in-this-tenant>"
+    }
+  ]
+}
+```
+
+```powershell
+./Setup.ps1 -WhatIf
+./Setup.ps1
+```
+
+For full setup, `-WhatIf` still presents the menus and validates the selected
+target, but does not save profiles, sign in, prepare azd, resolve an image, or
+create resources. Version-only `-WhatIf` reads and selects an existing azd
+environment and validates its app, but does not resolve or change the image.
+`-ProfilePath` selects a different catalog. An earlier single-consumer-target
+profile is read as one catalog entry and migrated on a non-dry-run full setup.
+
+Private networking is not implemented; enabled private-network settings are rejected.
+Use a new resource group; setup refuses groups without matching ownership tags.
+Do not change an existing environment's tenant, resource group, prefix, or
+registration name to repurpose it.
+
+## Custom Domain
+
+Custom subdomains use an Azure Container Apps managed certificate and CNAME
+validation. Setup does not create public DNS records. For a new binding, it
+displays the TXT and CNAME records after provisioning and waits for you to press
+Enter. Add the records at your DNS provider and allow time for public DNS
+propagation before continuing. An unattended run stops with the record values
+instead of waiting for input; rerun interactively to complete the binding.
+
+For an existing deployment, you can also get the values for the selected
+subscription and resource group:
+
+```powershell
+az containerapp show --name <container-app-name> --resource-group <resource-group> --query properties.configuration.ingress.fqdn -o tsv
+az containerapp show --name <container-app-name> --resource-group <resource-group> --query properties.customDomainVerificationId -o tsv
+```
+
+For `home.example.com`, create a CNAME record named `home` pointing to the
+Container App FQDN and a TXT record named `asuid.home` containing the
+verification ID. Use the record-name format required by your DNS provider, and
+wait for public DNS propagation. Apex domains are not supported by this CNAME flow.
+
+Set `customDomainName` to `home.example.com` in the selected consumer target in
+`~/.eklee-home-maintenance/setup.json`, or in the maintainer profile, then run
+full setup again. New consumer targets can also provide the hostname at the
+prompt. Provisioning adds the hostname, binds the managed certificate, and
+registers the HTTPS redirect. Before binding, setup checks certificates for the
+domain, reuses a succeeded certificate, or waits up to 20 minutes for an existing
+pending request. Failed historical certificates do not prevent reuse of a ready
+or pending request. If all matching requests have failed, setup stops for you to
+investigate rather than creating duplicate requests. A failed initial bind also
+rechecks Azure for a newly created request before giving up.
+
+If provisioning succeeded but certificate setup failed, correct any DNS problems
+and resume only the post-provision hook from the repository root:
+
+```powershell
+azd env select <environment-name>
+./Deployment/After-Provision.ps1
+```
+
+Run this interactively to confirm DNS. It reuses the pending certificate and
+completes hostname binding and Entra redirect registration without stopping the
+app or reprovisioning infrastructure. Do not delete an in-progress request or
+start overlapping setup runs to work around certificate issuance delays.
+Deployments interrupt service while the old SQLite writer stops.
+
+Changing or clearing the profile value does not remove old Container App hostname
+bindings, certificates, DNS records, or Entra redirect URIs. Remove obsolete
+configuration separately after verifying that it is no longer needed.
+
+Setup creates or reuses uniquely named `<appRegistrationName>-api` and `-spa`
+single-tenant registrations, exposes `access_as_user`, requests v2 access tokens,
+and preauthorizes the SPA for that scope. The API audience is the API client ID;
+the requested scope is `api://<api-client-id>/access_as_user`. It appends the
+generated HTTPS origin to SPA redirects without removing existing redirects.
+Tenant consent policies may still require administrator approval.
+
+The allowed object ID must belong to the intended human user in that tenant.
+Signing in as another user returns 403, even after consent. No registration
+client secret is needed. Setup does not register localhost redirects; see
+[frontend setup](frontend.md) for local development.
+
+## Maintainer Profile
+
+Use one target object, not the consumer catalog, in
+`$HOME/.eklee-home-maintenance/setup-dev.json`, with the same target fields,
+`containerImage` set to a published GHCR digest, and
+`purpose` set to `maintainer` and distinct environment, prefix, resource group,
+and registration values. Never target consumer or production data.
+
+```powershell
+./Deployment/Setup-Maintainer.ps1 -GitHubRepository <owner>/<repository> -WhatIf
+./Deployment/Setup-Maintainer.ps1 -GitHubRepository <owner>/<repository>
+```
+
+Maintainer setup also creates or reuses a separate deployment application and
+service principal, grants Contributor only on the environment's resource group,
+and binds `repo:<owner>/<repository>:environment:dev` to GitHub OIDC. It configures
+`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `RESOURCE_GROUP`,
+`CONTAINER_APP_NAME`, and `APP_URL` in the GitHub `dev` environment. Configure
+required reviewers and deployment branch restrictions yourself before use.
+
+GitHub deployment jobs use `environment: dev` and `id-token: write`. Contributor
+does not grant Entra application-management rights; CI only updates the image and
+does not run registration hooks, change authentication settings, or provision
+resources.
+
+## CI And Releases
+
+[CI/CD](../.github/workflows/cicd.yml) runs on every branch push and pull request,
+including documentation-only changes so release merges cannot skip validation.
+It restores, builds, and tests the .NET solution, runs frontend lint, Vitest, and
+the runtime-config build on Node 24, and runs offline setup and deployment tests.
+Pull request runs never publish images or request Azure credentials.
+
+Successful branch pushes publish Linux amd64 images to
+`ghcr.io/<owner>/<repository>` using the existing collision-resistant branch and
+release tags, `latest` for `main`, and a `sha-<full-commit-sha>` companion tag.
+Each `main` run also publishes `run-<run-id>-<attempt>` so promotion uses the exact CI
+run's image even if the commit is rebuilt later.
+Only `main` deploys to the single maintainer `dev` app. Feature and release
+branches publish images but do not overwrite that app or provision extra targets.
+GHCR publication needs package write permission. Make the package public before
+setup or deployment because the app pulls images anonymously.
+
+The deploy job requires the six GitHub `dev` variables configured by maintainer
+setup: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`,
+`RESOURCE_GROUP`, `CONTAINER_APP_NAME`, and `APP_URL`. Restrict the environment to
+`main` and configure required reviewers. No `VITE_*`, Key Vault, Blob Storage, or
+hosted E2E identity variables are needed. Protect `main` with the
+`release/promotion-policy` check and require the CI test jobs on pull requests.
+
+[Release validation](../.github/workflows/validate-release-promotion.yml) allows
+only same-repository `release/MAJOR.MINOR.PATCH` pull requests into `main`.
+After that merge passes CI and the dev health check,
+[release promotion](../.github/workflows/release-promotion.yml) creates the Git
+tag and GitHub Release and gives the tested image its semantic version tag.
+It does not rebuild the image, and an existing version with a different commit
+or digest fails rather than being overwritten. The Dockerfile does not consume
+the reference repository's release-version build arguments.
+
+[Merged branch cleanup](../.github/workflows/cleanup-container-app.yml) and
+release promotion delete obsolete GHCR package versions only when all their tags
+are the selected branch tag or commit companion tags. Versions carrying `latest`,
+a semantic version, a CI run tag, or another branch tag are preserved. No workflow deletes
+Container Apps or persisted SQLite data. GHCR deletion requires package admin
+permission for the repository's token; verify package access if cleanup returns
+403. Run-tagged and other shared versions need separate manual retention
+management; automated cleanup deliberately favors preserving tested images.
+
+[Issue resolution](../.github/workflows/resolve-merged-pr-issues.yml) runs trusted
+default-branch code after a PR merges into `release/*`. It closes only explicit
+same-repository issue-closing links and comments on the PR. Issue and pull-request
+write permissions are required. Publish the workflow and its shared script
+dependencies on the default branch before relying on this automation.
+
+Hosted Playwright testing remains deferred: this repository has no hosted browser
+suite or application-only test role. Deployment only checks public `/api/health`;
+that is not evidence of live sign-in, authorized CRUD, or storage integrity.
+
+## Monitoring And Failure Logs
+
+Full setup provisions `${prefix}-logs`, a Log Analytics workspace with 30-day
+retention, and `${prefix}-insights`, a workspace-based Application Insights
+resource. Application Insights tables explicitly use 30 days for both analytics
+and total retention. The Container Apps environment forwards console and system
+logs to the same workspace, including nginx and container startup failures.
+
+The API enables Application Insights when `APPLICATIONINSIGHTS_CONNECTION_STRING`
+is configured by Bicep. It collects request and dependency telemetry and API logs.
+Persistence failures log the original exception, stack trace, and SQLite error
+codes before returning a generic `503`. Unexpected API failures also log the
+original exception. Responses never include those internal details. Do not add
+request bodies, bearer tokens, connection strings, or maintenance notes to logs;
+restrict access to monitoring resources because exception details can contain
+internal file paths and operational information.
+
+Publish an image containing the updated API before rerunning `Setup.ps1`, select
+**Full setup**, and choose that new image digest. Setup deploys a published image;
+it does not build the local API. A version-only update does not provision the
+workspace, Application Insights, or telemetry environment variables. Telemetry
+ingestion is only verifiable after deployment and can take several minutes.
+
+In the Log Analytics workspace's Logs view, inspect persistence exceptions:
+
+```kusto
+AppExceptions
+| where TimeGenerated > ago(1h)
+| order by TimeGenerated desc
+| project TimeGenerated, ExceptionType, OuterMessage, InnermostMessage, OperationId
+```
+
+Inspect API traces, container output, and platform events:
+
+```kusto
+union isfuzzy=true AppTraces, ContainerAppConsoleLogs_CL, ContainerAppSystemLogs_CL
+| where TimeGenerated > ago(1h)
+| order by TimeGenerated desc
+| take 100
+```
+
+Monitoring enables diagnosis; it does not repair SQLite write or locking failures
+on the mounted Azure Files share. Use the resulting exception details to identify
+the underlying persistence failure.
+
+## SQLite Storage And Updates
+
+The Container App mounts a dedicated Azure Files SMB share read/write at `/data`.
+`ConnectionStrings__HomeMaintenance` points to `/data/home-maintenance.db`.
+The image refuses to run without that mount or with an existing database in WAL
+mode. New files use SQLite's default DELETE rollback journal. Storage account
+keys are required for this Container Apps SMB mount; Bicep supplies the key
+directly to environment storage and never outputs it. Rotate keys with a planned
+remount. Shared-key access is enabled, HTTPS/SMB encryption is required, and blob
+public access is disabled. The storage endpoint remains public and key-protected;
+private networking is not included.
+
+The volume uses `mountOptions: 'nobrl'` to disable SMB server-side byte-range lock
+requests that can cause SQLite commits to fail with `SQLITE_BUSY` even for a new
+database with no competing writer. Container Apps supports this per-volume mount
+option; see Microsoft's [Azure Files mount options guidance](https://learn.microsoft.com/en-us/troubleshoot/azure/azure-kubernetes/storage/mountoptions-settings-azure-files).
+Apply mount changes through `Setup.ps1` **Full setup** so old replicas drain before
+the new revision starts. A version-only image update does not apply Bicep changes.
+This is an infrastructure-only change; it does not require another image build.
+
+> [!WARNING]
+> SQLite over a network filesystem remains vulnerable to filesystem locking and
+> I/O failures. `nobrl` removes cross-client byte-range lock protection: enforce
+> exactly one API process and one replica, and never open the live database from
+> another container, app, maintenance job, or SQLite CLI. One replica and rollback
+> journaling do not prove Azure Files is safe for every workload. Validate
+> persistence, concurrent requests, restarts, and integrity in your Azure
+> environment before relying on this for important data. If multiple database
+> processes or clients are required, use a database architecture designed for them
+> rather than relying on this mount option.
+
+Both minimum and maximum replicas are fixed at one. Multiple-revision mode is
+used only so the hook can explicitly deactivate all old revisions. Before every
+provision, the hook deactivates old revisions and checks that their replica lists
+are empty. If shutdown is still in progress, setup stops; rerun it after shutdown.
+A unique suffix creates a new revision even for an unchanged image. The
+postprovision hook checks exactly one active revision and the fixed scale limits.
+
+Updates intentionally interrupt availability. Never run simultaneous setup or
+deployment jobs, manually reactivate an old revision, or use rolling image updates:
+replica limits apply per revision, not across revisions. Serialize any future
+deployment automation for this app. CI serializes dev deployments, deactivates old
+revisions, waits for every old replica list to become empty, then activates the
+new digest and verifies that it alone is active, healthy, and receives all traffic.
+This queue does not coordinate with manual setup runs. Do not share the SQLite
+file with other apps.
+If provisioning fails after shutdown, fix the failure and rerun setup; the app
+may remain offline until the new revision becomes healthy.
+
+For a consumer image-only update, run `Setup.ps1` and choose option 2. With one
+existing azd environment it is selected automatically; otherwise choose from the
+list. Sign Azure CLI into the target subscription beforehand. The script validates
+the app and resource-group ownership, selects a release, resolves its digest,
+stops old replicas, and changes only the container image with a new revision
+suffix. It does not run `azd up`, provision resources, or mutate Entra registrations.
+Rechecking replica limits and stopping old writers are necessary SQLite additions
+to the reference's image-only process. If shutdown is still in progress, rerun
+after it completes. Replica limits remain fixed at one.
+
+Choose full setup when infrastructure or identity settings need reconciliation.
+For maintainer setup, change the profile's digest and rerun the maintainer script.
+
+Back up the database while all revisions are inactive, retaining any rollback
+journal until SQLite recovery has completed. Share soft-delete retention protects
+deleted shares for seven days; it is not a database backup. Do not run `azd down`
+unless you intend to remove the environment and its persisted data. Never commit
+local azd environments, profiles, database files, or backups.
+
+## Verification
+
+Run the offline setup-hook tests without Azure authentication or resources:
+
+```powershell
+pwsh -NoProfile -File ./Deployment/Test-Setup.ps1
+pwsh -NoProfile -File ./Deployment/Test-ConsumerSetup.ps1
+```
+
+These use mocked Azure and azd commands to cover new/existing environments,
+ownership rejection, incomplete shutdown, Entra scope/redirect preservation, and
+rejection of multiple active revisions.
+Consumer tests also cover first-time collection, catalog migration, both menus,
+dry runs, cancellation, release digest validation, and image-only updates without
+provisioning or identity hooks.
+
+With Bash and jq installed, run the offline CI deployment tests:
+
+```bash
+bash .github/scripts/test-workflows.sh
+```
+
+These cover ordered writer shutdown, stuck replicas, malformed Azure responses,
+CLI failures, wrong scale/mount/URL, mutable image rejection, and image tags.
+Shell scripts are checked out with LF endings through
+[.gitattributes](../.gitattributes).
+
+After setup, open the printed HTTPS URL and sign in as the allowed user. Verify
+`/api/health`, create an activity and entry, restart the app, and confirm the
+records remain. Exercise concurrent writes and run offline `PRAGMA integrity_check`
+against a backup. Confirm other users receive 403 and unauthenticated API calls
+receive 401. Confirm only one revision is active and replica count is one.
+
+Local compilation and smoke tests do not verify Azure quota, region availability,
+SMB mount permissions/locking, tenant consent, or live Microsoft sign-in.

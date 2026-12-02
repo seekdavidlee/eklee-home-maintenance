@@ -1,0 +1,42 @@
+using System.Globalization;
+using FluentValidation;
+
+namespace Eklee.HomeMaintenance.Models;
+
+public sealed class ActivityRequestValidator : AbstractValidator<ActivityRequest>
+{
+    public ActivityRequestValidator()
+    {
+        RuleFor(request => request.Name).Must(name => !string.IsNullOrWhiteSpace(name))
+            .WithMessage("A nonblank name is required.");
+        RuleFor(request => request.Name).Must(name => name is null || name.Trim().Length <= 200)
+            .WithMessage("Name must contain at most 200 characters after trimming.");
+        RuleFor(request => request.Description).MaximumLength(2000);
+    }
+}
+
+public sealed class MaintenanceEntryRequestValidator : AbstractValidator<MaintenanceEntryRequest>
+{
+    public MaintenanceEntryRequestValidator()
+    {
+        RuleFor(request => request.ActivityId).GreaterThan(0);
+        RuleFor(request => request.MaintenanceDate).Must(value => CalendarDate.TryParse(value, out _))
+            .WithMessage("Maintenance date must be a valid yyyy-MM-dd calendar date.");
+        RuleFor(request => request.Notes).MaximumLength(4000);
+    }
+}
+
+public static class CalendarDate
+{
+    public static bool TryParse(string? value, out DateOnly date)
+    {
+        date = default;
+        return value is { Length: 10 } && DateOnly.TryParseExact(value, "yyyy-MM-dd",
+            CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
+    }
+
+    public static string Format(DateOnly date)
+    {
+        return date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    }
+}
