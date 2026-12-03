@@ -102,17 +102,20 @@ not an internet-facing production host. Do not expose its proxy publicly.
 | Route | Behavior |
 |-------|----------|
 | `/` | Paginated activities with equipment names, next due dates, create/edit dialogs, and archive controls |
-| `/activities/:id` | Next due date, schedule and equipment editing, and archive controls |
+| `/activities/:id` | Next due date, completion logging, schedule and equipment editing, and archive controls |
 | `/equipment` | Paginated inventory with links to view and edit equipment |
 | `/equipment/new` | Add equipment |
 | `/equipment/:id` | View and edit saved equipment |
 
 The create dialog opens automatically on the first successful load when no
 active activities are found. Every activity created or edited in the UI has a
-repeat interval and first due date. Maintenance history and completion logging
-are not available in the UI. The existing API still exposes maintenance-entry
-operations and calculates next due dates from the latest recorded completion,
-or the first due date when no completion exists.
+repeat interval and first due date.
+
+To record completed work, open an active activity and select **Log completion**
+next to **Next due**. Confirm or change the completion date, optionally add notes,
+and select **Save entry**. The next due date updates based on the latest recorded
+completion. Until the first completion, the first due date is used. Maintenance
+history is available through the API, not the UI.
 
 When creating or editing an activity, leave **Equipment** set to **No equipment**,
 choose an existing item, or select **Add equipment**. Give the new item a name;

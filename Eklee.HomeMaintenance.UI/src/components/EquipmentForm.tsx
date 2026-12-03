@@ -51,7 +51,7 @@ export function EquipmentForm({ equipment, write, saved, cancel }: {
             setDraft(current => field.key === 'name' ? { ...current, name: next } : { ...current, [field.key]: next || null });
             setErrors({});
           }}
-          error={Boolean(error)} helperText={error || (field.key === 'notes' ? `${value.length}/300` : undefined)}
+          error={Boolean(error)} helperText={error || (field.key === 'notes' || field.key === 'warrantyDetails' ? `${value.length}/${field.maxLength}` : undefined)}
           slotProps={{ inputLabel: { shrink: 'type' in field ? true : undefined }, htmlInput: { maxLength: 'maxLength' in field ? field.maxLength : undefined } }} />;
       })}
       <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end' }}>

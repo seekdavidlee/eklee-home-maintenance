@@ -15,9 +15,13 @@ it('opens and edits a saved item from the equipment inventory', async () => {
   fireEvent.click(await screen.findByRole('link', { name: 'Furnace' }));
   const name = await screen.findByRole('textbox', { name: 'Equipment name' });
   expect(name).toHaveValue('Furnace');
+  const warranty = screen.getByRole('textbox', { name: 'Warranty details' });
+  expect(warranty).toHaveAttribute('maxLength', '150');
+  fireEvent.change(warranty, { target: { value: 'w'.repeat(150) } });
+  expect(screen.getByText('150/150')).toBeVisible();
   expect(screen.getByRole('textbox', { name: 'Additional information' })).toHaveValue('Basement');
   fireEvent.change(name, { target: { value: 'Main furnace' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save equipment' }));
   expect(await screen.findByRole('link', { name: 'Main furnace' })).toBeVisible();
-  expect(api.updateEquipment).toHaveBeenCalledWith(3, expect.objectContaining({ name: 'Main furnace', notes: 'Basement' }));
+  expect(api.updateEquipment).toHaveBeenCalledWith(3, expect.objectContaining({ name: 'Main furnace', notes: 'Basement', warrantyDetails: 'w'.repeat(150) }));
 });

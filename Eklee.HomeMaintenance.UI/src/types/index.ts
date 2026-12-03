@@ -42,7 +42,7 @@ export const equipmentFields = [
   { key: 'manufacturerName', label: 'Manufacturer name', maxLength: 200 },
   { key: 'purchaseDate', label: 'Purchase date', type: 'date' },
   { key: 'warrantyDate', label: 'Warranty date', type: 'date' },
-  { key: 'warrantyDetails', label: 'Warranty details', maxLength: 4000, multiline: true },
+  { key: 'warrantyDetails', label: 'Warranty details', maxLength: 150, multiline: true },
   { key: 'notes', label: 'Additional information', maxLength: 300, multiline: true },
 ] as const;
 

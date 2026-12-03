@@ -10,14 +10,14 @@ import { ApiError } from '../services/errors';
 import { ActivitySelect } from './ActivitySelect';
 import { Failure } from './States';
 
-export function EntryForm({ entry, activities, back, fixedActivityId }: {
+export function EntryForm({ entry, activities, back, close, fixedActivityId }: {
   entry?: MaintenanceEntry;
   activities: Activity[];
-  back: string;
   fixedActivityId?: number;
-}) {
+} & ({ back: string; close?: never } | { back?: never; close: () => void })) {
   const { api, changed } = useRuntime();
   const navigate = useNavigate();
+  const finish = back === undefined ? close : () => navigate(back);
   const [selectedId, setActivityId] = useState<number | null>(entry?.activityId ?? null);
   const activityId = fixedActivityId ?? selectedId;
   const [date, setDate] = useState(entry?.maintenanceDate || localToday());
@@ -36,7 +36,7 @@ export function EntryForm({ entry, activities, back, fixedActivityId }: {
       const result = entry ? await api.updateEntry(entry.id, body) : await api.createEntry(body);
       changed();
       return result;
-    }, () => navigate(back));
+    }, finish);
   };
   return <Box component="form" noValidate aria-label={entry ? 'Edit maintenance entry' : 'Record maintenance'} onSubmit={event => { event.preventDefault(); submit(); }} sx={{ maxWidth: 760, width: '100%' }}>
     <Stack spacing={2}>
@@ -47,7 +47,7 @@ export function EntryForm({ entry, activities, back, fixedActivityId }: {
       <TextField label={fixedActivityId ? 'Completion date' : 'Maintenance date'} type="date" required value={date} onChange={event => { setDate(event.target.value); setErrors({}); }} error={Boolean(fields.maintenancedate)} helperText={fields.maintenancedate} disabled={mutation.pending} slotProps={{ inputLabel: { shrink: true } }} />
       <TextField label="Notes (optional)" multiline minRows={5} value={notes} onChange={event => { setNotes(event.target.value); setErrors({}); }} error={Boolean(fields.notes)} helperText={fields.notes} disabled={mutation.pending} slotProps={{ htmlInput: { maxLength: 4000 } }} />
       <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end', flexWrap: 'wrap', gap: 1 }}>
-        <Button disabled={mutation.pending} onClick={() => navigate(back)}>Cancel</Button>
+        <Button disabled={mutation.pending} onClick={finish}>Cancel</Button>
         <Button type="submit" variant="contained" startIcon={<SaveOutlined />} disabled={mutation.pending || options.length === 0}>{mutation.pending ? 'Saving entry...' : 'Save entry'}</Button>
       </Stack>
     </Stack>

@@ -31,7 +31,7 @@ public sealed class EquipmentRequestValidator : AbstractValidator<EquipmentReque
         RuleFor(request => request.Name).NotEmpty().MaximumLength(200);
         RuleFor(request => request.SerialNumber).MaximumLength(200);
         RuleFor(request => request.ManufacturerName).MaximumLength(200);
-        RuleFor(request => request.WarrantyDetails).MaximumLength(4000);
+        RuleFor(request => request.WarrantyDetails).MaximumLength(150);
         RuleFor(request => request.Notes).MaximumLength(300);
         RuleFor(request => request.WarrantyDate).Must(IsOptionalDate)
             .WithMessage("Warranty date must be a valid yyyy-MM-dd calendar date.");

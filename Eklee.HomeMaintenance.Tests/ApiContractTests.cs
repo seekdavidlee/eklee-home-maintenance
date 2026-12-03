@@ -116,7 +116,7 @@ public sealed class ApiContractTests
         using var factory = new ApiFactory();
         using var client = factory.AuthorizedClient();
         var request = new EquipmentRequest("  Furnace  ", "SN-123", "Manufacturer", "2028-01-01",
-            "Parts warranty", "2026-01-01", new string('n', 300));
+            new string('w', 150), "2026-01-01", new string('n', 300));
         using var created = await client.PostAsJsonAsync("/api/equipment", request);
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var equipment = (await created.Content.ReadFromJsonAsync<Equipment>())!;
@@ -149,6 +149,8 @@ public sealed class ApiContractTests
         Assert.Null((await created.Content.ReadFromJsonAsync<Equipment>())!.WarrantyDate);
         await AssertErrorAsync(await client.PostAsJsonAsync("/api/equipment", new { name = "   " }), 422, "VALIDATION_ERROR");
         await AssertErrorAsync(await client.PostAsJsonAsync("/api/equipment", new { name = "Furnace", notes = new string('n', 301) }), 422, "VALIDATION_ERROR");
+        await AssertErrorAsync(await client.PostAsJsonAsync("/api/equipment", new { name = "Furnace", warrantyDetails = new string('w', 151) }), 422, "VALIDATION_ERROR");
+        await AssertErrorAsync(await client.PutAsJsonAsync(created.Headers.Location, new { name = "Furnace", warrantyDetails = new string('w', 151) }), 422, "VALIDATION_ERROR");
         await AssertErrorAsync(await client.PostAsJsonAsync("/api/equipment", new { name = "Furnace", purchaseDate = "2026-02-29" }), 422, "VALIDATION_ERROR");
         await AssertErrorAsync(await client.PostAsJsonAsync("/api/activities", new ActivityRequest("Replace filter", null, EquipmentId: long.MaxValue)), 422, "VALIDATION_ERROR");
     }
