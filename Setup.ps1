@@ -112,7 +112,7 @@ function Read-Target {
     $location = Read-RequiredValue 'Azure location' 'centralus'
     $prefix = Read-RequiredValue 'Resource prefix (3-10 lowercase letters/digits, starting with a letter)' 'hmhome'
     $resourceGroupName = Read-RequiredValue 'Azure resource group name' "$prefix-rg"
-    $appRegistrationName = Read-RequiredValue 'App registration name' "$prefix-app"
+    $appRegistrationName = Read-RequiredValue 'App registration name' "$prefix-apphm"
     $allowedUser = Read-GuidValue 'Allowed user object ID in this tenant' (Get-CurrentUserObjectId $tenantId)
     $customDomain = ConvertTo-SetupCustomDomain (Read-Host 'Custom subdomain (optional, e.g. app.example.com)')
     $target = @{
@@ -178,7 +178,7 @@ function Select-Target {
 function Complete-ConsumerTarget {
     param([System.Collections.IDictionary]$Target)
     if (-not $Target['resourceGroupName']) { $Target['resourceGroupName'] = Read-RequiredValue 'Azure resource group name' "$($Target.prefix)-rg" }
-    if (-not $Target['appRegistrationName']) { $Target['appRegistrationName'] = Read-RequiredValue 'App registration name' "$($Target.prefix)-app" }
+    if (-not $Target['appRegistrationName']) { $Target['appRegistrationName'] = Read-RequiredValue 'App registration name' "$($Target.prefix)-apphm" }
     if (-not $Target['allowedUserObjectId']) { $Target['allowedUserObjectId'] = Read-GuidValue 'Allowed user object ID in this tenant' (Get-CurrentUserObjectId $Target['tenantId']) }
     if ($Target['enablePrivateNetworking']) {
         throw 'Private networking is not implemented by the current infrastructure.'

@@ -59,7 +59,7 @@ foreach ($field in @(
             $field['default'] = $matches[0][$field.name]
         }
         if ($field.name -eq 'resourceGroupName' -and $target['prefix']) { $field['default'] = "$($target['prefix'])-rg" }
-        if ($field.name -eq 'appRegistrationName' -and $target['prefix']) { $field['default'] = "$($target['prefix'])-app" }
+        if ($field.name -eq 'appRegistrationName' -and $target['prefix']) { $field['default'] = "$($target['prefix'])-apphm" }
         if ($field.name -eq 'allowedUserObjectId' -and -not $field['default'] -and
             $account -is [System.Collections.IDictionary] -and $account['tenantId'] -eq $target['tenantId'] -and
             $account['user'] -is [System.Collections.IDictionary] -and $account['user']['type'] -eq 'user') {

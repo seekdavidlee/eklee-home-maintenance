@@ -111,7 +111,7 @@ catalog. You no longer need to create this file before running setup. Example:
       "location": "eastus",
       "prefix": "hmhome",
       "resourceGroupName": "hmhome-rg",
-      "appRegistrationName": "hmhome-consumer",
+      "appRegistrationName": "hmhome-apphm",
       "allowedUserObjectId": "<allowed-user-object-guid-in-this-tenant>"
     }
   ]
@@ -186,7 +186,8 @@ Changing or clearing the profile value does not remove old Container App hostnam
 bindings, certificates, DNS records, or Entra redirect URIs. Remove obsolete
 configuration separately after verifying that it is no longer needed.
 
-Setup creates or reuses uniquely named `<appRegistrationName>-api` and `-spa`
+The default registration name is `<prefix>-apphm`; existing profiles keep their
+configured name. Setup creates or reuses uniquely named `<appRegistrationName>-api` and `-spa`
 single-tenant registrations, exposes `access_as_user`, requests v2 access tokens,
 and preauthorizes the SPA for that scope. The API audience is the API client ID;
 the requested scope is `api://<api-client-id>/access_as_user`. It appends the
