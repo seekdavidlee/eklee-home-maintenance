@@ -48,7 +48,6 @@ revision=$(az containerapp update --name "$CONTAINER_APP_NAME" --resource-group 
   --revision-suffix "ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
   --min-replicas 1 --max-replicas 1 --query properties.latestRevisionName -o tsv)
 [[ -n "$revision" && "$revision" != None ]] || { echo '::error::Update returned no revision; app may be offline.'; exit 1; }
-az containerapp revision activate --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" --revision "$revision" --output none
 az containerapp ingress traffic set --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" --revision-weight "$revision=100" --output none
 
 for attempt in $(seq 1 48); do

@@ -33,7 +33,8 @@ az() {
         *) printf '[]\n' ;;
       esac ;;
     'containerapp update --name') printf 'new\n' ;;
-    'containerapp revision deactivate'|'containerapp revision activate'|'containerapp ingress traffic') ;;
+    'containerapp revision activate') echo 'RevisionAlreadyInRequestedState: new is already active.' >&2; return 1 ;;
+    'containerapp revision deactivate'|'containerapp ingress traffic') ;;
     *) echo "Unexpected Azure command: $*" >&2; return 1 ;;
   esac
 }
@@ -50,6 +51,7 @@ run_case() {
     grep -q '^containerapp replica list .*old-active' "$COMMAND_LOG"
     grep -q '^containerapp replica list .*old-inactive' "$COMMAND_LOG"
     grep -q '^containerapp update .*--container-name home-maintenance .*--image ghcr.io/' "$COMMAND_LOG"
+    grep -q '^containerapp ingress traffic set .*--revision-weight new=100' "$COMMAND_LOG"
     grep -q '^curl .*https://hm-test.example.com/api/health' "$COMMAND_LOG"
     awk '/^containerapp replica list .*old-inactive/ {stopped=1} /^containerapp update / {if (!stopped) exit 1}' "$COMMAND_LOG"
     if grep -q -- '--set-env-vars\|--remove-env-vars' "$COMMAND_LOG"; then echo 'Deployment changed provisioned identity settings.' >&2; exit 1; fi
