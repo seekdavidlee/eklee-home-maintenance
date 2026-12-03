@@ -89,10 +89,13 @@ Errors return `{ error: { code, message, details } }`. Details are null unless s
 
 [Program.cs](../Eklee.HomeMaintenance/Program.cs) composes the host. [Extensions.cs](../Eklee.HomeMaintenance/Extensions.cs) registers dependencies, JWT validation, authorization, middleware, and shared validation helpers. Controllers own HTTP contracts; models describe requests/responses; services own domain decisions and parameterized SQLite operations. The test project uses disposable real databases and in-process HTTP hosts.
 
-Relative database paths resolve against the application's content root, not the shell directory. The parent directory is created when persistence is first used. Generated database files and sidecars are ignored by Git. SQLite is essential; no in-memory substitute or fabricated success is used on failure.
+Relative database paths resolve against the application's content root, not the shell directory. The parent directory and database are created at startup. Generated database files and sidecars are ignored by Git. SQLite is essential; startup fails if migrations cannot be applied, and no in-memory substitute is used.
 
-[SchemaInitializer.cs](../Eklee.HomeMaintenance/Services/SchemaInitializer.cs) initializes schema version 3 transactionally, with activity schedules, restrictive foreign keys, and history indexes. No seed records are created.
-Use a fresh SQLite database. Earlier schema versions are not migrated and are left unchanged. To keep an existing file, point `ConnectionStrings__HomeMaintenance` at a new database path.
+[SchemaInitializer.cs](../Eklee.HomeMaintenance/Services/SchemaInitializer.cs) runs migrations once at startup from the [database directory](../Eklee.HomeMaintenance/database/). Each `YYYYMMDDHHMMSS` folder contains `push.sql` and `rollback.sql`. Applied versions are recorded in `SchemaMigrations`; pending scripts run in timestamp order in a single transaction. Unknown or missing migration history prevents startup. No seed records are created.
+
+Create a new, later timestamped folder for each change. Keep existing scripts unchanged and include a rollback script that reverses the schema change and deletes its version from `SchemaMigrations`. Rollbacks are manual, not automatic: stop the application, back up the database, and execute rollback scripts newest first in transactions. Rollbacks can destroy data. Migration scripts are copied to build and publish outputs.
+
+Use a fresh SQLite database for this migration baseline. Existing databases from the previous schema system are not supported; point `ConnectionStrings__HomeMaintenance` at a new database path.
 
 Each operation opens and disposes a connection with foreign keys enabled and a two-second lock timeout. Write transactions keep activity-reference checks and changes atomic; list transactions keep counts and items consistent. The Microsoft.Data.Sqlite async API does not make SQLite's underlying I/O asynchronous; this local single-user design does not assume database-server concurrency.
 

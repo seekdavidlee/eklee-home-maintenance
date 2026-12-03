@@ -1,59 +1,50 @@
+using System.Globalization;
 using Microsoft.Data.Sqlite;
 
 namespace Eklee.HomeMaintenance.Services;
 
 public static class SchemaInitializer
 {
-    public const int CurrentVersion = 3;
-
-    public static async Task InitializeAsync(SqliteConnection connection,
+    public static async Task InitializeAsync(SqliteConnection connection, string migrationsRoot,
         CancellationToken cancellationToken = default)
     {
-        using var versionCommand = SqliteDatabase.Command(connection, null, "PRAGMA user_version;");
-        var version = Convert.ToInt32(await versionCommand.ExecuteScalarAsync(cancellationToken));
-        if (version == CurrentVersion)
+        var directories = Directory.GetDirectories(migrationsRoot)
+            .OrderBy(Path.GetFileName, StringComparer.Ordinal).ToArray();
+        if (directories.Length == 0 || directories.Any(directory =>
+            !DateTime.TryParseExact(Path.GetFileName(directory), "yyyyMMddHHmmss", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out _) || !File.Exists(Path.Combine(directory, "push.sql"))
+                || !File.Exists(Path.Combine(directory, "rollback.sql"))))
         {
-            return;
+            throw new InvalidOperationException("Invalid database migrations directory.");
         }
         using var transaction = connection.BeginTransaction(deferred: false);
-        versionCommand.Transaction = transaction;
-        version = Convert.ToInt32(await versionCommand.ExecuteScalarAsync(cancellationToken));
-        if (version == CurrentVersion)
+        using var createHistory = SqliteDatabase.Command(connection, transaction,
+            "CREATE TABLE IF NOT EXISTS SchemaMigrations (Version TEXT PRIMARY KEY NOT NULL);");
+        await createHistory.ExecuteNonQueryAsync(cancellationToken);
+        using var getHistory = SqliteDatabase.Command(connection, transaction,
+            "SELECT Version FROM SchemaMigrations ORDER BY Version;");
+        var applied = new List<string>();
+        await using (var reader = await getHistory.ExecuteReaderAsync(cancellationToken))
         {
-            return;
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                applied.Add(reader.GetString(0));
+            }
         }
-        if (version != 0)
+        var versions = directories.Select(directory => Path.GetFileName(directory)!).ToArray();
+        if (applied.Count > versions.Length || !applied.SequenceEqual(versions.Take(applied.Count)))
         {
-            throw SqliteDatabase.Unavailable();
+            throw new InvalidOperationException("Database migration history does not match available migrations.");
         }
-        using var schema = SqliteDatabase.Command(connection, transaction, """
-                CREATE TABLE Activities (
-                    Id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    Name TEXT NOT NULL CHECK(length(trim(Name)) BETWEEN 1 AND 200),
-                    Description TEXT CHECK(Description IS NULL OR length(Description) <= 2000),
-                    IsArchived INTEGER NOT NULL DEFAULT 0 CHECK(IsArchived IN (0, 1)),
-                    ScheduleInterval INTEGER,
-                    ScheduleUnit TEXT,
-                    FirstDueDate TEXT,
-                    CHECK ((ScheduleInterval IS NULL AND ScheduleUnit IS NULL AND FirstDueDate IS NULL)
-                        OR (ScheduleInterval IS NOT NULL AND ScheduleInterval BETWEEN 1 AND 999
-                            AND ScheduleUnit IS NOT NULL AND ScheduleUnit IN ('days', 'weeks', 'months', 'years')
-                            AND FirstDueDate IS NOT NULL AND length(FirstDueDate) = 10))
-                );
-                CREATE TABLE MaintenanceEntries (
-                    Id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    ActivityId INTEGER NOT NULL REFERENCES Activities(Id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-                    MaintenanceDate TEXT NOT NULL CHECK(length(MaintenanceDate) = 10),
-                    Notes TEXT CHECK(Notes IS NULL OR length(Notes) <= 4000)
-                );
-                CREATE INDEX IX_MaintenanceEntries_Activity_Date_Id
-                    ON MaintenanceEntries(ActivityId, MaintenanceDate DESC, Id DESC);
-                CREATE INDEX IX_MaintenanceEntries_Date_Id
-                    ON MaintenanceEntries(MaintenanceDate DESC, Id DESC);
-                CREATE INDEX IX_Activities_Archived_Id ON Activities(IsArchived, Id);
-                PRAGMA user_version = 3;
-                """);
-        await schema.ExecuteNonQueryAsync(cancellationToken);
+        foreach (var directory in directories.Skip(applied.Count))
+        {
+            var sql = await File.ReadAllTextAsync(Path.Combine(directory, "push.sql"), cancellationToken);
+            using var migration = SqliteDatabase.Command(connection, transaction, sql);
+            await migration.ExecuteNonQueryAsync(cancellationToken);
+            using var record = SqliteDatabase.Command(connection, transaction,
+                "INSERT INTO SchemaMigrations (Version) VALUES ($version);", ("$version", Path.GetFileName(directory)));
+            await record.ExecuteNonQueryAsync(cancellationToken);
+        }
         transaction.Commit();
     }
 }

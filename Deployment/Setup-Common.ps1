@@ -80,9 +80,52 @@ function Invoke-SetupDeployment {
         & "$RepositoryPath/Deployment/Before-Provision.ps1"
         Write-Host 'Starting Azure provisioning...'
         Invoke-SetupCommand azd @('up') -StreamOutput
+        Set-SetupStorageAccess -Target $Target
         Write-Host "Application URL: $((Get-SetupEnvironment).APP_URL)"
     }
     finally { Pop-Location }
+}
+
+function Set-SetupStorageAccess {
+    param([System.Collections.IDictionary]$Target)
+    $account = Invoke-AzureJson @('account', 'show', '--subscription', $Target.subscriptionId)
+    if ($account.tenantId -ne $Target.tenantId -or $account.id -ne $Target.subscriptionId -or $account.user.type -ne 'user') {
+        throw 'Storage access requires an Azure CLI user signed in to the selected tenant and subscription.'
+    }
+    $user = Invoke-AzureJson @('ad', 'signed-in-user', 'show')
+    $userId = [guid]::Empty
+    if (-not [guid]::TryParse([string]$user.id, [ref]$userId) -or $userId -eq [guid]::Empty) {
+        throw 'Could not resolve the signed-in user object ID for storage access.'
+    }
+    $group = Invoke-AzureJson @('group', 'show', '--name', $Target.resourceGroupName, '--subscription', $Target.subscriptionId)
+    if ($group.tags['application'] -ne 'eklee-home-maintenance' -or $group.tags['azd-env-name'] -ne $Target.environmentName) {
+        throw 'Selected environment does not own the storage resource group.'
+    }
+    $storageAccounts = @(Invoke-AzureJson @('storage', 'account', 'list', '--resource-group', $Target.resourceGroupName,
+        '--subscription', $Target.subscriptionId))
+    if ($storageAccounts.Count -ne 1) { throw 'Expected exactly one application storage account; no storage roles were assigned.' }
+    $scope = [string]$storageAccounts[0].id
+    $expectedScope = "/subscriptions/$($Target.subscriptionId)/resourceGroups/$($Target.resourceGroupName)/providers/Microsoft.Storage/storageAccounts/"
+    if (-not $scope.StartsWith($expectedScope, [StringComparison]::OrdinalIgnoreCase) -or
+        $scope.Substring($expectedScope.Length) -notmatch '^[a-z0-9]{3,24}$') {
+        throw 'Storage account is outside the selected resource group.'
+    }
+    foreach ($role in @('Reader', 'Storage File Data Privileged Contributor')) {
+        $arguments = @('role', 'assignment', 'list', '--subscription', $Target.subscriptionId,
+            '--scope', $scope, '--assignee', $userId.ToString(), '--role', $role)
+        $assignments = @(Invoke-AzureJson $arguments)
+        if ($assignments.Count -eq 0) {
+            try {
+                $null = Invoke-AzureJson @('role', 'assignment', 'create', '--subscription', $Target.subscriptionId,
+                    '--scope', $scope, '--assignee-object-id', $userId.ToString(), '--assignee-principal-type', 'User', '--role', $role)
+            } catch {
+                throw "Could not assign '$role' on '$scope'. The setup user needs Microsoft.Authorization/roleAssignments/write (for example, Role Based Access Control Administrator at this scope). Rerun setup after access is granted. $($_.Exception.Message)"
+            }
+            $assignments = @(Invoke-AzureJson $arguments)
+        }
+        if ($assignments.Count -eq 0) { throw "Storage role '$role' could not be verified at '$scope'. Allow RBAC propagation and rerun setup." }
+    }
+    Write-Host "Verified storage RBAC for signed-in user $userId at $scope. Data access may take several minutes to propagate."
 }
 
 function Connect-ToTarget {

@@ -92,3 +92,83 @@ foreach ($scenario in @('existing', 'create', 'missing', 'denied')) {
     }
     Write-Host "PASS maintainer identity: $scenario"
 }
+
+$target['environmentName'] = 'hm-test'
+$target['allowedUserObjectId'] = '55555555-5555-5555-5555-555555555555'
+$storageScope = "$scope/providers/Microsoft.Storage/storageAccounts/hmteststorage"
+
+function Invoke-AzureJson {
+    param([string[]]$Arguments)
+    $script:azureCalls.Add($Arguments)
+    switch ($Arguments[0..1] -join ' ') {
+        'account show' {
+            return @{
+                id = $target.subscriptionId
+                tenantId = $(if ($script:scenario -eq 'wrong-tenant') { $clientId } else { $target.tenantId })
+                user = @{ type = $(if ($script:scenario -eq 'service-principal') { 'servicePrincipal' } else { 'user' }) }
+            }
+        }
+        'ad signed-in-user' { return @{ id = $(if ($script:scenario -eq 'invalid-user') { '' } else { $principalId }) } }
+        'group show' {
+            return @{ tags = @{
+                application = 'eklee-home-maintenance'
+                'azd-env-name' = $(if ($script:scenario -eq 'wrong-owner') { 'another-env' } else { $target.environmentName })
+            } }
+        }
+        'storage account' {
+            if ($script:scenario -eq 'no-storage') { return }
+            if ($script:scenario -eq 'ambiguous-storage') { return @(@{ id = $storageScope }, @{ id = "$storageScope-other" }) }
+            if ($script:scenario -eq 'wrong-scope') { return @{ id = "$scope/providers/Microsoft.Storage/storageAccounts/other/child" } }
+            return @{ id = $storageScope }
+        }
+        'role assignment' {
+            $role = $Arguments[$Arguments.IndexOf('--role') + 1]
+            if ($Arguments[2] -eq 'list') {
+                if ($script:scenario -eq 'existing' -or ($script:scenario -eq 'create' -and $script:createdRoles.Contains($role))) {
+                    return @{ id = 'assignment' }
+                }
+                return
+            }
+            if ($Arguments[2] -eq 'create') {
+                if ($script:scenario -eq 'denied') { throw 'Role assignment denied' }
+                $null = $script:createdRoles.Add($role)
+                return @{ id = 'assignment' }
+            }
+        }
+    }
+    throw "Unexpected Azure arguments: $Arguments"
+}
+
+foreach ($scenario in @('existing', 'create', 'missing', 'denied', 'wrong-tenant', 'service-principal',
+        'invalid-user', 'wrong-owner', 'no-storage', 'ambiguous-storage', 'wrong-scope')) {
+    $azureCalls = [System.Collections.Generic.List[object]]::new()
+    $createdRoles = [System.Collections.Generic.HashSet[string]]::new()
+    $failure = $null
+    try { $output = @(Set-SetupStorageAccess -Target $target 6>&1) }
+    catch { $failure = $_ }
+    $shouldSucceed = $scenario -in @('existing', 'create')
+    if ($shouldSucceed -eq ($null -ne $failure)) { throw "Unexpected storage result for ${scenario}: $failure" }
+    $roleCalls = @($azureCalls | Where-Object { $_[0] -eq 'role' })
+    foreach ($arguments in $roleCalls) {
+        if ($arguments[$arguments.IndexOf('--scope') + 1] -ne $storageScope -or
+            $arguments[$arguments.IndexOf('--subscription') + 1] -ne $target.subscriptionId -or
+            $arguments[$arguments.IndexOf('--role') + 1] -notin @('Reader', 'Storage File Data Privileged Contributor')) {
+            throw 'Storage assignment escaped the intended account scope or roles.'
+        }
+        $assigneeFlag = if ($arguments[2] -eq 'create') { '--assignee-object-id' } else { '--assignee' }
+        if ($arguments[$arguments.IndexOf($assigneeFlag) + 1] -ne $principalId) { throw 'Storage access was not assigned to the signed-in user.' }
+        if ($arguments[2] -eq 'create' -and $arguments[$arguments.IndexOf('--assignee-principal-type') + 1] -ne 'User') {
+            throw 'Storage access requires a User principal.'
+        }
+    }
+    if ($shouldSucceed) {
+        $expectedRoleCalls = if ($scenario -eq 'existing') { 2 } else { 6 }
+        if ($roleCalls.Count -ne $expectedRoleCalls) { throw 'Storage assignments were not reused or verified after creation.' }
+        if (($output -join "`n") -notlike '*Verified storage RBAC for signed-in user*') { throw 'Missing storage access confirmation.' }
+    } elseif ($scenario -notin @('missing', 'denied') -and $roleCalls.Count -ne 0) {
+        throw 'Setup attempted storage RBAC before validating the identity and storage target.'
+    }
+    if ($scenario -eq 'missing' -and $failure.Exception.Message -notlike '*could not be verified*') { throw 'Missing storage verification error.' }
+    if ($scenario -eq 'denied' -and $failure.Exception.Message -notlike '*roleAssignments/write*') { throw 'Missing role-assignment permission guidance.' }
+    Write-Host "PASS storage access: $scenario"
+}

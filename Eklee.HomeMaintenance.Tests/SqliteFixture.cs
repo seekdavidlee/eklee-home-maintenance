@@ -16,6 +16,7 @@ public sealed class SqliteFixture : IDisposable
     {
         Directory.CreateDirectory(Root);
         Database = new SqliteDatabase("Data Source=data/test.db", Root, 1);
+        Database.InitializeAsync().GetAwaiter().GetResult();
         Activities = new ActivityService(Database, new ActivityRequestValidator());
         Entries = new MaintenanceEntryService(Database, new MaintenanceEntryRequestValidator());
     }

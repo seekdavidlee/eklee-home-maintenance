@@ -307,6 +307,7 @@ function Invoke-ConsumerSetup {
             Invoke-ConsumerPreProvision -RepositoryPath $RepositoryPath
             & azd up
             if ($LASTEXITCODE -ne 0) { throw "azd failed (exit $LASTEXITCODE). Setup stopped." }
+            Set-SetupStorageAccess -Target $target
         }
     }
     finally { Pop-Location }

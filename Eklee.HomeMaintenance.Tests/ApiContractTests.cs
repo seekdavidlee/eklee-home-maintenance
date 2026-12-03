@@ -156,10 +156,33 @@ public sealed class ApiContractTests
     [Fact]
     public async Task DatabaseFailuresReturnSanitized503ForHealthAndPrivateData()
     {
-        using var factory = new ApiFactory(overrides: new() { ["ConnectionStrings:HomeMaintenance"] = "invalid-setting=private-value" });
+        using var factory = new ApiFactory();
         using var client = factory.AuthorizedClient();
+        await using var connection = await factory.Storage.OpenAsync();
+        using var drop = connection.CreateCommand();
+        drop.CommandText = "DROP TABLE MaintenanceEntries; DROP TABLE Activities;";
+        await drop.ExecuteNonQueryAsync();
         await AssertErrorAsync(await client.GetAsync("/api/health"), 503, "SERVICE_UNAVAILABLE");
         await AssertErrorAsync(await client.GetAsync("/api/activities"), 503, "SERVICE_UNAVAILABLE");
+    }
+
+    [Fact]
+    public void InvalidDatabaseConfigurationPreventsStartup()
+    {
+        using var factory = new ApiFactory(overrides: new() { ["ConnectionStrings:HomeMaintenance"] = "invalid-setting=private-value" });
+        Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+    }
+
+    [Fact]
+    public async Task StartupInitializesFreshDatabaseBeforeRequests()
+    {
+        using var factory = new ApiFactory();
+        File.Delete(Path.Combine(factory.Storage.Root, "data", "test.db"));
+        using var client = factory.CreateClient();
+        await using var connection = await factory.Storage.OpenAsync();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM SchemaMigrations;";
+        Assert.Equal(1, Convert.ToInt32(await command.ExecuteScalarAsync()));
     }
 
     [Fact]

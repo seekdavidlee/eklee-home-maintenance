@@ -23,6 +23,8 @@ authorization remains unchanged.
 - PowerShell 7.4+, Azure CLI, Azure Developer CLI, and an Azure subscription
 - Git and a checkout with a canonical GitHub HTTPS or SSH `origin`
 - Permission to create resource groups and resources and manage Entra applications
+- Permission to assign storage-account roles for full setup, such as Owner or
+  Role Based Access Control Administrator at the relevant scope
 - GitHub CLI authenticated to the intended repository for maintainer setup
 - Permission to configure GitHub environments and assign resource-group roles for maintainer setup
 - A public Linux amd64 application image in GHCR, pinned by its SHA-256 digest,
@@ -32,6 +34,18 @@ Azure public cloud is required by the current MSAL and API authority validation.
 Setup signs Azure CLI and azd into the specified tenant. Neither script stores
 credentials or asks for client secrets. Consumers do not need Node, .NET, Docker,
 or GitHub CLI when deploying a published image.
+
+After provisioning, consumer full setup and maintainer setup grant the signed-in
+Azure CLI user `Reader` and `Storage File Data Privileged Contributor` on the
+application storage account only. The latter permits reading, writing, and deleting
+Azure Files data over REST with Entra authorization, including overriding file
+permissions. It does not configure identity-based SMB mounting. The recipient is
+the user running setup, not the profile's `allowedUserObjectId`.
+
+Setup reuses existing assignments and verifies newly created assignments. Missing
+role-assignment permissions stop setup with guidance; rerun full setup after an
+administrator grants the required permission. Data access can take several minutes
+to propagate. Version-only updates do not change storage RBAC.
 
 ## Publish An Image
 

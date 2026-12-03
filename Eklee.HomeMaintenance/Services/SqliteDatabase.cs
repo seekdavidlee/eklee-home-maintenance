@@ -32,7 +32,6 @@ public sealed class SqliteDatabase(string? connectionString, string contentRoot,
             Directory.CreateDirectory(Path.GetDirectoryName(settings.DataSource)!);
             await using var connection = new SqliteConnection(settings.ToString());
             await connection.OpenAsync(cancellationToken);
-            await SchemaInitializer.InitializeAsync(connection, cancellationToken);
             return await operation(connection);
         }
         catch (Exception exception) when (exception is SqliteException or IOException
@@ -44,6 +43,15 @@ public sealed class SqliteDatabase(string? connectionString, string contentRoot,
                 (exception as SqliteException)?.SqliteExtendedErrorCode);
             throw Unavailable();
         }
+    }
+
+    public Task InitializeAsync(CancellationToken cancellationToken = default)
+    {
+        return ExecuteAsync(async connection =>
+        {
+            await SchemaInitializer.InitializeAsync(connection, Path.Combine(AppContext.BaseDirectory, "database"), cancellationToken);
+            return true;
+        }, cancellationToken);
     }
 
     public Task<bool> HealthAsync(CancellationToken cancellationToken = default)
