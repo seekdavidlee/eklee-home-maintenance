@@ -125,7 +125,7 @@ jobs:
           echo "image=$IMAGE_REPOSITORY@$digest" >> "$GITHUB_OUTPUT"
 
   deploy:
-    name: Deploy to Azure Container Apps
+    name: Deploy to ${{ github.ref_name == 'main' && 'Dev' || startsWith(github.ref_name, 'release/') && 'Release' || 'Branch' }}
     needs: build-and-push
     runs-on: ubuntu-latest
     environment: dev
