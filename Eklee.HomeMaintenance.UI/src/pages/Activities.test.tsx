@@ -2,11 +2,70 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { Activities } from './Activities';
-import { TestProviders, activity, testApi } from '../test/helpers';
+import { TestProviders, activity, entry, testApi } from '../test/helpers';
 import { ApiError } from '../services/errors';
 import { localToday } from '../services/validation';
 
 describe('activities workflow', () => {
+  it('only offers history for activities with entries and opens their history in a dialog', async () => {
+    const api = testApi();
+    const otherActivity = { ...activity, id: 2, name: 'No history' };
+    api.listActivities.mockResolvedValue({ items: [activity, otherActivity], page: 1, pageSize: 20, totalCount: 2 });
+    api.listEntries.mockImplementation(async query => ({ items: query.activityId === 1 ? [entry] : [], ...query, totalCount: query.activityId === 1 ? 1 : 0 }));
+    render(<TestProviders api={api}><Activities /></TestProviders>);
+    const trigger = await screen.findByRole('button', { name: 'View maintenance history for Activity one' });
+    expect(screen.queryByRole('button', { name: 'View maintenance history for No history' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await userEvent.click(trigger);
+    const dialog = within(screen.getByRole('dialog', { name: 'Maintenance history for Activity one' }));
+    expect(await dialog.findByText('2026-11-08')).toBeVisible();
+    expect(dialog.getByText('Entry notes')).toBeVisible();
+    expect(api.listEntries).toHaveBeenCalledWith({ activityId: 1, page: 1, pageSize: 20 }, expect.any(AbortSignal));
+    await userEvent.click(dialog.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(trigger).toHaveFocus();
+  });
+  it('hides the history button when there are no entries', async () => {
+    const api = testApi();
+    api.listEntries.mockImplementation(async query => ({ items: [], ...query, totalCount: 0 }));
+    render(<TestProviders api={api}><Activities /></TestProviders>);
+    await screen.findByRole('link', { name: 'Activity one' });
+    await waitFor(() => expect(api.listEntries).toHaveBeenCalledWith({ activityId: 1, page: 1, pageSize: 1 }, expect.any(AbortSignal)));
+    expect(screen.queryByRole('button', { name: /View maintenance history/ })).not.toBeInTheDocument();
+  });
+  it('paginates history for an archived activity and retries a failed page', async () => {
+    const api = testApi();
+    api.listActivities.mockResolvedValue({ items: [{ ...activity, isArchived: true }], page: 1, pageSize: 20, totalCount: 1 });
+    api.listEntries.mockImplementation(async query => ({ items: [{ ...entry, notes: query.page === 2 ? 'Older entry' : 'Latest entry' }], ...query, totalCount: 21 }));
+    render(<TestProviders api={api}><Activities /></TestProviders>);
+    await userEvent.click(await screen.findByRole('button', { name: 'View maintenance history for Activity one' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Maintenance history for Activity one' }));
+    expect(await dialog.findByText('Latest entry')).toBeVisible();
+    api.listEntries.mockRejectedValueOnce(new ApiError(503, 'History unavailable.'));
+    await userEvent.click(dialog.getByRole('button', { name: 'Go to next page' }));
+    expect(await dialog.findByText('History unavailable.')).toBeVisible();
+    await userEvent.click(dialog.getByRole('button', { name: 'Retry' }));
+    expect(await dialog.findByText('Older entry')).toBeVisible();
+    expect(api.listEntries).toHaveBeenLastCalledWith({ activityId: 1, page: 2, pageSize: 20 }, expect.any(AbortSignal));
+  });
+  it('keeps history hidden on availability errors and allows retry', async () => {
+    const api = testApi();
+    api.listEntries.mockRejectedValueOnce(new ApiError(503, 'History unavailable.'));
+    render(<TestProviders api={api}><Activities /></TestProviders>);
+    expect(await screen.findByText('History unavailable.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /View maintenance history/ })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('button', { name: 'View maintenance history for Activity one' })).toBeVisible();
+  });
+  it('shows history after logging the first completion', async () => {
+    const api = testApi();
+    api.listEntries.mockResolvedValueOnce({ items: [], page: 1, pageSize: 1, totalCount: 0 });
+    render(<TestProviders api={api}><Activities /></TestProviders>);
+    await userEvent.click(await screen.findByRole('button', { name: 'Log completion for Activity one' }));
+    expect(screen.queryByRole('button', { name: /View maintenance history/ })).not.toBeInTheDocument();
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Log completion' })).getByRole('button', { name: 'Save entry' }));
+    expect(await screen.findByRole('button', { name: 'View maintenance history for Activity one' })).toBeVisible();
+  });
   it('logs a completion for the selected active activity and refreshes the list', async () => {
     const api = testApi();
     const scheduled = { ...activity, nextDueDate: '2026-11-01' };
