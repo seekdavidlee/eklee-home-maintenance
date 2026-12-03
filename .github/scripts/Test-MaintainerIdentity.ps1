@@ -251,3 +251,133 @@ foreach ($scenario in @('existing', 'create', 'missing', 'denied', 'wrong-tenant
     if ($scenario -eq 'denied' -and $failure.Exception.Message -notlike '*roleAssignments/write*') { throw 'Missing role-assignment permission guidance.' }
     Write-Host "PASS storage access: $scenario"
 }
+
+$e2eClient = @{ id = [guid]::NewGuid().ToString(); appId = [guid]::NewGuid().ToString()
+    displayName = 'hm-test-e2e-github'; signInAudience = 'AzureADMyOrg' }
+$e2eApi = @{ id = [guid]::NewGuid().ToString(); appId = [guid]::NewGuid().ToString()
+    displayName = 'hm-test-e2e-api'; signInAudience = 'AzureADMyOrg' }
+$e2eClientPrincipal = [guid]::NewGuid().ToString()
+$e2eApiPrincipal = [guid]::NewGuid().ToString()
+$e2eRole = @{ id = [guid]::NewGuid().ToString(); value = 'E2E.Tester'; isEnabled = $true; allowedMemberTypes = @('Application') }
+$e2eSubject = 'repo:example@123/home@456:environment:runner-e2e'
+
+function Invoke-SetupCommand {
+    param([string]$Command, [string[]]$Arguments)
+    if ($Command -ne 'gh') { throw "Unexpected command: $Command" }
+    $script:githubCalls.Add($Arguments)
+    switch ($Arguments[1]) {
+        'repos/example/home/actions/oidc/customization/sub' {
+            return (@{ use_default = $true; sub_claim_prefix = 'repo:example@123/home@456' } | ConvertTo-Json)
+        }
+        'repos/example/home/environments' {
+            if ($script:scenario -eq 'fresh') { return }
+            $custom = $script:scenario -ne 'unrestricted'
+            return (@{ deployment_branch_policy = @{ custom_branch_policies = $custom }; protection_rules = @() } | ConvertTo-Json)
+        }
+        'repos/example/home/environments/runner-e2e/deployment-branch-policies' {
+            if ($script:scenario -in @('fresh', 'unrestricted')) { return }
+            if ($script:scenario -eq 'unexpected-policy') { return "tag`tmain" }
+            return "branch`tmain", "branch`trelease/*"
+        }
+        { $_ -in @('--method', 'set') } { return }
+    }
+    throw "Unexpected GitHub arguments: $Arguments"
+}
+
+function Invoke-AzureJson {
+    param([string[]]$Arguments)
+    $script:azureCalls.Add($Arguments)
+    $fresh = $script:scenario -in @('fresh', 'unrestricted', 'grant-denied')
+    switch ($Arguments[0..1] -join ' ') {
+        'account show' {
+            return @{ tenantId = $(if ($script:scenario -eq 'wrong-tenant') { $e2eApi.appId } else { $target.tenantId }); user = @{ type = 'user' } }
+        }
+        'ad app' {
+            $application = if ($Arguments[4] -eq $e2eClient.displayName) { $e2eClient } else { $e2eApi }
+            switch ($Arguments[2]) {
+                'list' {
+                    if ($fresh) { return }
+                    if ($application -eq $e2eApi) {
+                        return $e2eApi + @{ appRoles = @($e2eRole); identifierUris = @("api://$($e2eApi.appId)")
+                            api = @{ requestedAccessTokenVersion = 2 } }
+                    }
+                    return $application
+                }
+                'create' { return $application }
+                'federated-credential' {
+                    if ($fresh) { return }
+                    $subject = if ($script:scenario -eq 'foreign') { 'repo:other/home:environment:runner-e2e' } else { $e2eSubject }
+                    return @{ id = 'credential-object'; name = 'github-runner-e2e'; subject = $subject
+                        issuer = 'https://token.actions.githubusercontent.com'; audiences = @('api://AzureADTokenExchange') }
+                }
+            }
+        }
+        'ad sp' {
+            if ($fresh -and $Arguments[2] -eq 'list') { return }
+            if ($Arguments[4].Contains($e2eClient.appId)) { return @{ id = $e2eClientPrincipal } }
+            return @{ id = $e2eApiPrincipal; appRoleAssignmentRequired = -not $fresh }
+        }
+        'rest --method' {
+            if ($Arguments[2] -cne 'GET' -or $Arguments[4] -notlike "*/$e2eClientPrincipal/appRoleAssignments") {
+                throw "Unexpected Graph read: $Arguments"
+            }
+            if ($fresh) { return @{ value = @() } }
+            return @{ value = @(@{ resourceId = $e2eApiPrincipal; appRoleId = $e2eRole.id }) }
+        }
+    }
+    throw "Unexpected Azure arguments: $Arguments"
+}
+
+function Invoke-SetupGraph {
+    param([string]$Method, [string]$Uri, [object]$Body)
+    $script:graphCalls.Add(@{ method = $Method; uri = $Uri; body = $Body })
+    if ($script:scenario -eq 'grant-denied' -and $Uri.EndsWith('/appRoleAssignedTo')) { throw 'Entra consent denied' }
+}
+
+foreach ($scenario in @('fresh', 'existing', 'unrestricted', 'unexpected-policy', 'foreign', 'wrong-tenant', 'grant-denied')) {
+    $azureCalls = [System.Collections.Generic.List[object]]::new()
+    $githubCalls = [System.Collections.Generic.List[object]]::new()
+    $graphCalls = [System.Collections.Generic.List[object]]::new()
+    $failure = $null
+    try { $null = Set-MaintainerE2eIdentity -Target $target -Repository 'example/home' 6>&1 }
+    catch { $failure = $_ }
+    $expectedError = switch ($scenario) {
+        'unexpected-policy' { '*unexpected deployment policies*' }
+        'foreign' { '*unexpected federated credential*' }
+        'wrong-tenant' { '*maintainer profile tenant*' }
+        'grant-denied' { '*Entra consent denied*' }
+    }
+    if (($null -ne $failure) -ne [bool]$expectedError -or ($expectedError -and $failure.Exception.Message -notlike $expectedError)) {
+        throw "Unexpected E2E result for ${scenario}: $failure"
+    }
+    $writes = @($githubCalls | Where-Object { $_[0] -eq 'variable' })
+    if ($expectedError) {
+        if ($writes.Count) { throw 'E2E setup published variables after a provisioning failure.' }
+    } else {
+        $values = @{ E2E_TENANT_ID = $target.tenantId; E2E_CLIENT_ID = $e2eClient.appId
+            E2E_PRINCIPAL_OBJECT_ID = $e2eClientPrincipal; E2E_API_CLIENT_ID = $e2eApi.appId }
+        if ($writes.Count -ne $values.Count) { throw 'Expected four runner-e2e environment variables.' }
+        foreach ($write in $writes) {
+            if ($write[1] -ne 'set' -or $write[4] -ne $values[$write[2]] -or $write[-1] -ne 'runner-e2e') {
+                throw "Unexpected E2E variable write: $write"
+            }
+        }
+    }
+    if ($scenario -in @('fresh', 'unrestricted')) {
+        $branchWrites = @($githubCalls | Where-Object { $_[2] -eq 'POST' })
+        if ($branchWrites.Count -ne 2 -or 'name=main' -notin $branchWrites[0] -or 'name=release/*' -notin $branchWrites[1]) {
+            throw 'E2E setup did not restrict the environment to main and release branches.'
+        }
+        if ($graphCalls.Count -ne 4 -or $graphCalls[0].body.subject -ne $e2eSubject -or
+            $graphCalls[1].body.api.requestedAccessTokenVersion -ne 2 -or $graphCalls[1].body.appRoles[0].value -ne 'E2E.Tester' -or
+            -not $graphCalls[2].body.appRoleAssignmentRequired -or
+            $graphCalls[3].uri -notlike "*/$e2eApiPrincipal/appRoleAssignedTo" -or
+            $graphCalls[3].body.principalId -ne $e2eClientPrincipal -or
+            $graphCalls[3].body.appRoleId -ne $graphCalls[1].body.appRoles[0].id) {
+            throw 'Unexpected E2E credential, API, or app role provisioning.'
+        }
+    } elseif ($scenario -eq 'existing' -and ($graphCalls.Count -or @($githubCalls | Where-Object { $_[1] -eq '--method' }).Count)) {
+        throw 'E2E setup tried to recreate existing infrastructure.'
+    }
+    Write-Host "PASS runner-e2e identity: $scenario"
+}

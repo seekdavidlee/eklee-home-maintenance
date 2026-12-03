@@ -247,9 +247,9 @@ The final output identifies the deployment client ID and verified Azure scope.
 If role creation or verification fails, check that your signed-in account can
 assign roles on the resource group, allow for Azure RBAC propagation, and rerun
 maintainer setup. Existing assignments are reused. Subscription-wide Contributor
-is not required or granted. Earlier setup versions printed "No hosted E2E role
-was granted"; that referred to application test access, not Azure deployment
-access. There is no hosted E2E job or application authorization bypass.
+is not required or granted. Maintainer setup also provisions the separate
+[runner-local browser test identity](#runner-local-browser-tests), which has no
+Azure resource permissions.
 
 GitHub deployment jobs use `environment: dev` and `id-token: write`. Contributor
 does not grant Entra application-management rights; CI only updates the image and
@@ -313,18 +313,20 @@ it, logs a completion, and verifies all three after page reloads. CI removes the
 container and its named SQLite volume even when a test fails. No shared database
 or delete endpoint is used. This does not test interactive MSAL sign-in or Azure ingress.
 
-1. Register a dedicated single-tenant E2E API in Entra. Set
-  `api.requestedAccessTokenVersion` to `2`, use `api://<E2E_API_CLIENT_ID>` as its
-  identifier URI, and define an enabled `E2E.Tester` app role for `Application` members.
-2. Register a separate CI client, grant its service principal the E2E API's
-  application permission with admin consent, and create a GitHub OIDC federated
-  credential for `repo:<owner>/<repository>:environment:runner-e2e` using audience
-  `api://AzureADTokenExchange`. The principal needs no Azure resource permissions.
-3. Create the GitHub `runner-e2e` environment. Allow only `main` and `release/*`
-  in its deployment branch policy, and protect those branches with branch rules.
-  Set `E2E_TENANT_ID`, `E2E_CLIENT_ID`,
-  `E2E_PRINCIPAL_OBJECT_ID` (the CI application's **enterprise application** object ID),
-  and `E2E_API_CLIENT_ID` as environment variables.
+Full maintainer setup configures E2E automatically. With an existing maintainer
+profile, configure just E2E without redeploying Container Apps:
+
+```powershell
+./Deployment/Setup-Maintainer.ps1 -GitHubRepository <owner>/<repository> -E2eOnly
+```
+
+Sign in to `az` as a user in the maintainer tenant who can create app registrations
+and grant application permissions. Sign in to `gh` with repository admin access.
+Setup creates or reuses the E2E API and CI client, grants the `E2E.Tester` app role,
+and configures GitHub OIDC and the four `E2E_*` environment variables. It restricts
+`runner-e2e` to `main` and `release/*`; protect those branches with GitHub branch rules.
+If an existing environment has conflicting rules, setup stops rather than replacing
+them. Use `-WhatIf` to preview without making changes.
 
 The suite runs automatically on pushes to `main` and `release/*` and must pass
 before publishing the runtime image for those branches. Pull requests and other

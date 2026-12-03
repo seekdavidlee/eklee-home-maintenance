@@ -249,14 +249,14 @@ function Invoke-SetupGraph {
     finally { Remove-Item -LiteralPath $temporaryFile.FullName -Force }
 }
 
-function Set-MaintainerIdentity {
-    param([System.Collections.IDictionary]$Target, [string]$Repository)
+function Get-MaintainerOidcSubject {
+    param([string]$Repository, [string]$Environment)
     $oidc = (Invoke-SetupCommand gh @('api', "repos/$Repository/actions/oidc/customization/sub",
         '--header', 'X-GitHub-Api-Version: 2026-03-10') -join "`n") | ConvertFrom-Json -AsHashtable
     if ($oidc['use_default'] -ne $true) {
         throw "GitHub repository '$Repository' must use the default OIDC subject template for maintainer setup."
     }
-    $legacySubject = "repo:${Repository}:environment:dev"
+    $legacySubject = "repo:${Repository}:environment:$Environment"
     $subject = $legacySubject
     if ($oidc['sub_claim_prefix']) {
         $prefix = [string]$oidc['sub_claim_prefix']
@@ -267,10 +267,18 @@ function Set-MaintainerIdentity {
             throw "GitHub returned an unexpected OIDC subject prefix for '$Repository'."
         }
         if ($prefix -cnotlike 'repo:*') { $prefix = "repo:$prefix" }
-        $subject = "${prefix}:environment:dev"
+        $subject = "${prefix}:environment:$Environment"
     } elseif ($oidc['use_immutable_subject'] -eq $true) {
         throw "GitHub did not return the immutable OIDC subject prefix for '$Repository'. Check its Actions OIDC settings."
     }
+    return @{ Current = $subject; Legacy = $legacySubject }
+}
+
+function Set-MaintainerIdentity {
+    param([System.Collections.IDictionary]$Target, [string]$Repository)
+    $subjects = Get-MaintainerOidcSubject -Repository $Repository -Environment dev
+    $subject = $subjects.Current
+    $legacySubject = $subjects.Legacy
     $null = Invoke-SetupCommand gh @('api', '--method', 'PUT', "repos/$Repository/environments/dev", '--silent')
     $variables = (Invoke-SetupCommand gh @('variable', 'list', '--repo', $Repository, '--env', 'dev', '--json', 'name,value') -join "`n") | ConvertFrom-Json
     $existingClient = @($variables | Where-Object name -eq AZURE_CLIENT_ID)
@@ -345,4 +353,128 @@ function Set-MaintainerIdentity {
     Write-Host "GitHub dev deployment identity: $($application.appId)"
     Write-Host "Verified Azure Contributor access: $scope"
     Write-Host 'Configure dev branch restrictions and required reviewers before allowing GitHub deployments.'
+}
+
+function Set-RunnerE2eEnvironment {
+    param([string]$Repository)
+    $uri = "repos/$Repository/environments/runner-e2e"
+    $existing = Invoke-SetupCommand gh @('api', "repos/$Repository/environments", '--paginate',
+        '--jq', '.environments[] | select(.name == "runner-e2e")')
+    $environment = if ($existing) { ($existing -join "`n") | ConvertFrom-Json -AsHashtable }
+    if (-not $environment -or -not $environment['deployment_branch_policy'] -or
+        -not $environment['deployment_branch_policy']['custom_branch_policies']) {
+        if ($environment -and @($environment['protection_rules'] | Where-Object { $_ -and $_['type'] -ne 'branch_policy' }).Count) {
+            throw 'Set runner-e2e to selected branches (main and release/*) in GitHub before rerunning setup, so its existing protection rules are preserved.'
+        }
+        $null = Invoke-SetupCommand gh @('api', '--method', 'PUT', $uri, '--silent',
+            '--field', 'deployment_branch_policy[protected_branches]=false',
+            '--field', 'deployment_branch_policy[custom_branch_policies]=true')
+    }
+    $policies = @((Invoke-SetupCommand gh @('api', "$uri/deployment-branch-policies", '--paginate',
+        '--jq', '.branch_policies[] | [.type, .name] | @tsv')) | Where-Object { $_ })
+    $allowed = @('main', 'release/*')
+    $expected = @($allowed | ForEach-Object { "branch`t$_" })
+    if (@($policies | Where-Object { $_ -cnotin $expected }).Count) {
+        throw 'GitHub runner-e2e has unexpected deployment policies. Allow only the main and release/* branch patterns before rerunning setup.'
+    }
+    foreach ($branch in $allowed) {
+        if ("branch`t$branch" -cnotin $policies) {
+            $null = Invoke-SetupCommand gh @('api', '--method', 'POST', "$uri/deployment-branch-policies", '--silent',
+                '--raw-field', "name=$branch", '--raw-field', 'type=branch')
+        }
+    }
+}
+
+function Get-SetupServicePrincipal {
+    param([string]$ClientId)
+    $principals = @(Invoke-AzureJson @('ad', 'sp', 'list', '--filter', "appId eq '$ClientId'"))
+    if ($principals.Count -gt 1) { throw "Multiple Entra service principals found for '$ClientId'." }
+    if ($principals.Count -eq 1) { return $principals[0] }
+    return Invoke-AzureJson @('ad', 'sp', 'create', '--id', $ClientId)
+}
+
+function Set-MaintainerE2eIdentity {
+    param([System.Collections.IDictionary]$Target, [string]$Repository)
+    $account = Invoke-AzureJson @('account', 'show')
+    if ($account.tenantId -ne $Target.tenantId -or $account.user.type -ne 'user') {
+        throw 'Sign in with az login as a user in the maintainer profile tenant before configuring runner-e2e.'
+    }
+    $subjects = Get-MaintainerOidcSubject -Repository $Repository -Environment runner-e2e
+    Set-RunnerE2eEnvironment -Repository $Repository
+
+    $graph = 'https://graph.microsoft.com/v1.0'
+    $client = Get-SetupApplication "$($Target.appRegistrationName)-e2e-github"
+    $api = Get-SetupApplication "$($Target.appRegistrationName)-e2e-api"
+    if ($client.signInAudience -ne 'AzureADMyOrg' -or $api.signInAudience -ne 'AzureADMyOrg') {
+        throw 'Both runner-e2e registrations must be single-tenant applications.'
+    }
+
+    $credential = @{
+        name = 'github-runner-e2e'; issuer = 'https://token.actions.githubusercontent.com'
+        subject = $subjects.Current; audiences = @('api://AzureADTokenExchange')
+    }
+    $credentials = @(Invoke-AzureJson @('ad', 'app', 'federated-credential', 'list', '--id', $client.id))
+    $credentialUri = "$graph/applications/$($client.id)/federatedIdentityCredentials"
+    if ($credentials.Count -eq 0) {
+        Invoke-SetupGraph POST $credentialUri $credential
+    } else {
+        $current = $credentials[0]
+        if ($credentials.Count -ne 1 -or $current.name -cne $credential.name -or $current.issuer -cne $credential.issuer -or
+            @($current.audiences).Count -ne 1 -or $current.audiences[0] -cne $credential.audiences[0] -or
+            ($current.subject -cne $subjects.Current -and $current.subject -cne $subjects.Legacy)) {
+            throw 'The runner-e2e client already has an unexpected federated credential. Verify the registration before rerunning setup.'
+        }
+        if ($current.subject -cne $subjects.Current) {
+            Invoke-SetupGraph PATCH "$credentialUri/$($current.id)" @{ subject = $subjects.Current }
+        }
+    }
+
+    $role = @{ id = '18bb7f08-ee4e-4e51-95c4-f2b4c433ecae'; value = 'E2E.Tester'; isEnabled = $true
+        allowedMemberTypes = @('Application'); displayName = 'E2E Tester'; description = 'Run isolated maintenance UI tests.' }
+    $roles = @($api['appRoles'] | Where-Object { $_ })
+    $identifierUri = "api://$($api.appId)"
+    $identifierUris = @($api['identifierUris'] | Where-Object { $_ })
+    $apiSettings = $api['api']
+    if (($roles.Count -gt 0 -and ($roles.Count -ne 1 -or $roles[0].value -cne $role.value -or
+        -not $roles[0].isEnabled -or @($roles[0].allowedMemberTypes).Count -ne 1 -or
+        $roles[0].allowedMemberTypes[0] -cne 'Application')) -or
+        @($identifierUris | Where-Object { $_ -ne $identifierUri }).Count -gt 0 -or
+        ($apiSettings -and @($apiSettings['oauth2PermissionScopes'] | Where-Object { $_ }).Count -gt 0)) {
+        throw 'The runner-e2e API registration is not dedicated to the E2E.Tester app role. Verify it before rerunning setup.'
+    }
+    $apiUpdate = @{}
+    if ($roles.Count -eq 0) { $apiUpdate.appRoles = @($role) } else { $role = $roles[0] }
+    if ($identifierUris.Count -eq 0) { $apiUpdate.identifierUris = @($identifierUri) }
+    if (-not $apiSettings -or $apiSettings['requestedAccessTokenVersion'] -ne 2) {
+        $apiUpdate.api = @{ requestedAccessTokenVersion = 2 }
+    }
+    if ($apiUpdate.Count) { Invoke-SetupGraph PATCH "$graph/applications/$($api.id)" $apiUpdate }
+
+    $clientPrincipal = Get-SetupServicePrincipal $client.appId
+    $apiPrincipal = Get-SetupServicePrincipal $api.appId
+    if (-not $apiPrincipal['appRoleAssignmentRequired']) {
+        Invoke-SetupGraph PATCH "$graph/servicePrincipals/$($apiPrincipal.id)" @{ appRoleAssignmentRequired = $true }
+    }
+    $assignments = @()
+    $next = "$graph/servicePrincipals/$($clientPrincipal.id)/appRoleAssignments"
+    while ($next) {
+        $page = Invoke-AzureJson @('rest', '--method', 'GET', '--url', $next)
+        $assignments += @($page['value'] | Where-Object { $_ })
+        $next = $page['@odata.nextLink']
+    }
+    $otherAssignments = @($assignments | Where-Object { $_.resourceId -ne $apiPrincipal.id -or $_.appRoleId -ne $role.id })
+    if ($otherAssignments.Count) { throw 'The runner-e2e client has unexpected Entra app role assignments.' }
+    if (-not $assignments.Count) {
+        Invoke-SetupGraph POST "$graph/servicePrincipals/$($apiPrincipal.id)/appRoleAssignedTo" @{
+            principalId = $clientPrincipal.id; resourceId = $apiPrincipal.id; appRoleId = $role.id
+        }
+    }
+
+    foreach ($entry in @{
+        E2E_TENANT_ID = $Target.tenantId; E2E_CLIENT_ID = $client.appId
+        E2E_PRINCIPAL_OBJECT_ID = $clientPrincipal.id; E2E_API_CLIENT_ID = $api.appId
+    }.GetEnumerator()) {
+        $null = Invoke-SetupCommand gh @('variable', 'set', $entry.Key, '--body', $entry.Value, '--repo', $Repository, '--env', 'runner-e2e')
+    }
+    Write-Host 'Configured GitHub runner-e2e OIDC and Entra E2E.Tester access without Azure resource permissions.'
 }

@@ -2,6 +2,7 @@
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [string]$ProfilePath = (Join-Path $HOME '.eklee-home-maintenance/setup-dev.json'),
+    [switch]$E2eOnly,
     [Parameter(Mandatory)]
     [ValidatePattern('^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')]
     [string]$GitHubRepository
@@ -17,6 +18,15 @@ $target = if ($exists) {
     $profile
 } else { @{} }
 if ($target['purpose'] -and $target['purpose'] -ne 'maintainer') { throw 'Use a dedicated maintainer profile; do not reuse another deployment''s resources.' }
+if ($E2eOnly) {
+    if ($target['purpose'] -ne 'maintainer' -or -not $target['tenantId'] -or -not $target['appRegistrationName']) {
+        throw 'E2eOnly requires an existing maintainer profile with tenantId and appRegistrationName.'
+    }
+    if ($PSCmdlet.ShouldProcess($GitHubRepository, 'Configure Entra and GitHub runner-e2e access')) {
+        Set-MaintainerE2eIdentity -Target $target -Repository $GitHubRepository
+    }
+    return
+}
 $changed = -not $exists -or -not $target['purpose']
 $target['purpose'] = 'maintainer'
 $account = $null
@@ -115,12 +125,13 @@ if ($changed -and $PSCmdlet.ShouldProcess($ProfilePath, 'Save maintainer profile
     }
     finally { if (Test-Path -LiteralPath $temporaryPath) { Remove-Item -LiteralPath $temporaryPath -Force } }
 }
-if ($PSCmdlet.ShouldProcess("$($target.environmentName) / $GitHubRepository", 'Deploy non-production resources and configure GitHub dev OIDC')) {
+if ($PSCmdlet.ShouldProcess("$($target.environmentName) / $GitHubRepository", 'Deploy non-production resources and configure GitHub dev and runner-e2e OIDC')) {
     Get-Command gh -ErrorAction Stop | Out-Null
     Invoke-SetupDeployment -Target $target -RepositoryPath $repositoryPath
     Push-Location $repositoryPath
     try {
         Set-MaintainerIdentity -Target $target -Repository $GitHubRepository
+        Set-MaintainerE2eIdentity -Target $target -Repository $GitHubRepository
     }
     finally { Pop-Location }
 }
