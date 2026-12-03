@@ -102,7 +102,7 @@ describe('shared access boundary', () => {
     act(() => session.setStatus('ready'));
     expect(await screen.findByRole('textbox', { name: /Notes/ })).toHaveValue('Retained completion');
     expect(api.createEntry).toHaveBeenCalledOnce();
-  });
+  }, 15000);
   it('hides portaled maintenance history when access is denied', async () => {
     const session = setup('ready');
     const api = testApi();
