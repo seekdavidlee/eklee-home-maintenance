@@ -10,7 +10,7 @@ import type { Api } from '../services/api';
 import { ActivityLookup } from '../services/activityLookup';
 import { theme } from '../theme';
 
-export const activity = { id: 1, name: 'Activity one', description: 'Description', isArchived: false };
+export const activity = { id: 1, name: 'Activity one', description: 'Description', isArchived: false, schedule: null, nextDueDate: null };
 export const entry = { id: 12, activityId: 1, maintenanceDate: '2026-11-08', notes: 'Entry notes' };
 
 export function testApi() {

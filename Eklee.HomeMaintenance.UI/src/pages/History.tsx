@@ -53,7 +53,8 @@ export function History({ activityId, archived = false }: { activityId?: number;
   }, [responsePage, page, params, setParams]);
   const returnTo = encodeURIComponent(`${location.pathname}${location.search}`);
   const newPath = `/maintenance-entries/new?returnTo=${returnTo}${activityId ? `&activityId=${activityId}` : ''}`;
-  const recordAction = !archived ? <Button component={RouterLink} to={newPath} variant="contained" startIcon={<Add />}>Record maintenance</Button> : undefined;
+  const recordAction = !archived ? <Button component={RouterLink} to={newPath} variant="contained" startIcon={<Add />}>{activityId ? 'Log completion' : 'Record maintenance'}</Button> : undefined;
+  const title = activityId ? 'Activity log' : 'Maintenance history';
   const changePage = (nextPage: number, nextSize: number) => {
     const updated = new URLSearchParams(params);
     updated.set('page', String(nextPage));
@@ -73,9 +74,9 @@ export function History({ activityId, archived = false }: { activityId?: number;
     if (next.to) updated.set('toDate', next.to);
     setParams(updated);
   };
-  return <Stack component="section" spacing={2} aria-label="Maintenance history">
+  return <Stack component="section" spacing={2} aria-label={title}>
     <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
-      <Typography component={activityId ? 'h2' : 'h1'} variant={activityId ? 'h2' : 'h1'} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}><HistoryOutlined color="primary" />Maintenance history</Typography>
+      <Typography component={activityId ? 'h2' : 'h1'} variant={activityId ? 'h2' : 'h1'} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}><HistoryOutlined color="primary" />{title}</Typography>
       {recordAction}
     </Stack>
     <Box component="form" aria-label="Maintenance history filters" noValidate onSubmit={event => { event.preventDefault(); applyFilters(); }}>

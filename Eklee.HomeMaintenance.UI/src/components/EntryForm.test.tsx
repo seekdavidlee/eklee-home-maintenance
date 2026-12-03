@@ -8,9 +8,9 @@ import type { Runtime } from '../services/Runtime';
 import { ApiError } from '../services/errors';
 
 const activities = [
-  { id: 1, name: 'Current archived', description: null, isArchived: true },
-  { id: 2, name: 'Other archived', description: null, isArchived: true },
-  { id: 101, name: 'Active beyond page one', description: null, isArchived: false },
+  { id: 1, name: 'Current archived', description: null, isArchived: true, schedule: null, nextDueDate: null },
+  { id: 2, name: 'Other archived', description: null, isArchived: true, schedule: null, nextDueDate: null },
+  { id: 101, name: 'Active beyond page one', description: null, isArchived: false, schedule: null, nextDueDate: null },
 ];
 const entry = { id: 12, activityId: 1, maintenanceDate: '2026-11-08', notes: 'Retained notes' };
 

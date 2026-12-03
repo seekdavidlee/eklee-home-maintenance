@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { ActivityDialog, ActivityForm } from './ActivityForm';
@@ -34,8 +34,21 @@ describe('shared activity form', () => {
     await userEvent.type(screen.getByRole('textbox', { name: 'Name' }), ' Inspection ');
     await userEvent.dblClick(screen.getByRole('button', { name: 'Create activity' }));
     expect(createActivity).toHaveBeenCalledTimes(1);
-    expect(createActivity).toHaveBeenCalledWith({ name: 'Inspection', description: null });
+    expect(createActivity).toHaveBeenCalledWith({ name: 'Inspection', description: null, schedule: null });
     expect(screen.getByRole('button', { name: 'Saving activity...' })).toBeDisabled();
+  });
+  it('requires a first due date and submits a recurring schedule', async () => {
+    const value = runtime();
+    render(<RuntimeContext.Provider value={value}><ActivityForm saved={vi.fn()} cancel={vi.fn()} /></RuntimeContext.Provider>);
+    await userEvent.type(screen.getByRole('textbox', { name: 'Name' }), 'Inspection');
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Repeats' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Create activity' }));
+    expect(screen.getByText('Enter a valid calendar date.')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/^First due date/), { target: { value: '2027-03-01' } });
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Repeat every' }), { target: { value: '3' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Create activity' }));
+    expect(value.api.createActivity).toHaveBeenCalledWith({ name: 'Inspection', description: null,
+      schedule: { interval: 3, unit: 'months', firstDueDate: '2027-03-01' } });
   });
   it('opens a named dialog with focused form controls', async () => {
     render(<TestProviders api={testApi()}><ActivityDialog saved={vi.fn()} close={vi.fn()} /></TestProviders>);

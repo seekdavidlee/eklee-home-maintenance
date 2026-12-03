@@ -1,3 +1,3 @@
 namespace Eklee.HomeMaintenance.Models;
 
-public sealed record ActivityRequest(string? Name, string? Description);
+public sealed record ActivityRequest(string? Name, string? Description, ActivitySchedule? Schedule = null);

@@ -50,7 +50,7 @@ describe('activities workflow', () => {
     const dialog = screen.getByRole('dialog');
     await userEvent.type(within(dialog).getByRole('textbox', { name: 'Name' }), ' New activity ');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create activity' }));
-    await waitFor(() => expect(api.createActivity).toHaveBeenCalledWith({ name: 'New activity', description: null }));
+    await waitFor(() => expect(api.createActivity).toHaveBeenCalledWith({ name: 'New activity', description: null, schedule: null }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 });

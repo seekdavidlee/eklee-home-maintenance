@@ -44,10 +44,10 @@ All maintenance routes require the shared policy. Identifiers are positive gener
 | Method | Path | Contract |
 |--------|------|----------|
 | GET | `/api/health` | Anonymous readiness; 200 healthy or 503 unavailable |
-| POST | `/api/activities` | Create `{ name, description? }` |
+| POST | `/api/activities` | Create `{ name, description?, schedule? }` |
 | GET | `/api/activities` | List; `page`, `pageSize`, `includeArchived=false` |
 | GET | `/api/activities/{id}` | Retrieve active or archived activity |
-| PUT | `/api/activities/{id}` | Replace name/description, retain archive state |
+| PUT | `/api/activities/{id}` | Replace name, description, and schedule; retain archive state |
 | POST | `/api/activities/{id}/archive` | Idempotent archive preserving history |
 | POST | `/api/maintenance-entries` | Create `{ activityId, maintenanceDate, notes? }` |
 | GET | `/api/maintenance-entries` | History; `page`, `pageSize`, `activityId`, `fromDate`, `toDate` |
@@ -56,6 +56,15 @@ All maintenance routes require the shared policy. Identifiers are positive gener
 | DELETE | `/api/maintenance-entries/{id}` | Delete only the entry; 204 on success |
 
 Activity names are trimmed, required, and limited to 200 characters; descriptions allow 2,000 characters. Entry notes allow 4,000 characters. Dates must be valid ISO calendar dates in `yyyy-MM-dd` form, without timezone conversion.
+
+A recurring activity accepts a `schedule` such as `{ "interval": 3, "unit": "months", "firstDueDate": "2027-03-01" }`.
+The interval is a whole number from 1 to 999; units are `days`, `weeks`, `months`, and `years`.
+Omit the schedule or send `null` to leave the activity unscheduled or remove its schedule.
+
+Activity responses include `schedule` and `nextDueDate`. Until a completion is logged, the next due date is the first due date.
+After that, the API adds the interval to the latest actual completion date. For example, a March 15 completion on a three-month schedule is next due June 15, even if it was originally due March 1.
+Month and year intervals use the last valid day when the target month is shorter. The due date is `null` when unscheduled or when the result exceeds the supported calendar range.
+Edits, deletions, and reassignments affect the next due date on the next read. Use the `activityId` history filter to retrieve one activity's log.
 
 New entries and reassignment require an existing active activity. An entry retaining its archived activity remains editable and deletable. There is no activity deletion or restoration endpoint.
 
@@ -82,7 +91,8 @@ Errors return `{ error: { code, message, details } }`. Details are null unless s
 
 Relative database paths resolve against the application's content root, not the shell directory. The parent directory is created when persistence is first used. Generated database files and sidecars are ignored by Git. SQLite is essential; no in-memory substitute or fabricated success is used on failure.
 
-[SchemaInitializer.cs](../Eklee.HomeMaintenance/Services/SchemaInitializer.cs) applies transactional upgrades using `PRAGMA user_version`. Version 1 creates activities and entries with restrictive foreign keys; version 2 adds activity/archive and filtered/unfiltered date-history indexes. Current version is 2. A newer unknown schema is rejected. No seed records are created. Back up existing data before future upgrades.
+[SchemaInitializer.cs](../Eklee.HomeMaintenance/Services/SchemaInitializer.cs) initializes schema version 3 transactionally, with activity schedules, restrictive foreign keys, and history indexes. No seed records are created.
+Use a fresh SQLite database. Earlier schema versions are not migrated and are left unchanged. To keep an existing file, point `ConnectionStrings__HomeMaintenance` at a new database path.
 
 Each operation opens and disposes a connection with foreign keys enabled and a two-second lock timeout. Write transactions keep activity-reference checks and changes atomic; list transactions keep counts and items consistent. The Microsoft.Data.Sqlite async API does not make SQLite's underlying I/O asynchronous; this local single-user design does not assume database-server concurrency.
 
@@ -93,6 +103,6 @@ Each operation opens and disposes a connection with foreign keys enabled and a t
 dotnet list Eklee.HomeMaintenance.slnx package --vulnerable --include-transitive
 ```
 
-The focused gate passes 130 tests covering validation, CRUD, history preservation, archive/reassignment concurrency, filtering, pagination, schema upgrades, foreign keys, persistence failures, JWT validation, authorization denial, and HTTP envelopes. The Release build passes with no warnings or errors. No known vulnerable dependencies were reported at scaffolding time.
+The backend tests cover validation, CRUD, recurring due dates, history preservation, archive/reassignment concurrency, filtering, pagination, fresh schema initialization, foreign keys, persistence failures, JWT validation, authorization denial, and HTTP envelopes.
 
-The approved additive [React frontend](frontend.md) uses the existing API without changing its contracts or authorization. Deployment, infrastructure, reminders, scheduling, uploads, and multi-user features remain deferred. No hardcoded activity categories or automatic user records are included.
+The [React frontend](frontend.md) uses the same API and authorization policy. Recurring schedules track due dates without sending reminders. No hardcoded activity categories or automatic user records are included.

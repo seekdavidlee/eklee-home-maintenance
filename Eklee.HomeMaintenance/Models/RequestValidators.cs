@@ -12,6 +12,14 @@ public sealed class ActivityRequestValidator : AbstractValidator<ActivityRequest
         RuleFor(request => request.Name).Must(name => name is null || name.Trim().Length <= 200)
             .WithMessage("Name must contain at most 200 characters after trimming.");
         RuleFor(request => request.Description).MaximumLength(2000);
+        When(request => request.Schedule is not null, () =>
+        {
+            RuleFor(request => request.Schedule!.Interval).InclusiveBetween(1, 999);
+            RuleFor(request => request.Schedule!.Unit).Must(unit => unit is "days" or "weeks" or "months" or "years")
+                .WithMessage("Schedule unit must be days, weeks, months, or years.");
+            RuleFor(request => request.Schedule!.FirstDueDate).Must(value => CalendarDate.TryParse(value, out _))
+                .WithMessage("First due date must be a valid yyyy-MM-dd calendar date.");
+        });
     }
 }
 

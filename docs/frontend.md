@@ -9,8 +9,7 @@ The additive application is [Eklee.HomeMaintenance.UI](../Eklee.HomeMaintenance.
 It uses React, strict TypeScript, Vite, MUI/icons, Emotion, React Router, MSAL
 React/browser, and Axios. Source Sans 3 is bundled locally through Fontsource;
 no external font request is required. The existing [API contract](api.md) remains
-authoritative. No backend, SQLite schema, data, containers, or cloud resources
-are added or changed.
+authoritative for permitted operations and due-date calculation.
 
 Use Node 24.2 or a newer supported Node 24 release. From the repository root:
 
@@ -102,11 +101,15 @@ not an internet-facing production host. Do not expose its proxy publicly.
 
 | Route | Behavior |
 |-------|----------|
-| `/` | Paginated activities, include-archived switch, shared create/edit dialogs, confirmed archive |
-| `/activities/:id` | Active/archived detail, shared edit form, confirmed archive, constrained history |
+| `/` | Paginated activities with next due dates, overdue indicators, create/edit dialogs, and archive controls |
+| `/activities/:id` | Next due date, activity log, completion logging, schedule editing, and archive controls |
 | `/maintenance-entries` | History, all-activity lookup, inclusive date filters, pagination, edit links, confirmed deletion |
-| `/maintenance-entries/new` | Shared new-entry editor; no selected activity, local calendar date, blank notes |
+| `/maintenance-entries/new` | New-entry editor; activity is fixed when opened from its log, with today's date and blank notes by default |
 | `/maintenance-entries/:id` | Retrieve and edit an existing entry; retain its archived activity if unchanged |
+
+Select **Repeats** when creating or editing an activity to set its interval and first due date.
+Open the activity and select **Log completion** to record the date the work was actually done.
+The next due date moves from the most recent completion date, not the previous deadline.
 
 Selectors load every activity page at 100 records per request, sequentially
 with cancellation and a safety limit of 10,000 pages. An incomplete or excessive

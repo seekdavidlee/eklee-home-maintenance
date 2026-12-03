@@ -10,15 +10,16 @@ import { ApiError } from '../services/errors';
 import { ActivitySelect } from './ActivitySelect';
 import { Failure } from './States';
 
-export function EntryForm({ entry, activities, back, initialActivityId }: {
+export function EntryForm({ entry, activities, back, fixedActivityId }: {
   entry?: MaintenanceEntry;
   activities: Activity[];
   back: string;
-  initialActivityId?: number;
+  fixedActivityId?: number;
 }) {
   const { api, changed } = useRuntime();
   const navigate = useNavigate();
-  const [activityId, setActivityId] = useState<number | null>(entry?.activityId || initialActivityId || null);
+  const [selectedId, setActivityId] = useState<number | null>(entry?.activityId ?? null);
+  const activityId = fixedActivityId ?? selectedId;
   const [date, setDate] = useState(entry?.maintenanceDate || localToday());
   const [notes, setNotes] = useState(entry?.notes || '');
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -42,8 +43,8 @@ export function EntryForm({ entry, activities, back, initialActivityId }: {
       {mutation.error && <Failure error={mutation.error} />}
       {options.length === 0 && <Alert severity="info">No active activities are available.</Alert>}
       {archived && <Alert severity="info">This entry retains an archived activity. Reassignment requires an active activity.</Alert>}
-      <ActivitySelect activities={options} value={activityId} onChange={id => { setActivityId(id); setErrors({}); }} error={fields.activityid} disabled={mutation.pending} />
-      <TextField label="Maintenance date" type="date" required value={date} onChange={event => { setDate(event.target.value); setErrors({}); }} error={Boolean(fields.maintenancedate)} helperText={fields.maintenancedate} disabled={mutation.pending} slotProps={{ inputLabel: { shrink: true } }} />
+      {fixedActivityId ? <TextField label="Activity" value={activities.find(activity => activity.id === fixedActivityId)?.name ?? ''} error={Boolean(fields.activityid)} helperText={fields.activityid} slotProps={{ input: { readOnly: true } }} /> : <ActivitySelect activities={options} value={activityId} onChange={id => { setActivityId(id); setErrors({}); }} error={fields.activityid} disabled={mutation.pending} />}
+      <TextField label={fixedActivityId ? 'Completion date' : 'Maintenance date'} type="date" required value={date} onChange={event => { setDate(event.target.value); setErrors({}); }} error={Boolean(fields.maintenancedate)} helperText={fields.maintenancedate} disabled={mutation.pending} slotProps={{ inputLabel: { shrink: true } }} />
       <TextField label="Notes (optional)" multiline minRows={5} value={notes} onChange={event => { setNotes(event.target.value); setErrors({}); }} error={Boolean(fields.notes)} helperText={fields.notes} disabled={mutation.pending} slotProps={{ htmlInput: { maxLength: 4000 } }} />
       <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end', flexWrap: 'wrap', gap: 1 }}>
         <Button disabled={mutation.pending} onClick={() => navigate(back)}>Cancel</Button>

@@ -8,7 +8,7 @@ import { Link as RouterLink } from 'react-router-dom';
 import type { Activity } from '../types';
 import { useRuntime } from '../services/Runtime';
 import { useResource } from '../services/useResource';
-import { correctedPage } from '../services/validation';
+import { correctedPage, localToday } from '../services/validation';
 import { ActivityDialog } from '../components/ActivityForm';
 import { Confirmation } from '../components/Confirmation';
 import { Pagination } from '../components/Pagination';
@@ -29,6 +29,7 @@ export function Activities() {
     if (responsePage && responsePage !== query.page) setQuery(current => ({ ...current, page: responsePage }));
   }, [responsePage, query.page]);
   const create = <Button variant="contained" startIcon={<Add />} onClick={() => setEditing('new')}>Create activity</Button>;
+  const today = localToday();
   return <Stack spacing={2.5}>
     <Typography variant="h1" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}><HomeOutlined color="primary" />Activities</Typography>
     <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
@@ -40,11 +41,14 @@ export function Activities() {
     {resource.data && <Box>
       {resource.data.items.length === 0 ? <Empty title="No activities found" action={create} /> : <TableContainer sx={{ bgcolor: 'background.paper', border: 1, borderColor: 'divider', borderRadius: 1 }}>
         <Table aria-label="Activities" sx={{ minWidth: 680, tableLayout: 'fixed' }}>
-          <TableHead><TableRow><TableCell width="8%">ID</TableCell><TableCell width="26%">Activity</TableCell><TableCell width="34%">Description</TableCell><TableCell width="14%">Status</TableCell><TableCell width="18%">Actions</TableCell></TableRow></TableHead>
+          <TableHead><TableRow><TableCell width="27%">Activity</TableCell><TableCell width="25%">Description</TableCell><TableCell width="17%">Next due</TableCell><TableCell width="14%">Status</TableCell><TableCell width="17%">Actions</TableCell></TableRow></TableHead>
           <TableBody>{resource.data.items.map(activity => <TableRow key={activity.id} hover>
-            <TableCell>{activity.id}</TableCell>
             <TableCell><Link component={RouterLink} to={`/activities/${activity.id}`}>{activity.name}</Link></TableCell>
             <TableCell>{activity.description || ''}</TableCell>
+            <TableCell>{!activity.isArchived && activity.nextDueDate ? <>
+              <time dateTime={activity.nextDueDate}>{activity.nextDueDate}</time>
+              {activity.nextDueDate < today && <Typography variant="body2" color="error">Overdue</Typography>}
+            </> : '-'}</TableCell>
             <TableCell><Chip size="small" variant="outlined" label={activity.isArchived ? 'Archived' : 'Active'} color={activity.isArchived ? 'default' : 'primary'} /></TableCell>
             <TableCell>
               <Tooltip title={`Edit ${activity.name}`}><IconButton aria-label={`Edit ${activity.name}`} onClick={() => setEditing(activity)}><EditOutlined fontSize="small" /></IconButton></Tooltip>

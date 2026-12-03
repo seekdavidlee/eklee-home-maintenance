@@ -1,7 +1,8 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { AppRoutes } from './App';
-import { TestProviders, testApi } from './test/helpers';
+import { activity, TestProviders, testApi } from './test/helpers';
 import { ApiError } from './services/errors';
 import { safeReturn } from './services/validation';
 
@@ -25,6 +26,20 @@ describe('application routes', () => {
     render(<TestProviders api={api} path="/maintenance-entries/12?returnTo=%2Fmaintenance-entries%3Fpage%3D2"><AppRoutes /></TestProviders>);
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'Notes (optional)' })).toHaveValue('Entry notes'));
     expect(screen.getByRole('link', { name: 'Back to maintenance history' })).toHaveAttribute('href', '/maintenance-entries?page=2');
+  });
+  it('logs a completion under its activity and displays the refreshed due date', async () => {
+    const api = testApi();
+    const scheduled = { ...activity, schedule: { interval: 3, unit: 'months' as const, firstDueDate: '2027-03-01' } };
+    api.getActivity.mockResolvedValue({ ...scheduled, nextDueDate: '2027-03-01' });
+    render(<TestProviders api={api} path="/activities/1"><AppRoutes /></TestProviders>);
+    const log = await screen.findByRole('region', { name: 'Activity log' });
+    await userEvent.click(within(log).getAllByRole('link', { name: 'Log completion' })[0]!);
+    expect(await screen.findByRole('textbox', { name: 'Activity' })).toHaveAttribute('readonly');
+    fireEvent.change(screen.getByLabelText(/^Completion date/), { target: { value: '2027-03-15' } });
+    api.getActivity.mockResolvedValue({ ...scheduled, nextDueDate: '2027-06-15' });
+    await userEvent.click(screen.getByRole('button', { name: 'Save entry' }));
+    expect(api.createEntry).toHaveBeenCalledWith({ activityId: 1, maintenanceDate: '2027-03-15', notes: null });
+    expect(await screen.findByText('2027-06-15')).toBeInTheDocument();
   });
   it.each(['https://evil.test', '//evil.test', '/maintenance-entries/12', '/activities/1\\evil'])('rejects untrusted return %s', value => expect(safeReturn(value)).toBe('/maintenance-entries'));
 });

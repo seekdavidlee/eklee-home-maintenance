@@ -13,7 +13,7 @@ describe('contract validation', () => {
   });
   it('allows retaining but not reassigning an archived activity', () => {
     const body = { activityId: 1, maintenanceDate: '2026-11-08', notes: null };
-    const options = [{ id: 1, name: 'Archived', description: null, isArchived: true }];
+    const options = [{ id: 1, name: 'Archived', description: null, isArchived: true, schedule: null, nextDueDate: null }];
     expect(entryErrors(body, options, 1)).toEqual({});
     expect(entryErrors(body, options, 2)).toHaveProperty('activityid');
   });

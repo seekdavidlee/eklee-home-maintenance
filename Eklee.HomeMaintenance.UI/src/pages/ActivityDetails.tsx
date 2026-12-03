@@ -30,10 +30,10 @@ function Details({ id }: { id: number }) {
         <Typography variant="h1" sx={{ overflowWrap: 'anywhere', minWidth: 0 }}>{resource.data.name}</Typography>
         <Chip size="small" variant="outlined" label={resource.data.isArchived ? 'Archived' : 'Active'} color={resource.data.isArchived ? 'default' : 'primary'} />
       </Stack>
-      <Typography color="text.secondary">Activity #{resource.data.id}</Typography>
+      {!resource.data.isArchived && <Typography>Next due: {resource.data.nextDueDate ? <time dateTime={resource.data.nextDueDate}>{resource.data.nextDueDate}</time> : 'Not scheduled'}</Typography>}
+      <History activityId={id} archived={resource.data.isArchived} />
       <ActivityForm activity={resource.data} saved={resource.retry} cancel={() => navigate('/')} />
       {!resource.data.isArchived && <Button color="secondary" startIcon={<ArchiveOutlined />} onClick={() => setArchiving(true)} sx={{ alignSelf: 'flex-start' }}>Archive activity</Button>}
-      <History activityId={id} archived={resource.data.isArchived} />
       {archiving && <Confirmation title="Archive activity" label="Archive activity" icon={<ArchiveOutlined />} close={() => setArchiving(false)} write={async () => { await api.archiveActivity(id); changed(true); }} done={() => setArchiving(false)}>
         Archive {resource.data.name}? Maintenance history will be preserved. This cannot be restored.
       </Confirmation>}

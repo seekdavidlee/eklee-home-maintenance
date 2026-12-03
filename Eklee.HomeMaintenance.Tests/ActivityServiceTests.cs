@@ -7,6 +7,35 @@ public sealed class ActivityServiceTests : IDisposable
     private readonly SqliteFixture fixture = new();
 
     [Fact]
+    public async Task ScheduleUsesLatestActualCompletionAndFallsBackWhenLogIsEmpty()
+    {
+        var activity = await fixture.Activities.CreateAsync(new("Replace HVAC filter", null,
+            new(3, "months", "2027-03-01")));
+        Assert.Equal("2027-03-01", activity.NextDueDate);
+        var latest = await fixture.Entries.CreateAsync(new(activity.Id, "2027-03-15", null));
+        var backdated = await fixture.Entries.CreateAsync(new(activity.Id, "2027-02-28", null));
+        Assert.Equal("2027-06-15", (await fixture.Activities.GetAsync(activity.Id)).NextDueDate);
+        Assert.Equal("2027-06-15", Assert.Single((await fixture.Activities.ListAsync()).Items).NextDueDate);
+        await fixture.Entries.UpdateAsync(latest.Id, new(activity.Id, "2027-03-31", null));
+        Assert.Equal("2027-06-30", (await fixture.Activities.GetAsync(activity.Id)).NextDueDate);
+        await fixture.Entries.DeleteAsync(latest.Id);
+        Assert.Equal("2027-05-28", (await fixture.Activities.GetAsync(activity.Id)).NextDueDate);
+        await fixture.Entries.DeleteAsync(backdated.Id);
+        Assert.Equal("2027-03-01", (await fixture.Activities.GetAsync(activity.Id)).NextDueDate);
+    }
+
+    [Theory]
+    [InlineData(0, "months", "2027-03-01")]
+    [InlineData(1000, "months", "2027-03-01")]
+    [InlineData(3, "fortnights", "2027-03-01")]
+    [InlineData(3, "months", "2027-02-29")]
+    public async Task InvalidSchedulesAreRejected(int interval, string unit, string firstDueDate)
+    {
+        await SqliteFixture.ErrorAsync(422, () => fixture.Activities.CreateAsync(new("Inspection", null,
+            new(interval, unit, firstDueDate))));
+    }
+
+    [Fact]
     public async Task CrudTrimsNamesClearsOptionalTextAndPreservesArchiveState()
     {
         var created = await fixture.Activities.CreateAsync(new("  Inspection  ", "description"));

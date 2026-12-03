@@ -10,7 +10,7 @@ public sealed class SchemaInitializerTests : IDisposable
     private readonly SqliteFixture fixture = new();
 
     [Fact]
-    public async Task InitializesVersionTwoIndexesAndNoSeedsAtContentRoot()
+    public async Task InitializesCurrentSchemaWithIndexesAndNoSeedsAtContentRoot()
     {
         await fixture.Database.HealthAsync();
         Assert.True(File.Exists(Path.Combine(fixture.Root, "data", "test.db")));
@@ -24,41 +24,23 @@ public sealed class SchemaInitializerTests : IDisposable
         Assert.Equal(3, Convert.ToInt32(await indexes.ExecuteScalarAsync()));
     }
 
-    [Fact]
-    public async Task UpgradesVersionOneTransactionallyWithoutLosingRecords()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task OlderSchemasAreRejectedWithoutChangingRecords(int oldVersion)
     {
         var activity = await fixture.Activities.CreateAsync(new("Existing", null));
         var entry = await fixture.Entries.CreateAsync(new(activity.Id, "2026-01-01", null));
         await using (var connection = await fixture.OpenAsync())
         {
-            using var downgrade = SqliteDatabase.Command(connection, null, """
-                DROP INDEX IX_MaintenanceEntries_Activity_Date_Id;
-                DROP INDEX IX_MaintenanceEntries_Date_Id;
-                DROP INDEX IX_Activities_Archived_Id;
-                PRAGMA user_version = 1;
-                """);
+            using var downgrade = SqliteDatabase.Command(connection, null, $"PRAGMA user_version = {oldVersion};");
             await downgrade.ExecuteNonQueryAsync();
-            await SchemaInitializer.InitializeAsync(connection);
-            await SchemaInitializer.InitializeAsync(connection);
+            await SqliteFixture.ErrorAsync(503, () => SchemaInitializer.InitializeAsync(connection));
             using var version = SqliteDatabase.Command(connection, null, "PRAGMA user_version;");
-            Assert.Equal(2, Convert.ToInt32(await version.ExecuteScalarAsync()));
+            Assert.Equal(oldVersion, Convert.ToInt32(await version.ExecuteScalarAsync()));
+            using var count = SqliteDatabase.Command(connection, null, "SELECT COUNT(*) FROM MaintenanceEntries WHERE Id = $id;", ("$id", entry.Id));
+            Assert.Equal(1, Convert.ToInt32(await count.ExecuteScalarAsync()));
         }
-        Assert.Equal(entry, await fixture.Entries.GetAsync(entry.Id));
-    }
-
-    [Fact]
-    public async Task FailedUpgradeRollsBackNewIndexesAndVersion()
-    {
-        await using var connection = await fixture.OpenAsync();
-        using var setup = SqliteDatabase.Command(connection, null,
-            "DROP INDEX IX_MaintenanceEntries_Activity_Date_Id; PRAGMA user_version = 1;");
-        await setup.ExecuteNonQueryAsync();
-        await Assert.ThrowsAsync<SqliteException>(() => SchemaInitializer.InitializeAsync(connection));
-        using var version = SqliteDatabase.Command(connection, null, "PRAGMA user_version;");
-        Assert.Equal(1, Convert.ToInt32(await version.ExecuteScalarAsync()));
-        using var index = SqliteDatabase.Command(connection, null,
-            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'IX_MaintenanceEntries_Activity_Date_Id';");
-        Assert.Equal(0, Convert.ToInt32(await index.ExecuteScalarAsync()));
     }
 
     [Fact]
@@ -190,7 +172,7 @@ public sealed class SchemaInitializerTests : IDisposable
         Assert.Empty((await fixture.Activities.ListAsync()).Items);
         await using var connection = await fixture.OpenAsync();
         using var version = SqliteDatabase.Command(connection, null, "PRAGMA user_version;");
-        Assert.Equal(2, Convert.ToInt32(await version.ExecuteScalarAsync()));
+        Assert.Equal(SchemaInitializer.CurrentVersion, Convert.ToInt32(await version.ExecuteScalarAsync()));
     }
 
     public void Dispose() => fixture.Dispose();

@@ -3,11 +3,22 @@ export interface Activity {
   name: string;
   description: string | null;
   isArchived: boolean;
+  schedule: ActivitySchedule | null;
+  nextDueDate: string | null;
+}
+
+export const scheduleUnits = ['days', 'weeks', 'months', 'years'] as const;
+
+export interface ActivitySchedule {
+  interval: number;
+  unit: typeof scheduleUnits[number];
+  firstDueDate: string;
 }
 
 export interface ActivityRequest {
   name: string;
   description: string | null;
+  schedule?: ActivitySchedule | null;
 }
 
 export interface MaintenanceEntry {

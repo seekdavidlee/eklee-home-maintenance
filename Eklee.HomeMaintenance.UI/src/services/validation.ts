@@ -29,6 +29,12 @@ export function activityErrors(body: ActivityRequest): Record<string, string> {
   if (!body.name.trim()) errors.name = 'A nonblank name is required.';
   else if (body.name.trim().length > 200) errors.name = 'Use at most 200 characters after trimming.';
   if ((body.description?.length || 0) > 2000) errors.description = 'Use at most 2000 characters.';
+  if (body.schedule) {
+    if (!Number.isInteger(body.schedule.interval) || body.schedule.interval < 1 || body.schedule.interval > 999) {
+      errors['schedule.interval'] = 'Enter a whole number from 1 to 999.';
+    }
+    if (!calendarDate(body.schedule.firstDueDate)) errors['schedule.firstduedate'] = 'Enter a valid calendar date.';
+  }
   return errors;
 }
 
