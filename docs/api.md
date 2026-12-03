@@ -52,6 +52,7 @@ All maintenance routes require the shared policy. Identifiers are positive gener
 | POST | `/api/equipment` | Create named equipment with optional details |
 | GET | `/api/equipment` | List equipment by identifier; `page`, `pageSize` |
 | GET | `/api/equipment/{id}` | Retrieve saved equipment details |
+| PUT | `/api/equipment/{id}` | Replace the equipment name and optional details without changing activity links |
 | POST | `/api/maintenance-entries` | Create `{ activityId, maintenanceDate, notes? }` |
 | GET | `/api/maintenance-entries` | History; `page`, `pageSize`, `activityId`, `fromDate`, `toDate` |
 | GET | `/api/maintenance-entries/{id}` | Retrieve an entry |

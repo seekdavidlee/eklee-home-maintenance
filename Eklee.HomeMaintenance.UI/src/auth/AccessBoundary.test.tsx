@@ -9,6 +9,7 @@ import { AccessBoundary } from './AccessBoundary';
 import type { AccessStatus } from '../services/errors';
 import { ActivityDialog } from '../components/ActivityForm';
 import { RuntimeContext } from '../services/Runtime';
+import { MemoryRouter } from 'react-router-dom';
 import { ActivityLookup } from '../services/activityLookup';
 import { testApi } from '../test/helpers';
 import { version } from '../../package.json';
@@ -70,7 +71,7 @@ describe('shared access boundary', () => {
     const session = setup('ready');
     const api = testApi();
     const runtime = { api, lookup: new ActivityLookup(api), revision: 0, changed: vi.fn() };
-    render(<SessionContext.Provider value={session}><RuntimeContext.Provider value={runtime}><AccessBoundary><ActivityDialog close={vi.fn()} saved={vi.fn()} /></AccessBoundary></RuntimeContext.Provider></SessionContext.Provider>);
+    render(<SessionContext.Provider value={session}><RuntimeContext.Provider value={runtime}><MemoryRouter><AccessBoundary><ActivityDialog close={vi.fn()} saved={vi.fn()} /></AccessBoundary></MemoryRouter></RuntimeContext.Provider></SessionContext.Provider>);
     await userEvent.type(screen.getByRole('textbox', { name: 'Name' }), 'Retained dialog');
     act(() => session.setStatus('forbidden'));
     await screen.findByRole('heading', { name: 'Access denied (403)' });

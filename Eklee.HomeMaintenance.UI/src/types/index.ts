@@ -36,6 +36,16 @@ export interface EquipmentRequest {
 
 export interface Equipment extends EquipmentRequest { id: number }
 
+export const equipmentFields = [
+  { key: 'name', label: 'Equipment name', maxLength: 200 },
+  { key: 'serialNumber', label: 'Serial number', maxLength: 200 },
+  { key: 'manufacturerName', label: 'Manufacturer name', maxLength: 200 },
+  { key: 'purchaseDate', label: 'Purchase date', type: 'date' },
+  { key: 'warrantyDate', label: 'Warranty date', type: 'date' },
+  { key: 'warrantyDetails', label: 'Warranty details', maxLength: 4000, multiline: true },
+  { key: 'notes', label: 'Additional information', maxLength: 300, multiline: true },
+] as const;
+
 export interface MaintenanceEntry {
   id: number;
   activityId: number;

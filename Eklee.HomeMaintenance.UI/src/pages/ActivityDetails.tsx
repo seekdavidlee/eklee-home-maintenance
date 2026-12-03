@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { Button, Chip, Stack, Typography } from '@mui/material';
 import ArchiveOutlined from '@mui/icons-material/ArchiveOutlined';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useRuntime } from '../services/Runtime';
 import { useResource } from '../services/useResource';
 import { positiveId } from '../services/validation';
+import { equipmentReturn } from '../services/equipmentNavigation';
 import { ActivityForm } from '../components/ActivityForm';
 import { Confirmation } from '../components/Confirmation';
 import { BackLink, Failure, Loading, NotFound } from '../components/States';
@@ -18,6 +19,7 @@ export function ActivityDetails() {
 function Details({ id }: { id: number }) {
   const { api, changed, revision } = useRuntime();
   const navigate = useNavigate();
+  const location = useLocation();
   const [archiving, setArchiving] = useState(false);
   const resource = useResource(`activity:${id}:${revision}`, signal => api.getActivity(id, signal), true);
   return <Stack spacing={2.5}>
@@ -30,7 +32,10 @@ function Details({ id }: { id: number }) {
         <Chip size="small" variant="outlined" label={resource.data.isArchived ? 'Archived' : 'Active'} color={resource.data.isArchived ? 'default' : 'primary'} />
       </Stack>
       {!resource.data.isArchived && <Typography>Next due: {resource.data.nextDueDate ? <time dateTime={resource.data.nextDueDate}>{resource.data.nextDueDate}</time> : 'Not scheduled'}</Typography>}
-      <ActivityForm activity={resource.data} saved={resource.retry} cancel={() => navigate('/')} />
+      <ActivityForm activity={resource.data} saved={() => {
+        if (equipmentReturn(location.state)) void navigate(location.pathname, { replace: true, state: null });
+        resource.retry();
+      }} cancel={() => navigate('/')} />
       {!resource.data.isArchived && <Button color="secondary" startIcon={<ArchiveOutlined />} onClick={() => setArchiving(true)} sx={{ alignSelf: 'flex-start' }}>Archive activity</Button>}
       {archiving && <Confirmation title="Archive activity" label="Archive activity" icon={<ArchiveOutlined />} close={() => setArchiving(false)} write={async () => { await api.archiveActivity(id); changed(true); }} done={() => setArchiving(false)}>
         Archive {resource.data.name}? This cannot be restored.

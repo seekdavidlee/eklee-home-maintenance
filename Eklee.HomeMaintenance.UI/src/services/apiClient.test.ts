@@ -25,6 +25,19 @@ describe('authenticated live client', () => {
     expect(axios.getUri(request)).toBe('/api/activities');
     expect(request.headers.get('Authorization')).toBe('Bearer test-access-token');
   });
+  it.each([['GET', '/equipment'], ['POST', '/equipment'], ['GET', '/equipment/1']])('authenticates %s %s', async (method, url) => {
+    const { client, adapter } = setup();
+    await client.request({ method, url });
+    const request = adapter.mock.calls[0]![0];
+    expect(axios.getUri(request)).toBe(`/api${url}`);
+    expect(request.headers.get('Authorization')).toBe('Bearer test-access-token');
+  });
+  it.each(['/equipment/export', '/equipment/1/archive'])('blocks unsupported equipment path %s', async url => {
+    const { client, token, adapter } = setup();
+    await expect(client.get(url)).rejects.toThrow();
+    expect(token).not.toHaveBeenCalled();
+    expect(adapter).not.toHaveBeenCalled();
+  });
   it('never falls through after failed acquisition', async () => {
     const { client, token, adapter } = setup();
     token.mockRejectedValue(new AccessError('reauthentication'));

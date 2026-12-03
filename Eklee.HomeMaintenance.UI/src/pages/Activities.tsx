@@ -4,11 +4,12 @@ import Add from '@mui/icons-material/Add';
 import ArchiveOutlined from '@mui/icons-material/ArchiveOutlined';
 import EditOutlined from '@mui/icons-material/EditOutlined';
 import HomeOutlined from '@mui/icons-material/HomeOutlined';
-import { Link as RouterLink } from 'react-router-dom';
+import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
 import type { Activity } from '../types';
 import { useRuntime } from '../services/Runtime';
 import { useResource } from '../services/useResource';
 import { correctedPage, localToday } from '../services/validation';
+import { equipmentReturn } from '../services/equipmentNavigation';
 import { ActivityDialog } from '../components/ActivityForm';
 import { Confirmation } from '../components/Confirmation';
 import { Pagination } from '../components/Pagination';
@@ -16,10 +17,17 @@ import { Empty, Failure, Loading } from '../components/States';
 
 export function Activities() {
   const { api, revision, changed } = useRuntime();
-  const [query, setQuery] = useState({ page: 1, pageSize: 20, includeArchived: false });
-  const [editing, setEditing] = useState<Activity | 'new' | null>(null);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const restored = equipmentReturn(location.state);
+  const [query, setQuery] = useState(() => restored?.query ?? { page: 1, pageSize: 20, includeArchived: false });
+  const [editing, setEditing] = useState<Activity | 'new' | null>(() => restored ? restored.activity ?? 'new' : null);
   const [archiving, setArchiving] = useState<Activity | null>(null);
-  const initialLoadHandled = useRef(false);
+  const initialLoadHandled = useRef(Boolean(restored));
+  const closeEditor = () => {
+    setEditing(null);
+    if (restored) void navigate('/', { replace: true, state: null });
+  };
   const resource = useResource(`activities:${JSON.stringify(query)}:${revision}`, async signal => {
     const result = await api.listActivities(query, signal);
     const page = correctedPage(query.page, query.pageSize, result.totalCount);
@@ -67,7 +75,7 @@ export function Activities() {
       </TableContainer>}
       <Pagination data={resource.data} change={(page, pageSize) => setQuery({ ...query, page, pageSize })} />
     </Box>}
-    {editing && <ActivityDialog activity={editing === 'new' ? undefined : editing} close={() => setEditing(null)} saved={() => setEditing(null)} />}
+    {editing && <ActivityDialog activity={editing === 'new' ? undefined : editing} query={query} close={closeEditor} saved={closeEditor} />}
     {archiving && <Confirmation title="Archive activity" label="Archive activity" icon={<ArchiveOutlined />} close={() => setArchiving(null)} write={async () => { await api.archiveActivity(archiving.id); changed(true); }} done={() => setArchiving(null)}>
       Archive {archiving.name}? This cannot be restored.
     </Confirmation>}

@@ -9,19 +9,40 @@ public sealed class EquipmentService(SqliteDatabase database, IValidator<Equipme
     private const string Columns = "Id, Name, SerialNumber, ManufacturerName, WarrantyDate, WarrantyDetails, PurchaseDate, Notes";
 
     public Task<Equipment> CreateAsync(EquipmentRequest request, CancellationToken cancellationToken)
+        => SaveAsync(null, request, cancellationToken);
+
+    public Task<Equipment> UpdateAsync(long id, EquipmentRequest request, CancellationToken cancellationToken)
+    {
+        Extensions.ValidateId(id);
+        return SaveAsync(id, request, cancellationToken);
+    }
+
+    private Task<Equipment> SaveAsync(long? id, EquipmentRequest request, CancellationToken cancellationToken)
     {
         validator.ValidateRequest(request);
         return database.ExecuteAsync(async connection =>
         {
-            using var command = SqliteDatabase.Command(connection, null, """
+            var statement = id is null ? """
                 INSERT INTO Equipment (Name, SerialNumber, ManufacturerName, WarrantyDate, WarrantyDetails, PurchaseDate, Notes)
                 VALUES ($name, $serial, $manufacturer, $warranty, $details, $purchase, $notes)
-                RETURNING
-                """ + " " + Columns + ";", ("$name", request.Name!.Trim()), ("$serial", request.SerialNumber),
+                """ : """
+                UPDATE Equipment SET Name = $name, SerialNumber = $serial, ManufacturerName = $manufacturer,
+                    WarrantyDate = $warranty, WarrantyDetails = $details, PurchaseDate = $purchase, Notes = $notes
+                WHERE Id = $id
+                """;
+            using var command = SqliteDatabase.Command(connection, null, $"{statement} RETURNING {Columns};",
+                ("$name", request.Name!.Trim()), ("$serial", request.SerialNumber),
                 ("$manufacturer", request.ManufacturerName), ("$warranty", request.WarrantyDate),
                 ("$details", request.WarrantyDetails), ("$purchase", request.PurchaseDate), ("$notes", request.Notes));
+            if (id is not null)
+            {
+                command.Parameters.AddWithValue("$id", id.Value);
+            }
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            await reader.ReadAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+            {
+                throw new ApiException(404, ErrorCode.NOT_FOUND, "Equipment was not found.");
+            }
             return Read(reader);
         }, cancellationToken);
     }

@@ -37,6 +37,7 @@ public sealed class ApiContractTests
     [InlineData("GET", "/api/equipment")]
     [InlineData("POST", "/api/equipment")]
     [InlineData("GET", "/api/equipment/1")]
+    [InlineData("PUT", "/api/equipment/1")]
     [InlineData("GET", "/api/maintenance-entries")]
     [InlineData("POST", "/api/maintenance-entries")]
     [InlineData("GET", "/api/maintenance-entries/1")]
@@ -129,10 +130,13 @@ public sealed class ApiContractTests
         var activity = Assert.Single((await client.GetFromJsonAsync<PagedResult<Activity>>("/api/activities"))!.Items);
         Assert.Equal(equipment.Id, activity.EquipmentId);
         Assert.Equal(equipment.Name, activity.EquipmentName);
+        using var updated = await client.PutAsJsonAsync(created.Headers.Location, request with { Name = "Updated furnace" });
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+        Assert.Equal("Updated furnace", (await client.GetFromJsonAsync<Activity>(activityCreated.Headers.Location))!.EquipmentName);
         using var unlinked = await client.PutAsJsonAsync(activityCreated.Headers.Location, new ActivityRequest(activity.Name, null));
         Assert.Equal(HttpStatusCode.OK, unlinked.StatusCode);
         Assert.Null((await unlinked.Content.ReadFromJsonAsync<Activity>())!.EquipmentId);
-        Assert.Equal(equipment, await client.GetFromJsonAsync<Equipment>(created.Headers.Location));
+        Assert.Equal(equipment with { Name = "Updated furnace" }, await client.GetFromJsonAsync<Equipment>(created.Headers.Location));
     }
 
     [Fact]
@@ -253,7 +257,7 @@ public sealed class ApiContractTests
     }
 
     [Fact]
-    public async Task DevelopmentOpenApiContainsExactlyFourteenOperations()
+    public async Task DevelopmentOpenApiContainsExactlyFifteenOperations()
     {
         using var factory = new ApiFactory();
         using var client = factory.CreateClient();
@@ -263,7 +267,7 @@ public sealed class ApiContractTests
         var methods = new[] { "get", "post", "put", "delete" };
         var count = json.RootElement.GetProperty("paths").EnumerateObject()
             .Sum(path => path.Value.EnumerateObject().Count(operation => methods.Contains(operation.Name)));
-        Assert.Equal(14, count);
+        Assert.Equal(15, count);
     }
 
     [Fact]

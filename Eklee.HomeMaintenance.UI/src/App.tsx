@@ -13,6 +13,7 @@ import { AppLayout } from './components/Layout/AppLayout';
 import { NotFound } from './components/States';
 import { Activities } from './pages/Activities';
 import { ActivityDetails } from './pages/ActivityDetails';
+import { EditEquipment, EquipmentList, NewEquipment } from './pages/Equipment';
 import { theme } from './theme';
 
 export function App({ session }: { session: Session }) {
@@ -45,6 +46,9 @@ export function AppRoutes() {
     <Route element={<AppLayout />}>
       <Route index element={<Activities />} />
       <Route path="activities/:id" element={<ActivityDetails />} />
+      <Route path="equipment" element={<EquipmentList />} />
+      <Route path="equipment/new" element={<NewEquipment />} />
+      <Route path="equipment/:id" element={<EditEquipment />} />
       <Route path="*" element={<NotFound />} />
     </Route>
   </Routes>;

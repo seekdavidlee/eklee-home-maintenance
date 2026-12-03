@@ -9,7 +9,7 @@ export function createApiClient(session: Session, adapter?: AxiosAdapter) {
   const client = axios.create({ baseURL, timeout: 30000, adapter });
   client.interceptors.request.use(async request => {
     if (request.signal?.aborted) throw new axios.CanceledError();
-    if (!request.url || !/^\/(activities|maintenance-entries)(\/\d+(\/archive)?)?$/.test(request.url)) {
+    if (!request.url || !/^\/(?:(?:activities|maintenance-entries)(?:\/\d+(?:\/archive)?)?|equipment(?:\/\d+)?)$/.test(request.url)) {
       throw new Error('Unsupported API path.');
     }
     const token = await session.token();

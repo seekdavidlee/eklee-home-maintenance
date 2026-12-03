@@ -1,6 +1,7 @@
 import { AppBar, Box, Button, Container, IconButton, Stack, Toolbar, Tooltip, Typography } from '@mui/material';
 import HomeOutlined from '@mui/icons-material/HomeOutlined';
 import Logout from '@mui/icons-material/Logout';
+import BuildOutlined from '@mui/icons-material/BuildOutlined';
 import { NavLink, Outlet } from 'react-router-dom';
 import { useSession } from '../../auth/context';
 
@@ -16,6 +17,7 @@ export function AppLayout() {
     </AppBar>
     <Stack component="nav" aria-label="Main navigation" direction="row" spacing={1} sx={{ px: { xs: 2, sm: 3 }, py: 1, borderBottom: 1, borderColor: 'divider' }}>
       <Button component={NavLink} to="/" end startIcon={<HomeOutlined />} sx={{ '&.active': { bgcolor: 'action.selected' } }}>Activities</Button>
+      <Button component={NavLink} to="/equipment" startIcon={<BuildOutlined />} sx={{ '&.active': { bgcolor: 'action.selected' } }}>Equipment</Button>
     </Stack>
     <Container component="main" maxWidth="lg" sx={{ p: { xs: 2, sm: 3 }, minWidth: 0 }}>
       <Box sx={{ minWidth: 0 }}><Outlet /></Box>

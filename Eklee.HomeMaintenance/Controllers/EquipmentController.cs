@@ -38,4 +38,12 @@ public sealed class EquipmentController(EquipmentService service) : ControllerBa
     {
         return Ok(await service.GetAsync(id, cancellationToken));
     }
+
+    [HttpPut("{id}")]
+    [ProducesResponseType<ErrorEnvelope>(404)]
+    [ProducesResponseType<ErrorEnvelope>(422)]
+    public async Task<ActionResult<Equipment>> Update(long id, EquipmentRequest request, CancellationToken cancellationToken)
+    {
+        return Ok(await service.UpdateAsync(id, request, cancellationToken));
+    }
 }

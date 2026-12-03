@@ -103,6 +103,9 @@ not an internet-facing production host. Do not expose its proxy publicly.
 |-------|----------|
 | `/` | Paginated activities with equipment names, next due dates, create/edit dialogs, and archive controls |
 | `/activities/:id` | Next due date, schedule and equipment editing, and archive controls |
+| `/equipment` | Paginated inventory with links to view and edit equipment |
+| `/equipment/new` | Add equipment |
+| `/equipment/:id` | View and edit saved equipment |
 
 The create dialog opens automatically on the first successful load when no
 active activities are found. Every activity created or edited in the UI has a
@@ -115,7 +118,9 @@ When creating or editing an activity, leave **Equipment** set to **No equipment*
 choose an existing item, or select **Add equipment**. Give the new item a name;
 its serial number, manufacturer, purchase date, warranty date, warranty details,
 and additional information are optional. Additional information is limited to 300 characters.
-Saving the equipment selects it for the activity. Save the activity to apply the link.
+**Add equipment** opens a separate page. Saving returns to the activity with your
+draft restored and the new equipment selected. Canceling restores the draft and
+the previous selection. Save the activity to apply the link.
 
 Names are trimmed and limited to 200 characters, and descriptions to 2,000.
 Dates use native calendar inputs and `yyyy-MM-dd` strings without timezone
