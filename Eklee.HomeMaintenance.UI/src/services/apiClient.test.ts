@@ -73,9 +73,19 @@ describe('authenticated live client', () => {
     await expect(client.get('/activities')).rejects.toMatchObject({ status });
     await expect(client.get('/activities')).rejects.not.toThrow('internal error');
   });
-  it('parses safe field detail arrays defensively', () => {
+  it('parses dictionary field details defensively', () => {
     const response = { status: 422, data: { error: { details: { Name: ['Name is required'], Notes: { unsafe: 'no' } } } } };
     const error = normalizeError(new AxiosError('private', '', undefined, undefined, response as never));
     expect(error).toMatchObject({ fields: { name: 'Name is required' } });
+  });
+  it('parses validator field details and combines messages for the same field', () => {
+    const response = { status: 422, data: { error: { code: 'VALIDATION_ERROR', details: [
+      { field: 'Schedule.FirstDueDate', message: 'Enter a date.' },
+      { field: 'Schedule.FirstDueDate', message: 'Use YYYY-MM-DD.' },
+      { field: 'Notes', message: { invalid: true } },
+    ] } } };
+    const error = normalizeError(new AxiosError('private', '', undefined, undefined, response as never));
+    expect(error).toMatchObject({ status: 422, fields: { 'schedule.firstduedate': 'Enter a date. Use YYYY-MM-DD.' } });
+    expect(error).not.toHaveProperty('fields.notes');
   });
 });

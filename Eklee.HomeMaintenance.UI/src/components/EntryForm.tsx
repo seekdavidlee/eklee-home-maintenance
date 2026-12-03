@@ -1,14 +1,25 @@
 import { useState } from 'react';
-import { Alert, Box, Button, Stack, TextField } from '@mui/material';
+import { Alert, Box, Button, Dialog, DialogContent, DialogTitle, Stack, TextField } from '@mui/material';
 import SaveOutlined from '@mui/icons-material/SaveOutlined';
 import { useNavigate } from 'react-router-dom';
 import type { Activity, MaintenanceEntry } from '../types';
+import { useSession } from '../auth/context';
 import { useRuntime } from '../services/Runtime';
 import { entryErrors, localToday } from '../services/validation';
 import { useMutation } from '../services/useMutation';
 import { ApiError } from '../services/errors';
 import { ActivitySelect } from './ActivitySelect';
 import { Failure } from './States';
+
+export function CompletionDialog({ activity, close }: { activity: Activity; close: () => void }) {
+  const { status } = useSession();
+  return <Dialog open={status === 'ready'} keepMounted fullWidth maxWidth="sm" aria-labelledby="log-completion-title">
+    <DialogTitle id="log-completion-title">Log completion</DialogTitle>
+    <DialogContent sx={{ '&&': { pt: 2 } }}>
+      <EntryForm activities={[activity]} fixedActivityId={activity.id} close={close} />
+    </DialogContent>
+  </Dialog>;
+}
 
 export function EntryForm({ entry, activities, back, close, fixedActivityId }: {
   entry?: MaintenanceEntry;

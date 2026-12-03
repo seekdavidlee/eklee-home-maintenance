@@ -24,18 +24,26 @@ export function normalizeError(error: unknown): Error {
   if (axios.isAxiosError(error)) {
     const status = error.response?.status || 0;
     const body: unknown = error.response?.data;
-    const fields: Record<string, string> = {};
+    const fields = new Map<string, string>();
     if (status === 400 || status === 422) {
       const envelope = body && typeof body === 'object' && 'error' in body ? body.error : null;
       const details = envelope && typeof envelope === 'object' && 'details' in envelope ? envelope.details : null;
-      if (details && typeof details === 'object' && !Array.isArray(details)) {
+      if (Array.isArray(details)) {
+        for (const detail of details as unknown[]) {
+          if (!detail || typeof detail !== 'object' || !('field' in detail) || typeof detail.field !== 'string'
+            || !('message' in detail) || typeof detail.message !== 'string') continue;
+          const field = detail.field.toLowerCase();
+          const previous = fields.get(field);
+          fields.set(field, previous ? `${previous} ${detail.message}` : detail.message);
+        }
+      } else if (details && typeof details === 'object') {
         for (const [key, value] of Object.entries(details)) {
-          if (Array.isArray(value) && value.every(part => typeof part === 'string')) fields[key.toLowerCase()] = value.join(' ');
-          else if (typeof value === 'string') fields[key.toLowerCase()] = value;
+          if (Array.isArray(value) && value.every(part => typeof part === 'string')) fields.set(key.toLowerCase(), value.join(' '));
+          else if (typeof value === 'string') fields.set(key.toLowerCase(), value);
         }
       }
     }
-    return new ApiError(status, messages[status] || 'Could not reach the API. Check the connection and try again.', fields);
+    return new ApiError(status, messages[status] || 'Could not reach the API. Check the connection and try again.', Object.fromEntries(fields));
   }
   return new Error('Could not complete the request. Try again.');
 }

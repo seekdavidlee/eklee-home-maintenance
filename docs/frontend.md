@@ -92,10 +92,12 @@ exactly once and pins requests to the configured base origin. Same-origin
 proxying needs no backend CORS changes. Direct-origin hosting remains a
 separate topology requiring its own authorization and CORS review.
 
-Preview compatibility uses `host: true`, `allowedHosts: true`, and
-`strictPort: false`, with no frame-busting HTML headers. This intentionally
-broad development listener is for a trusted local/forwarded preview environment,
-not an internet-facing production host. Do not expose its proxy publicly.
+Preview compatibility uses `host: true` and `strictPort: false`, with no
+frame-busting HTML headers. Vite's default host restrictions still apply.
+For a forwarded preview that uses a trusted custom hostname, set
+`__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS` to that hostname (without a scheme or
+port) in the environment of the process that launches Vite. Do not expose the
+development server or its proxy publicly.
 
 ## Workflows
 

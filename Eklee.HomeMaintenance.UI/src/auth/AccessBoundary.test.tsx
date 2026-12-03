@@ -1,17 +1,19 @@
 import { useState } from 'react';
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { IPublicClientApplication } from '@azure/msal-browser';
 import { Session } from './session';
 import { SessionContext } from './context';
 import { AccessBoundary } from './AccessBoundary';
+import { AccessError } from '../services/errors';
 import type { AccessStatus } from '../services/errors';
 import { ActivityDialog } from '../components/ActivityForm';
 import { RuntimeContext } from '../services/Runtime';
 import { MemoryRouter } from 'react-router-dom';
 import { ActivityLookup } from '../services/activityLookup';
-import { testApi } from '../test/helpers';
+import { TestProviders, testApi } from '../test/helpers';
+import { AppRoutes } from '../App';
 import { version } from '../../package.json';
 
 function setup(status: AccessStatus) {
@@ -78,5 +80,38 @@ describe('shared access boundary', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     act(() => session.setStatus('ready'));
     expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Retained dialog');
+  });
+  it.each(['/', '/activities/1'])('hides the completion dialog on %s after a rejected save and retains the draft', async path => {
+    const session = setup('ready');
+    const api = testApi();
+    const user = userEvent.setup();
+    api.createEntry.mockImplementationOnce(async () => {
+      session.setStatus('unauthorized');
+      throw new AccessError('unauthorized');
+    });
+    render(<TestProviders api={api} path={path}><SessionContext.Provider value={session}><AccessBoundary><AppRoutes /></AccessBoundary></SessionContext.Provider></TestProviders>);
+    await user.click(await screen.findByRole('button', { name: /^Log completion/ }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Log completion' }));
+    const notes = dialog.getByRole('textbox', { name: /Notes/ });
+    await user.type(notes, 'Retained completion');
+    await user.click(dialog.getByRole('button', { name: 'Save entry' }));
+    const signIn = await screen.findByRole('button', { name: 'Sign in' });
+    await waitFor(() => expect(notes).not.toBeVisible());
+    await user.click(signIn);
+    expect(session.interact).toHaveBeenCalledOnce();
+    act(() => session.setStatus('ready'));
+    expect(await screen.findByRole('textbox', { name: /Notes/ })).toHaveValue('Retained completion');
+    expect(api.createEntry).toHaveBeenCalledOnce();
+  });
+  it('hides portaled maintenance history when access is denied', async () => {
+    const session = setup('ready');
+    const api = testApi();
+    render(<TestProviders api={api}><SessionContext.Provider value={session}><AccessBoundary><AppRoutes /></AccessBoundary></SessionContext.Provider></TestProviders>);
+    await userEvent.click(await screen.findByRole('button', { name: /View maintenance history/ }));
+    const notes = await screen.findByText('Entry notes');
+    expect(notes).toBeVisible();
+    act(() => session.setStatus('forbidden'));
+    expect(await screen.findByRole('button', { name: 'Use another account' })).toBeVisible();
+    await waitFor(() => expect(notes).not.toBeVisible());
   });
 });

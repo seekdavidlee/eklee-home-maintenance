@@ -14,7 +14,6 @@ export default defineConfig(({ mode }) => {
     plugins: [react()],
     server: {
       host: true,
-      allowedHosts: true,
       strictPort: false,
       proxy: { '/api': { target: target.origin, changeOrigin: true, secure: true } },
     },

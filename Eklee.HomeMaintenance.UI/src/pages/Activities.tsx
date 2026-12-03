@@ -9,17 +9,19 @@ import HistoryOutlined from '@mui/icons-material/HistoryOutlined';
 import Close from '@mui/icons-material/Close';
 import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
 import type { Activity } from '../types';
+import { useSession } from '../auth/context';
 import { useRuntime } from '../services/Runtime';
 import { useResource } from '../services/useResource';
 import { correctedPage, localToday } from '../services/validation';
 import { equipmentReturn } from '../services/equipmentNavigation';
 import { ActivityDialog } from '../components/ActivityForm';
 import { Confirmation } from '../components/Confirmation';
-import { EntryForm } from '../components/EntryForm';
+import { CompletionDialog } from '../components/EntryForm';
 import { Pagination } from '../components/Pagination';
 import { Empty, Failure, Loading } from '../components/States';
 
 function MaintenanceHistoryDialog({ activity, close }: { activity: Activity; close: () => void }) {
+  const { status } = useSession();
   const { api, revision } = useRuntime();
   const [query, setQuery] = useState({ activityId: activity.id, page: 1, pageSize: 20 });
   const resource = useResource(`activity-history:${JSON.stringify(query)}:${revision}`, async signal => {
@@ -27,7 +29,7 @@ function MaintenanceHistoryDialog({ activity, close }: { activity: Activity; clo
     const page = correctedPage(query.page, query.pageSize, result.totalCount);
     return page === query.page ? result : api.listEntries({ ...query, page }, signal);
   });
-  return <Dialog open fullWidth maxWidth="md" onClose={close} aria-labelledby="maintenance-history-title">
+  return <Dialog open={status === 'ready'} keepMounted fullWidth maxWidth="md" onClose={close} aria-labelledby="maintenance-history-title">
     <DialogTitle id="maintenance-history-title" sx={{ overflowWrap: 'anywhere' }}>Maintenance history for {activity.name}</DialogTitle>
     <DialogContent>
       {resource.loading && <Loading label="Loading maintenance history" />}
@@ -124,10 +126,7 @@ export function Activities() {
     </Box>}
     {editing && <ActivityDialog activity={editing === 'new' ? undefined : editing} query={query} close={closeEditor} saved={closeEditor} />}
     {viewing && <MaintenanceHistoryDialog activity={viewing} close={() => setViewing(null)} />}
-    {logging && <Dialog open fullWidth maxWidth="sm" aria-labelledby="log-completion-title">
-      <DialogTitle id="log-completion-title">Log completion</DialogTitle>
-      <DialogContent sx={{ '&&': { pt: 2 } }}><EntryForm activities={[logging]} fixedActivityId={logging.id} close={() => setLogging(null)} /></DialogContent>
-    </Dialog>}
+    {logging && <CompletionDialog activity={logging} close={() => setLogging(null)} />}
     {archiving && <Confirmation title="Archive activity" label="Archive activity" icon={<ArchiveOutlined />} close={() => setArchiving(null)} write={async () => { await api.archiveActivity(archiving.id); changed(true); }} done={() => setArchiving(null)}>
       Archive {archiving.name}? This cannot be restored.
     </Confirmation>}

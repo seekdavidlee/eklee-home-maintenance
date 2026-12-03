@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, Chip, Dialog, DialogContent, DialogTitle, Stack, Typography } from '@mui/material';
+import { Button, Chip, Stack, Typography } from '@mui/material';
 import ArchiveOutlined from '@mui/icons-material/ArchiveOutlined';
 import CheckOutlined from '@mui/icons-material/CheckOutlined';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -9,7 +9,7 @@ import { positiveId } from '../services/validation';
 import { equipmentReturn } from '../services/equipmentNavigation';
 import { ActivityForm } from '../components/ActivityForm';
 import { Confirmation } from '../components/Confirmation';
-import { EntryForm } from '../components/EntryForm';
+import { CompletionDialog } from '../components/EntryForm';
 import { BackLink, Failure, Loading, NotFound } from '../components/States';
 
 export function ActivityDetails() {
@@ -39,12 +39,7 @@ function Details({ id }: { id: number }) {
           <Typography>Next due: {resource.data.nextDueDate ? <time dateTime={resource.data.nextDueDate}>{resource.data.nextDueDate}</time> : 'Not scheduled'}</Typography>
           <Button variant="contained" startIcon={<CheckOutlined />} onClick={() => setLogging(true)}>Log completion</Button>
         </Stack>
-        {logging && <Dialog open fullWidth maxWidth="sm" aria-labelledby="log-completion-title">
-          <DialogTitle id="log-completion-title">Log completion</DialogTitle>
-          <DialogContent sx={{ '&&': { pt: 2 } }}>
-            <EntryForm activities={[resource.data]} fixedActivityId={id} close={() => setLogging(false)} />
-          </DialogContent>
-        </Dialog>}
+        {logging && <CompletionDialog activity={resource.data} close={() => setLogging(false)} />}
       </>}
       <ActivityForm activity={resource.data} saved={() => {
         if (equipmentReturn(location.state)) void navigate(location.pathname, { replace: true, state: null });
