@@ -102,48 +102,33 @@ not an internet-facing production host. Do not expose its proxy publicly.
 | Route | Behavior |
 |-------|----------|
 | `/` | Paginated activities with next due dates, overdue indicators, create/edit dialogs, and archive controls |
-| `/activities/:id` | Next due date, activity log, completion logging, schedule editing, and archive controls |
-| `/maintenance-entries` | History, all-activity lookup, inclusive date filters, pagination, edit links, confirmed deletion |
-| `/maintenance-entries/new` | New-entry editor; activity is fixed when opened from its log, with today's date and blank notes by default |
-| `/maintenance-entries/:id` | Retrieve and edit an existing entry; retain its archived activity if unchanged |
+| `/activities/:id` | Next due date, schedule editing, and archive controls |
 
-Select **Repeats** when creating or editing an activity to set its interval and first due date.
-Open the activity and select **Log completion** to record the date the work was actually done.
-The next due date moves from the most recent completion date, not the previous deadline.
+The create dialog opens automatically on the first successful load when no
+active activities are found. Every activity created or edited in the UI has a
+repeat interval and first due date. Maintenance history and completion logging
+are not available in the UI. The existing API still exposes maintenance-entry
+operations and calculates next due dates from the latest recorded completion,
+or the first due date when no completion exists.
 
-Selectors load every activity page at 100 records per request, sequentially
-with cancellation and a safety limit of 10,000 pages. An incomplete or excessive
-lookup fails visibly rather than returning a truncated catalog. Catalog loads
-and missing archived references are shared across consumers; missing lookups
-use at most four concurrent requests. Activity writes invalidate the catalog.
-No request is made per duplicate history-row reference.
-
-Names are trimmed and limited to 200 characters, descriptions to 2,000, and
-notes to 4,000. Dates use native calendar inputs and `yyyy-MM-dd` strings without
-timezone conversion. From/To filters are inclusive and reject reversed ranges.
-New maintenance and reassignment require active activities; archived activities
-remain visible in history and can be retained by their existing entries.
-
-Lists use server totals and ordering, page 1/page size 20 by default, and sizes
-20/50/100. Filters and history pagination stay in the URL; editor return links
-are restricted to local history/detail routes. Successful writes refresh affected
-views. Deletion corrects an empty final page and its URL. Reads are canceled on
-replacement/unmount and stale results cannot overwrite newer state.
+Names are trimmed and limited to 200 characters, and descriptions to 2,000.
+Dates use native calendar inputs and `yyyy-MM-dd` strings without timezone
+conversion. Lists use server totals and ordering, page 1/page size 20 by default,
+and sizes 20/50/100. Successful writes refresh affected views. Reads are canceled
+on replacement or unmount, and stale results cannot overwrite newer state.
 
 Forms retain values and safe field errors on recoverable failures. Pending
-writes disable duplicate submission and cancellation. Archive/delete dialogs
-identify the affected record, trap focus, and restore focus when closed.
-Errors cover malformed IDs, 400/422, missing records, archive conflicts, and
-500/503 without rendering server internals. Empty databases stay empty; there
-are no production mocks, preview switches, fixture defaults, or seeded records.
+writes disable duplicate submission and cancellation. Archive dialogs identify
+the affected record, trap focus, and restore focus when closed. Errors cover
+malformed IDs, 400/422, missing records, archive conflicts, and 500/503 without
+rendering server internals. There are no production mocks or seeded records.
 
 ## Verification And Blockers
 
 Colocated Vitest/React Testing Library tests isolate network and identity.
 They cover configuration and URL safety, MSAL ordering/coordination, token
-interception, separate access failures, portal gating, forms, routes, loading
-and missing records, inclusive filters, all-page archived lookups, cancellation,
-stale responses, CRUD refresh, confirmations, and final-page correction.
+interception, separate access failures, portal gating, activity forms and routes,
+empty and missing records, cancellation, stale responses, refresh, and confirmations.
 
 The required repository setup and runner were invoked unchanged. Both still
 target `Eklee.KeyVault.UI`: setup reports `Blocked` and the runner fails its path

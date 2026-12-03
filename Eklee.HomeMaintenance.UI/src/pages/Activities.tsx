@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Box, Button, Chip, FormControlLabel, IconButton, Link, Stack, Switch, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tooltip, Typography } from '@mui/material';
 import Add from '@mui/icons-material/Add';
 import ArchiveOutlined from '@mui/icons-material/ArchiveOutlined';
@@ -19,6 +19,7 @@ export function Activities() {
   const [query, setQuery] = useState({ page: 1, pageSize: 20, includeArchived: false });
   const [editing, setEditing] = useState<Activity | 'new' | null>(null);
   const [archiving, setArchiving] = useState<Activity | null>(null);
+  const initialLoadHandled = useRef(false);
   const resource = useResource(`activities:${JSON.stringify(query)}:${revision}`, async signal => {
     const result = await api.listActivities(query, signal);
     const page = correctedPage(query.page, query.pageSize, result.totalCount);
@@ -28,6 +29,12 @@ export function Activities() {
   useEffect(() => {
     if (responsePage && responsePage !== query.page) setQuery(current => ({ ...current, page: responsePage }));
   }, [responsePage, query.page]);
+  useEffect(() => {
+    if (resource.data && !initialLoadHandled.current) {
+      initialLoadHandled.current = true;
+      if (resource.data.totalCount === 0) setEditing(current => current ?? 'new');
+    }
+  }, [resource.data]);
   const create = <Button variant="contained" startIcon={<Add />} onClick={() => setEditing('new')}>Create activity</Button>;
   const today = localToday();
   return <Stack spacing={2.5}>
@@ -61,7 +68,7 @@ export function Activities() {
     </Box>}
     {editing && <ActivityDialog activity={editing === 'new' ? undefined : editing} close={() => setEditing(null)} saved={() => setEditing(null)} />}
     {archiving && <Confirmation title="Archive activity" label="Archive activity" icon={<ArchiveOutlined />} close={() => setArchiving(null)} write={async () => { await api.archiveActivity(archiving.id); changed(true); }} done={() => setArchiving(null)}>
-      Archive {archiving.name}? Maintenance history will be preserved. This cannot be restored.
+      Archive {archiving.name}? This cannot be restored.
     </Confirmation>}
   </Stack>;
 }

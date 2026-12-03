@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Box, Button, Checkbox, Dialog, DialogContent, DialogTitle, FormControlLabel, MenuItem, Stack, TextField } from '@mui/material';
+import { Box, Button, Dialog, DialogContent, DialogTitle, MenuItem, Stack, TextField } from '@mui/material';
 import SaveOutlined from '@mui/icons-material/SaveOutlined';
 import { scheduleUnits } from '../types';
 import type { Activity, ActivitySchedule } from '../types';
@@ -19,7 +19,6 @@ export function ActivityForm({ activity, saved, cancel, busyChanged }: {
   const { api, changed } = useRuntime();
   const [name, setName] = useState(activity?.name || '');
   const [description, setDescription] = useState(activity?.description || '');
-  const [recurring, setRecurring] = useState(Boolean(activity?.schedule));
   const [interval, setInterval] = useState(String(activity?.schedule?.interval ?? 1));
   const [unit, setUnit] = useState<ActivitySchedule['unit']>(activity?.schedule?.unit ?? 'months');
   const [firstDueDate, setFirstDueDate] = useState(activity?.schedule?.firstDueDate ?? '');
@@ -28,7 +27,7 @@ export function ActivityForm({ activity, saved, cancel, busyChanged }: {
   const fields = { ...errors, ...(mutation.error instanceof ApiError ? mutation.error.fields : {}) };
   const submit = () => {
     const body = { name: name.trim(), description: description || null,
-      schedule: recurring ? { interval: Number(interval), unit, firstDueDate } : null };
+      schedule: { interval: Number(interval), unit, firstDueDate } };
     const validation = activityErrors(body);
     setErrors(validation);
     if (Object.keys(validation).length) return;
@@ -46,14 +45,13 @@ export function ActivityForm({ activity, saved, cancel, busyChanged }: {
       {mutation.error && <Failure error={mutation.error} />}
       <TextField label="Name" required autoFocus value={name} onChange={event => { setName(event.target.value); setErrors({}); }} error={Boolean(fields.name)} helperText={fields.name} disabled={mutation.pending} />
       <TextField label="Description (optional)" multiline minRows={3} value={description} onChange={event => { setDescription(event.target.value); setErrors({}); }} error={Boolean(fields.description)} helperText={fields.description} disabled={mutation.pending} slotProps={{ htmlInput: { maxLength: 2000 } }} />
-      <FormControlLabel label="Repeats" control={<Checkbox checked={recurring} onChange={(_event, checked) => { setRecurring(checked); setErrors({}); }} disabled={mutation.pending} />} />
-      {recurring && <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
         <TextField label="Repeat every" type="number" required fullWidth value={interval} onChange={event => { setInterval(event.target.value); setErrors({}); }} error={Boolean(fields['schedule.interval'])} helperText={fields['schedule.interval']} disabled={mutation.pending} slotProps={{ htmlInput: { min: 1, max: 999, step: 1 } }} />
         <TextField label="Interval unit" select fullWidth value={unit} onChange={event => { const selected = scheduleUnits.find(option => option === event.target.value); if (selected) setUnit(selected); }} error={Boolean(fields['schedule.unit'])} helperText={fields['schedule.unit']} disabled={mutation.pending}>
           {scheduleUnits.map(option => <MenuItem key={option} value={option}>{option}</MenuItem>)}
         </TextField>
         <TextField label="First due date" type="date" required fullWidth value={firstDueDate} onChange={event => { setFirstDueDate(event.target.value); setErrors({}); }} error={Boolean(fields['schedule.firstduedate'])} helperText={fields['schedule.firstduedate']} disabled={mutation.pending} slotProps={{ inputLabel: { shrink: true } }} />
-      </Stack>}
+      </Stack>
       <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end', flexWrap: 'wrap', gap: 1 }}>
         <Button onClick={cancel} disabled={mutation.pending}>Cancel</Button>
         <Button type="submit" variant="contained" startIcon={<SaveOutlined />} disabled={mutation.pending}>{mutation.pending ? 'Saving activity...' : activity ? 'Save activity' : 'Create activity'}</Button>

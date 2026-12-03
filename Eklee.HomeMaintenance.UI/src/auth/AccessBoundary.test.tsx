@@ -25,6 +25,15 @@ function Draft() {
 }
 
 describe('shared access boundary', () => {
+  it('shows only a centered sign-in action when signed out', async () => {
+    const session = setup('signed-out');
+    render(<SessionContext.Provider value={session}><AccessBoundary><Draft /></AccessBoundary></SessionContext.Provider>);
+    const button = screen.getByRole('button', { name: 'Sign in' });
+    expect(screen.queryByText('Sign in with your Microsoft account.')).not.toBeInTheDocument();
+    expect(button.parentElement?.parentElement).toHaveStyle({ justifyContent: 'center', alignItems: 'center', minHeight: '100vh' });
+    await userEvent.click(button);
+    expect(session.interact).toHaveBeenCalledTimes(1);
+  });
   it.each(['signed-out', 'unauthorized', 'forbidden', 'reauthentication', 'auth-error'] as const)('blocks initial private tree for %s', status => {
     const session = setup(status);
     render(<SessionContext.Provider value={session}><AccessBoundary><Draft /></AccessBoundary></SessionContext.Provider>);

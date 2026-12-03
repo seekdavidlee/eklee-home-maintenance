@@ -13,8 +13,6 @@ import { AppLayout } from './components/Layout/AppLayout';
 import { NotFound } from './components/States';
 import { Activities } from './pages/Activities';
 import { ActivityDetails } from './pages/ActivityDetails';
-import { History } from './pages/History';
-import { EntryEditor } from './pages/EntryEditor';
 import { theme } from './theme';
 
 export function App({ session }: { session: Session }) {
@@ -47,9 +45,6 @@ export function AppRoutes() {
     <Route element={<AppLayout />}>
       <Route index element={<Activities />} />
       <Route path="activities/:id" element={<ActivityDetails />} />
-      <Route path="maintenance-entries" element={<History />} />
-      <Route path="maintenance-entries/new" element={<EntryEditor create />} />
-      <Route path="maintenance-entries/:id" element={<EntryEditor />} />
       <Route path="*" element={<NotFound />} />
     </Route>
   </Routes>;

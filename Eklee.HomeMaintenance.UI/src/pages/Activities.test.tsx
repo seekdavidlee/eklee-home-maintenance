@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { Activities } from './Activities';
@@ -23,7 +23,7 @@ describe('activities workflow', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Archive Activity one' }));
     expect(api.archiveActivity).not.toHaveBeenCalled();
     const dialog = screen.getByRole('dialog', { name: 'Archive activity' });
-    expect(within(dialog).getByText(/history will be preserved/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/This cannot be restored/)).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Archive activity' }));
     await waitFor(() => expect(api.archiveActivity).toHaveBeenCalledWith(1));
     await waitFor(() => expect(api.listActivities).toHaveBeenCalledTimes(2));
@@ -45,12 +45,41 @@ describe('activities workflow', () => {
     const api = testApi();
     api.listActivities.mockImplementation(async query => ({ items: [], ...query, totalCount: 0 }));
     render(<TestProviders api={api}><Activities /></TestProviders>);
-    await screen.findByText('No activities found');
-    await userEvent.click(screen.getAllByRole('button', { name: 'Create activity' })[0]!);
-    const dialog = screen.getByRole('dialog');
+    const dialog = await screen.findByRole('dialog', { name: 'Create activity' });
     await userEvent.type(within(dialog).getByRole('textbox', { name: 'Name' }), ' New activity ');
+    fireEvent.change(within(dialog).getByLabelText(/^First due date/), { target: { value: '2027-03-01' } });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create activity' }));
-    await waitFor(() => expect(api.createActivity).toHaveBeenCalledWith({ name: 'New activity', description: null, schedule: null }));
+    await waitFor(() => expect(api.createActivity).toHaveBeenCalledWith({ name: 'New activity', description: null, schedule: { interval: 1, unit: 'months', firstDueDate: '2027-03-01' } }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+  it('lets the initial empty-state dialog be dismissed and reopened', async () => {
+    const api = testApi();
+    api.listActivities.mockImplementation(async query => ({ items: [], ...query, totalCount: 0 }));
+    render(<TestProviders api={api}><Activities /></TestProviders>);
+    const dialog = await screen.findByRole('dialog', { name: 'Create activity' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await userEvent.click(screen.getAllByRole('button', { name: 'Create activity' })[0]!);
+    expect(screen.getByRole('dialog', { name: 'Create activity' })).toBeInTheDocument();
+  });
+  it('does not open the create dialog after archiving the last activity', async () => {
+    const api = testApi();
+    api.listActivities.mockResolvedValueOnce({ items: [activity], page: 1, pageSize: 20, totalCount: 1 })
+      .mockResolvedValue({ items: [], page: 1, pageSize: 20, totalCount: 0 });
+    render(<TestProviders api={api}><Activities /></TestProviders>);
+    await userEvent.click(await screen.findByRole('button', { name: 'Archive Activity one' }));
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Archive activity' })).getByRole('button', { name: 'Archive activity' }));
+    expect(await screen.findByText('No activities found')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+  it('does not open the create dialog on loading errors or populated lists', async () => {
+    const api = testApi();
+    api.listActivities.mockRejectedValueOnce(new ApiError(503, 'Unavailable.'));
+    render(<TestProviders api={api}><Activities /></TestProviders>);
+    expect(await screen.findByText('Unavailable.')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('link', { name: 'Activity one' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });
