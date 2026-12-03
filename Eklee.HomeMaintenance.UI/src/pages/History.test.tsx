@@ -53,6 +53,7 @@ describe('history workflow', () => {
     render(<TestProviders api={api} path="/activities/1"><History activityId={1} archived /></TestProviders>);
     await screen.findByRole('table');
     expect(api.listEntries).toHaveBeenCalledWith(expect.objectContaining({ activityId: 1 }), expect.any(AbortSignal));
+    expect(api.listActivities).not.toHaveBeenCalled();
     expect(screen.queryByRole('combobox', { name: 'Activity' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Record maintenance' })).not.toBeInTheDocument();
   });

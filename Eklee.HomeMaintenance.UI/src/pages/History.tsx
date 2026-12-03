@@ -37,7 +37,7 @@ export function History({ activityId, archived = false }: { activityId?: number;
   const resource = useResource(`history:${JSON.stringify(query)}:${revision}`, async signal => {
     const invalid = filterError(fromDate, toDate);
     if (invalid) throw new Error(invalid);
-    const [initial, catalog] = await Promise.all([api.listEntries(query, signal), lookup.all(signal)]);
+    const [initial, catalog] = await Promise.all([api.listEntries(query, signal), activityId ? Promise.resolve([]) : lookup.all(signal)]);
     const corrected = correctedPage(page, pageSize, initial.totalCount);
     const result = corrected === page ? initial : await api.listEntries({ ...query, page: corrected }, signal);
     const references = await lookup.references(result.items.map(entry => entry.activityId), signal);

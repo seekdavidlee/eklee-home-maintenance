@@ -7,7 +7,7 @@ export function safeReturn(value: string | null): string {
 export function positiveId(value: string | undefined): number | null {
   if (!value || !/^[1-9]\d*$/.test(value)) return null;
   const id = Number(value);
-  return Number.isSafeInteger(id) && id <= 2147483647 ? id : null;
+  return Number.isSafeInteger(id) ? id : null;
 }
 
 export function calendarDate(value: string): boolean {

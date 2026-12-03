@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { activityErrors, calendarDate, correctedPage, entryErrors, filterError, positiveId } from './validation';
 
 describe('contract validation', () => {
-  it.each(['0', '-1', '01', 'abc', '2147483648', undefined])('rejects malformed ID %s', id => expect(positiveId(id)).toBeNull());
-  it('accepts positive backend identifiers', () => expect(positiveId('12')).toBe(12));
+  it.each(['0', '-1', '01', 'abc', '9007199254740992', undefined])('rejects malformed ID %s', id => expect(positiveId(id)).toBeNull());
+  it.each(['12', '2147483648', '9007199254740991'])('accepts safely representable backend ID %s', id => expect(positiveId(id)).toBe(Number(id)));
   it.each(['2026-02-29', '2026-04-31', '0000-01-01', '2026-00-01', '2026-1-01'])('rejects invalid calendar %s', date => expect(calendarDate(date)).toBe(false));
   it.each(['2024-02-29', '2026-11-08', '0001-01-01'])('accepts calendar %s without timezone conversion', date => expect(calendarDate(date)).toBe(true));
   it('enforces trimmed names and optional text limits', () => {

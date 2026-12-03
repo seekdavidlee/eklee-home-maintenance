@@ -20,7 +20,7 @@ function Details({ id }: { id: number }) {
   const { api, changed, revision } = useRuntime();
   const navigate = useNavigate();
   const [archiving, setArchiving] = useState(false);
-  const resource = useResource(`activity:${id}:${revision}`, signal => api.getActivity(id, signal));
+  const resource = useResource(`activity:${id}:${revision}`, signal => api.getActivity(id, signal), true);
   return <Stack spacing={2.5}>
     <BackLink to="/">Back to activities</BackLink>
     {resource.loading && <Loading label="Loading activity" />}

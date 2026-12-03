@@ -21,4 +21,12 @@ describe('resource lifecycle', () => {
     act(() => result.current.retry());
     await waitFor(() => expect(result.current.data).toBe('ok'));
   });
+  it('retains existing data through a failed refresh when requested', async () => {
+    const load = vi.fn().mockResolvedValueOnce('original').mockRejectedValueOnce(new Error('failure'));
+    const { result } = renderHook(() => useResource('record', load, true));
+    await waitFor(() => expect(result.current.data).toBe('original'));
+    act(() => result.current.retry());
+    await waitFor(() => expect(result.current.error).toBeDefined());
+    expect(result.current.data).toBe('original');
+  });
 });

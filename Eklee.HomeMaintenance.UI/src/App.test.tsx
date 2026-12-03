@@ -41,5 +41,18 @@ describe('application routes', () => {
     expect(api.createEntry).toHaveBeenCalledWith({ activityId: 1, maintenanceDate: '2027-03-15', notes: null });
     expect(await screen.findByText('2027-06-15')).toBeInTheDocument();
   });
+  it('preserves an activity draft when a history entry is deleted', async () => {
+    const api = testApi();
+    render(<TestProviders api={api} path="/activities/1"><AppRoutes /></TestProviders>);
+    const name = await screen.findByRole('textbox', { name: 'Name' });
+    await userEvent.clear(name);
+    await userEvent.type(name, 'Unsaved change');
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete entry 12' }));
+    const callsBeforeDeletion = api.getActivity.mock.calls.length;
+    const dialog = screen.getByRole('dialog', { name: 'Delete maintenance entry?' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete entry' }));
+    await waitFor(() => expect(api.getActivity.mock.calls.length).toBeGreaterThan(callsBeforeDeletion));
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Unsaved change');
+  });
   it.each(['https://evil.test', '//evil.test', '/maintenance-entries/12', '/activities/1\\evil'])('rejects untrusted return %s', value => expect(safeReturn(value)).toBe('/maintenance-entries'));
 });
