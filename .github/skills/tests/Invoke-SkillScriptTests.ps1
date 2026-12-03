@@ -317,11 +317,17 @@ if ($MyInvocation.InvocationName -ne '.') {
             Assert-Throws { Assert-SkillCommitIssueReference -Message $Message -IssueNumber 60 } '*standalone*Refs #60*'
         }
         $null = [IO.Directory]::CreateDirectory((Join-Path $Fixture 'Eklee.KeyVault.UI/src'))
-        $null = [IO.Directory]::CreateDirectory((Join-Path $Fixture 'Eklee.KeyVault.Api.Tests'))
+        $null = [IO.Directory]::CreateDirectory((Join-Path $Fixture 'Eklee.HomeMaintenance.Tests'))
         Set-Content -LiteralPath (Join-Path $Fixture 'LICENSE') -Value 'fixture' -NoNewline
         Set-Content -LiteralPath (Join-Path $Fixture 'proposed.txt') -Value 'new file' -NoNewline
-        Copy-Item -LiteralPath (Join-Path $RepoRoot 'Eklee.KeyVault.UI/package.json') -Destination (Join-Path $Fixture 'Eklee.KeyVault.UI/package.json')
-        Copy-Item -LiteralPath (Join-Path $RepoRoot 'Eklee.KeyVault.Api.Tests/Eklee.KeyVault.Api.Tests.csproj') -Destination (Join-Path $Fixture 'Eklee.KeyVault.Api.Tests/Eklee.KeyVault.Api.Tests.csproj')
+        @{
+            name = 'skill-test-fixture'
+            version = '0.0.0'
+            scripts = @{ build = 'vite build'; lint = 'eslint .' }
+            dependencies = @{ axios = '1.19.0' }
+            devDependencies = @{ vite = '7.3.7' }
+        } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $Fixture 'Eklee.KeyVault.UI/package.json')
+        Copy-Item -LiteralPath (Join-Path $RepoRoot 'Eklee.HomeMaintenance.Tests/Eklee.HomeMaintenance.Tests.csproj') -Destination (Join-Path $Fixture 'Eklee.HomeMaintenance.Tests/Eklee.HomeMaintenance.Tests.csproj')
 
         $TypeParameter = (Get-Command $BranchScript).Parameters['Type']
         Assert-Equal (@($TypeParameter.Attributes | Where-Object { $_ -is [System.Management.Automation.ParameterAttribute] -and $_.Mandatory }).Count) 0 'branch type does not prompt during binding'
@@ -709,7 +715,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         Assert-Equal (& $ResolutionScript @LinkedArguments -Action Close -Confirm:$false).Status 'NoIssues' 'no closing links means no issues selected'
         Assert-Equal $SkillTestState.GhWrites $WritesAfterLinkedResolution 'no closing links produces zero writes'
         $Workflow = Get-Content -LiteralPath (Join-Path $RepoRoot '.github/workflows/resolve-merged-pr-issues.yml') -Raw
-        Assert-Equal ($Workflow -match '(?m)^  pull-requests: read\r?$') $true 'workflow only reads pull requests'
+        Assert-Equal ($Workflow -match '(?m)^  pull-requests: write\r?$') $true 'workflow can post the PR resolution summary'
         Assert-Equal ($Workflow -match '(?s)pull_request_target:\s+branches: \[''release/\*''\]\s+types: \[closed\]') $true 'trusted release merge-event trigger'
         Assert-Equal ($Workflow -match 'github.event.pull_request.merged == true') $true 'closed without merge excluded'
         Assert-Equal ($Workflow -match 'github.event.pull_request.base.ref == github.event.repository.default_branch') $false 'release branch merges not excluded'
