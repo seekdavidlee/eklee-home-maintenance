@@ -4,8 +4,32 @@ import { describe, expect, it } from 'vitest';
 import { Activities } from './Activities';
 import { TestProviders, activity, testApi } from '../test/helpers';
 import { ApiError } from '../services/errors';
+import { localToday } from '../services/validation';
 
 describe('activities workflow', () => {
+  it('logs a completion for the selected active activity and refreshes the list', async () => {
+    const api = testApi();
+    const scheduled = { ...activity, nextDueDate: '2026-11-01' };
+    api.listActivities.mockResolvedValueOnce({ items: [scheduled], page: 1, pageSize: 20, totalCount: 1 })
+      .mockResolvedValue({ items: [{ ...scheduled, nextDueDate: '2026-12-08' }], page: 1, pageSize: 20, totalCount: 1 });
+    render(<TestProviders api={api}><Activities /></TestProviders>);
+    await userEvent.click(await screen.findByRole('button', { name: 'Log completion for Activity one' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Log completion' }));
+    expect(dialog.getByRole('textbox', { name: 'Activity' })).toHaveValue('Activity one');
+    expect(dialog.getByLabelText(/Completion date/)).toHaveValue(localToday());
+    fireEvent.change(dialog.getByLabelText(/Completion date/), { target: { value: '2026-11-08' } });
+    await userEvent.click(dialog.getByRole('button', { name: 'Save entry' }));
+    expect(await screen.findByText('2026-12-08')).toBeVisible();
+    expect(api.createEntry).toHaveBeenCalledExactlyOnceWith({ activityId: 1, maintenanceDate: '2026-11-08', notes: null });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+  it('does not offer completion for archived activities', async () => {
+    const api = testApi();
+    api.listActivities.mockImplementation(async query => ({ items: [{ ...activity, isArchived: true }], ...query, totalCount: 1 }));
+    render(<TestProviders api={api}><Activities /></TestProviders>);
+    expect(await screen.findByText('Archived')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Log completion/ })).not.toBeInTheDocument();
+  });
   it('loads real paginated values and supports include-archived', async () => {
     const api = testApi();
     api.listActivities.mockImplementation(async query => ({ items: [activity], ...query, totalCount: 21 }));

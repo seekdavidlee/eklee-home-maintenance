@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Box, Button, Chip, FormControlLabel, IconButton, Link, Stack, Switch, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tooltip, Typography } from '@mui/material';
+import { Box, Button, Chip, Dialog, DialogContent, DialogTitle, FormControlLabel, IconButton, Link, Stack, Switch, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tooltip, Typography } from '@mui/material';
 import Add from '@mui/icons-material/Add';
 import ArchiveOutlined from '@mui/icons-material/ArchiveOutlined';
+import CheckOutlined from '@mui/icons-material/CheckOutlined';
 import EditOutlined from '@mui/icons-material/EditOutlined';
 import HomeOutlined from '@mui/icons-material/HomeOutlined';
 import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
@@ -12,6 +13,7 @@ import { correctedPage, localToday } from '../services/validation';
 import { equipmentReturn } from '../services/equipmentNavigation';
 import { ActivityDialog } from '../components/ActivityForm';
 import { Confirmation } from '../components/Confirmation';
+import { EntryForm } from '../components/EntryForm';
 import { Pagination } from '../components/Pagination';
 import { Empty, Failure, Loading } from '../components/States';
 
@@ -23,6 +25,7 @@ export function Activities() {
   const [query, setQuery] = useState(() => restored?.query ?? { page: 1, pageSize: 20, includeArchived: false });
   const [editing, setEditing] = useState<Activity | 'new' | null>(() => restored ? restored.activity ?? 'new' : null);
   const [archiving, setArchiving] = useState<Activity | null>(null);
+  const [logging, setLogging] = useState<Activity | null>(null);
   const initialLoadHandled = useRef(Boolean(restored));
   const closeEditor = () => {
     setEditing(null);
@@ -67,6 +70,7 @@ export function Activities() {
             </> : '-'}</TableCell>
             <TableCell><Chip size="small" variant="outlined" label={activity.isArchived ? 'Archived' : 'Active'} color={activity.isArchived ? 'default' : 'primary'} /></TableCell>
             <TableCell>
+              {!activity.isArchived && <Tooltip title={`Log completion for ${activity.name}`}><IconButton aria-label={`Log completion for ${activity.name}`} onClick={() => setLogging(activity)}><CheckOutlined fontSize="small" /></IconButton></Tooltip>}
               <Tooltip title={`Edit ${activity.name}`}><IconButton aria-label={`Edit ${activity.name}`} onClick={() => setEditing(activity)}><EditOutlined fontSize="small" /></IconButton></Tooltip>
               {!activity.isArchived && <Tooltip title={`Archive ${activity.name}`}><IconButton color="secondary" aria-label={`Archive ${activity.name}`} onClick={() => setArchiving(activity)}><ArchiveOutlined fontSize="small" /></IconButton></Tooltip>}
             </TableCell>
@@ -76,6 +80,10 @@ export function Activities() {
       <Pagination data={resource.data} change={(page, pageSize) => setQuery({ ...query, page, pageSize })} />
     </Box>}
     {editing && <ActivityDialog activity={editing === 'new' ? undefined : editing} query={query} close={closeEditor} saved={closeEditor} />}
+    {logging && <Dialog open fullWidth maxWidth="sm" aria-labelledby="log-completion-title">
+      <DialogTitle id="log-completion-title">Log completion</DialogTitle>
+      <DialogContent><EntryForm activities={[logging]} fixedActivityId={logging.id} close={() => setLogging(null)} /></DialogContent>
+    </Dialog>}
     {archiving && <Confirmation title="Archive activity" label="Archive activity" icon={<ArchiveOutlined />} close={() => setArchiving(null)} write={async () => { await api.archiveActivity(archiving.id); changed(true); }} done={() => setArchiving(null)}>
       Archive {archiving.name}? This cannot be restored.
     </Confirmation>}
