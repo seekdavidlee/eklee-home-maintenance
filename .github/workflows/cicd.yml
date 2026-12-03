@@ -1,0 +1,266 @@
+name: CI/CD
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  test-dotnet:
+    name: Test .NET Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Restore dependencies
+        run: dotnet restore Eklee.HomeMaintenance.slnx
+      - name: Build solution
+        run: dotnet build Eklee.HomeMaintenance.slnx --no-restore --configuration Release
+      - name: Run .NET tests
+        run: dotnet test Eklee.HomeMaintenance.slnx --no-restore --no-build --configuration Release
+
+  test-npm:
+    name: Test npm Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Eklee.HomeMaintenance.UI
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: Eklee.HomeMaintenance.UI/package-lock.json
+      - name: Install dependencies
+        run: npm ci --include=dev --ignore-scripts --engine-strict --no-audit --no-fund
+      - name: Lint UI
+        run: npm run lint
+      - name: Run UI unit tests
+        run: npm test -- --run
+      - name: Build UI
+        env:
+          VITE_RUNTIME_CONFIG: 'true'
+        run: npm run build
+
+  test-automation:
+    name: Test Deployment Automation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Test maintainer Azure permissions
+        shell: pwsh
+        run: ./.github/scripts/Test-MaintainerIdentity.ps1
+      - name: Check shell syntax
+        run: |
+          bash -n Deployment/container-entrypoint.sh .github/scripts/resolve-image-tag.sh .github/scripts/deploy-container-app.sh .github/scripts/test-workflows.sh
+          bash .github/scripts/test-workflows.sh
+
+  test-runner-e2e:
+    name: Test Maintenance UI in Chromium
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: runner-e2e
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      E2E_TENANT_ID: ${{ vars.E2E_TENANT_ID }}
+      E2E_CLIENT_ID: ${{ vars.E2E_CLIENT_ID }}
+      E2E_PRINCIPAL_OBJECT_ID: ${{ vars.E2E_PRINCIPAL_OBJECT_ID }}
+      E2E_API_CLIENT_ID: ${{ vars.E2E_API_CLIENT_ID }}
+      AZURE_CORE_OUTPUT: none
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: Eklee.HomeMaintenance.UI/package-lock.json
+      - name: Start app with disposable SQLite storage
+        run: |
+          set -euo pipefail
+          for name in E2E_TENANT_ID E2E_CLIENT_ID E2E_PRINCIPAL_OBJECT_ID E2E_API_CLIENT_ID; do
+            if [[ ! "${!name}" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]]; then
+              echo "::error::$name must be configured as a GUID in the runner-e2e environment."
+              exit 1
+            fi
+          done
+          docker build --target runner-e2e --tag home-maintenance-runner-e2e .
+          docker volume create home-maintenance-e2e-data
+          docker run --detach --name home-maintenance-e2e \
+            --publish 127.0.0.1:8080:8080 \
+            --mount type=volume,source=home-maintenance-e2e-data,target=/data \
+            --env AllowedHosts=127.0.0.1 \
+            --env 'ConnectionStrings__HomeMaintenance=Data Source=/data/home-maintenance.db;Foreign Keys=True' \
+            --env Entra__TenantId="$E2E_TENANT_ID" \
+            --env Entra__Audience="$E2E_API_CLIENT_ID" \
+            --env Entra__AllowedUserObjectId="$E2E_PRINCIPAL_OBJECT_ID" \
+            --env Entra__E2eClientId="$E2E_CLIENT_ID" \
+            --env VITE_AZURE_AD_CLIENT_ID="$E2E_CLIENT_ID" \
+            --env VITE_AZURE_AD_AUTHORITY="https://login.microsoftonline.com/$E2E_TENANT_ID" \
+            --env VITE_AZURE_AD_REDIRECT_URI=http://127.0.0.1:8080 \
+            --env VITE_API_SCOPE="api://$E2E_API_CLIENT_ID/access_as_user" \
+            home-maintenance-runner-e2e
+          curl --fail --silent --show-error --max-time 5 --retry 20 --retry-delay 1 \
+            --retry-all-errors http://127.0.0.1:8080/api/health
+      - name: Install Chromium and test dependencies
+        working-directory: Eklee.HomeMaintenance.UI
+        run: |
+          npm ci --include=dev --ignore-scripts --engine-strict --no-audit --no-fund
+          npm exec --no -- playwright install --with-deps chromium
+      - name: Login to Entra with OIDC
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.E2E_CLIENT_ID }}
+          tenant-id: ${{ vars.E2E_TENANT_ID }}
+          allow-no-subscriptions: true
+      - name: Run runner-local Playwright tests
+        working-directory: Eklee.HomeMaintenance.UI
+        run: |
+          set -euo pipefail
+          token=$(az account get-access-token --scope "api://$E2E_API_CLIENT_ID/.default" --query accessToken --output tsv)
+          : "${token:?Entra did not return an E2E access token}"
+          echo "::add-mask::$token"
+          E2E_ACCESS_TOKEN="$token" npm exec --no -- playwright test
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: runner-e2e-playwright-${{ github.run_id }}-${{ github.run_attempt }}
+          path: Eklee.HomeMaintenance.UI/playwright-report/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Remove E2E container and SQLite volume
+        if: always()
+        run: |
+          if docker container inspect home-maintenance-e2e >/dev/null 2>&1; then
+            docker logs home-maintenance-e2e || true
+            docker rm --force home-maintenance-e2e
+          fi
+          if docker volume inspect home-maintenance-e2e-data >/dev/null 2>&1; then
+            docker volume rm home-maintenance-e2e-data
+          fi
+
+  build-and-push:
+    name: Build and Push Docker Image
+    needs: [test-dotnet, test-npm, test-automation, test-runner-e2e]
+    if: >-
+      !cancelled() && github.event_name == 'push' &&
+      needs.test-dotnet.result == 'success' && needs.test-npm.result == 'success' &&
+      needs.test-automation.result == 'success' &&
+      (needs.test-runner-e2e.result == 'success' || needs.test-runner-e2e.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.image-digest.outputs.image }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Set image tag
+        id: image-tag
+        run: |
+          set -euo pipefail
+          tag=$(REF_NAME="$GITHUB_REF_NAME" bash .github/scripts/resolve-image-tag.sh)
+          {
+            echo "repository=ghcr.io/${GITHUB_REPOSITORY,,}"
+            echo "tag=$tag"
+            echo "commit_tag=sha-${GITHUB_SHA}"
+            if [[ "$GITHUB_REF_NAME" == main ]]; then
+              echo "run_tag=run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            fi
+          } >> "$GITHUB_OUTPUT"
+      - name: Build Docker image
+        env:
+          IMAGE_REPOSITORY: ${{ steps.image-tag.outputs.repository }}
+          IMAGE_TAG: ${{ steps.image-tag.outputs.tag }}
+        run: docker build --platform linux/amd64 --target runtime --tag "$IMAGE_REPOSITORY:$IMAGE_TAG" .
+      - name: Push Docker image to GHCR
+        id: image-digest
+        env:
+          IMAGE_REPOSITORY: ${{ steps.image-tag.outputs.repository }}
+          IMAGE_TAG: ${{ steps.image-tag.outputs.tag }}
+          COMMIT_TAG: ${{ steps.image-tag.outputs.commit_tag }}
+          RUN_TAG: ${{ steps.image-tag.outputs.run_tag }}
+        run: |
+          set -euo pipefail
+          docker push "$IMAGE_REPOSITORY:$IMAGE_TAG"
+          docker tag "$IMAGE_REPOSITORY:$IMAGE_TAG" "$IMAGE_REPOSITORY:$COMMIT_TAG"
+          docker push "$IMAGE_REPOSITORY:$COMMIT_TAG"
+          if [[ -n "$RUN_TAG" ]]; then
+            docker tag "$IMAGE_REPOSITORY:$IMAGE_TAG" "$IMAGE_REPOSITORY:$RUN_TAG"
+            docker push "$IMAGE_REPOSITORY:$RUN_TAG"
+          fi
+          digest=$(docker buildx imagetools inspect "$IMAGE_REPOSITORY:${RUN_TAG:-$COMMIT_TAG}" --format '{{.Manifest.Digest}}')
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo '::error::Invalid image digest.'; exit 1; }
+          echo "image=$IMAGE_REPOSITORY@$digest" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: Deploy to ${{ github.ref_name == 'main' && 'Dev' || startsWith(github.ref_name, 'release/') && 'Release' || 'Branch' }}
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    environment: dev
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: home-maintenance-${{ github.ref_name == 'main' && 'dev' || startsWith(github.ref_name, 'release/') && 'release' || 'branch' }}-deployment
+      cancel-in-progress: false
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Login to Azure with OIDC
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Resolve deployment target
+        id: target
+        env:
+          BRANCH_NAME: ${{ github.ref_name }}
+          DEV_CONTAINER_APP_NAME: ${{ vars.DEV_CONTAINER_APP_NAME }}
+          RELEASE_CONTAINER_APP_NAME: ${{ vars.RELEASE_CONTAINER_APP_NAME }}
+          BRANCH_CONTAINER_APP_NAME: ${{ vars.BRANCH_CONTAINER_APP_NAME }}
+          DEV_APP_URL: ${{ vars.DEV_APP_URL }}
+          RELEASE_APP_URL: ${{ vars.RELEASE_APP_URL }}
+          BRANCH_APP_URL: ${{ vars.BRANCH_APP_URL }}
+        run: |
+          set -euo pipefail
+          name=$(bash .github/scripts/resolve-container-app-name.sh)
+          if [[ "$BRANCH_NAME" == main ]]; then url="$DEV_APP_URL";
+          elif [[ "$BRANCH_NAME" == release/* ]]; then url="$RELEASE_APP_URL";
+          else url="$BRANCH_APP_URL"; fi
+          : "${url:?Target app URL is required}"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+      - name: Update the single SQLite writer
+        env:
+          RESOURCE_GROUP: ${{ vars.RESOURCE_GROUP }}
+          CONTAINER_APP_NAME: ${{ steps.target.outputs.name }}
+          APP_URL: ${{ steps.target.outputs.url }}
+          IMAGE: ${{ needs.build-and-push.outputs.image }}
+        run: bash .github/scripts/deploy-container-app.sh

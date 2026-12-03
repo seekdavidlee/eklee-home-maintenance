@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Eklee.HomeMaintenance/Eklee.HomeMaintenance.csproj" />
+  <Project Path="Eklee.HomeMaintenance.Tests/Eklee.HomeMaintenance.Tests.csproj" />
+</Solution>

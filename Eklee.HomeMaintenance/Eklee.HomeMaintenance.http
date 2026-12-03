@@ -1,0 +1,57 @@
+@host = https://localhost:7200
+@activityId = 1
+@entryId = 1
+
+GET {{host}}/api/health
+
+###
+POST {{host}}/api/activities
+Authorization: Bearer {{$processEnv HOME_MAINTENANCE_TOKEN}}
+Content-Type: application/json
+
+{"name":"Roof inspection","description":null}
+
+###
+GET {{host}}/api/activities?page=1&pageSize=20&includeArchived=false
+Authorization: Bearer {{$processEnv HOME_MAINTENANCE_TOKEN}}
+
+###
+GET {{host}}/api/activities/{{activityId}}
+Authorization: Bearer {{$processEnv HOME_MAINTENANCE_TOKEN}}
+
+###
+PUT {{host}}/api/activities/{{activityId}}
+Authorization: Bearer {{$processEnv HOME_MAINTENANCE_TOKEN}}
+Content-Type: application/json
+
+{"name":"Roof inspection","description":"Annual inspection"}
+
+###
+POST {{host}}/api/activities/{{activityId}}/archive
+Authorization: Bearer {{$processEnv HOME_MAINTENANCE_TOKEN}}
+
+###
+POST {{host}}/api/maintenance-entries
+Authorization: Bearer {{$processEnv HOME_MAINTENANCE_TOKEN}}
+Content-Type: application/json
+
+{"activityId":{{activityId}},"maintenanceDate":"2026-11-08","notes":null}
+
+###
+GET {{host}}/api/maintenance-entries?page=1&pageSize=20&activityId={{activityId}}&fromDate=2026-01-01&toDate=2026-12-31
+Authorization: Bearer {{$processEnv HOME_MAINTENANCE_TOKEN}}
+
+###
+GET {{host}}/api/maintenance-entries/{{entryId}}
+Authorization: Bearer {{$processEnv HOME_MAINTENANCE_TOKEN}}
+
+###
+PUT {{host}}/api/maintenance-entries/{{entryId}}
+Authorization: Bearer {{$processEnv HOME_MAINTENANCE_TOKEN}}
+Content-Type: application/json
+
+{"activityId":{{activityId}},"maintenanceDate":"2026-11-08","notes":"Inspection complete"}
+
+###
+DELETE {{host}}/api/maintenance-entries/{{entryId}}
+Authorization: Bearer {{$processEnv HOME_MAINTENANCE_TOKEN}}

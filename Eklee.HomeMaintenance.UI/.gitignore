@@ -1,0 +1,7 @@
+node_modules/
+.vite/
+dist/
+coverage/
+.env*
+!.env.example
+*.local

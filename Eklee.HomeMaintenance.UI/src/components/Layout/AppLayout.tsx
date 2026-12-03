@@ -1,0 +1,26 @@
+import { AppBar, Box, Button, Container, IconButton, Stack, Toolbar, Tooltip, Typography } from '@mui/material';
+import HomeOutlined from '@mui/icons-material/HomeOutlined';
+import Logout from '@mui/icons-material/Logout';
+import BuildOutlined from '@mui/icons-material/BuildOutlined';
+import { NavLink, Outlet } from 'react-router-dom';
+import { useSession } from '../../auth/context';
+
+export function AppLayout() {
+  const { session, interacting } = useSession();
+  return <>
+    <AppBar position="static" color="inherit" elevation={1} sx={{ borderBottom: 1, borderColor: 'divider' }}>
+      <Toolbar sx={{ gap: 1.5, flexWrap: 'wrap', py: 1 }}>
+        <HomeOutlined color="primary" />
+        <Typography variant="h3" component="span" sx={{ flex: 1, minWidth: 0 }}>Home Maintenance</Typography>
+        <Tooltip title="Sign out"><IconButton aria-label="Sign out" disabled={interacting} onClick={() => { void session.interact(true); }}><Logout /></IconButton></Tooltip>
+      </Toolbar>
+    </AppBar>
+    <Stack component="nav" aria-label="Main navigation" direction="row" spacing={1} sx={{ px: { xs: 2, sm: 3 }, py: 1, borderBottom: 1, borderColor: 'divider' }}>
+      <Button component={NavLink} to="/" end startIcon={<HomeOutlined />} sx={{ '&.active': { bgcolor: 'action.selected' } }}>Activities</Button>
+      <Button component={NavLink} to="/equipment" startIcon={<BuildOutlined />} sx={{ '&.active': { bgcolor: 'action.selected' } }}>Equipment</Button>
+    </Stack>
+    <Container component="main" maxWidth="lg" sx={{ p: { xs: 2, sm: 3 }, minWidth: 0 }}>
+      <Box sx={{ minWidth: 0 }}><Outlet /></Box>
+    </Container>
+  </>;
+}

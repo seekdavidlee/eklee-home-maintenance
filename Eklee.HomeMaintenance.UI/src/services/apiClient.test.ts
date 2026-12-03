@@ -1,0 +1,91 @@
+import axios, { AxiosError, AxiosHeaders } from 'axios';
+import type { AxiosAdapter } from 'axios';
+import { describe, expect, it, vi } from 'vitest';
+import type { Session } from '../auth/session';
+import { createApiClient } from './apiClient';
+import { AccessError, normalizeError } from './errors';
+
+function setup(status = 200) {
+  const token = vi.fn().mockResolvedValue('test-access-token');
+  const setStatus = vi.fn();
+  const adapter = vi.fn<AxiosAdapter>(async request => {
+    const response = { data: {}, status, statusText: '', headers: new AxiosHeaders(), config: request };
+    if (status >= 400) throw new AxiosError('internal error', '', request, undefined, response);
+    return response;
+  });
+  const session = { config: { apiBaseUrl: '/api' }, token, setStatus } as unknown as Session;
+  return { client: createApiClient(session, adapter), token, setStatus, adapter };
+}
+
+describe('authenticated live client', () => {
+  it('joins one /api and sends an API access token', async () => {
+    const { client, adapter } = setup();
+    await client.get('/activities');
+    const request = adapter.mock.calls[0]![0];
+    expect(axios.getUri(request)).toBe('/api/activities');
+    expect(request.headers.get('Authorization')).toBe('Bearer test-access-token');
+  });
+  it.each([['GET', '/equipment'], ['POST', '/equipment'], ['GET', '/equipment/1']])('authenticates %s %s', async (method, url) => {
+    const { client, adapter } = setup();
+    await client.request({ method, url });
+    const request = adapter.mock.calls[0]![0];
+    expect(axios.getUri(request)).toBe(`/api${url}`);
+    expect(request.headers.get('Authorization')).toBe('Bearer test-access-token');
+  });
+  it.each(['/equipment/export', '/equipment/1/archive'])('blocks unsupported equipment path %s', async url => {
+    const { client, token, adapter } = setup();
+    await expect(client.get(url)).rejects.toThrow();
+    expect(token).not.toHaveBeenCalled();
+    expect(adapter).not.toHaveBeenCalled();
+  });
+  it('never falls through after failed acquisition', async () => {
+    const { client, token, adapter } = setup();
+    token.mockRejectedValue(new AccessError('reauthentication'));
+    await expect(client.get('/activities')).rejects.toMatchObject({ status: 'reauthentication' });
+    expect(adapter).not.toHaveBeenCalled();
+  });
+  it.each([[401, 'unauthorized'], [403, 'forbidden']])('distinguishes %i and never retries writes', async (status, expected) => {
+    const { client, adapter, setStatus } = setup(Number(status));
+    await expect(client.post('/activities', {})).rejects.toMatchObject({ status: expected });
+    expect(setStatus).toHaveBeenCalledWith(expected);
+    expect(adapter).toHaveBeenCalledTimes(1);
+  });
+  it('blocks bearer-token exfiltration to arbitrary destinations', async () => {
+    const { client, adapter, token } = setup();
+    await expect(client.get('https://other.test/api/activities')).rejects.toThrow();
+    expect(token).not.toHaveBeenCalled();
+    expect(adapter).not.toHaveBeenCalled();
+  });
+  it('pins transport to the configured origin even when a caller overrides baseURL', async () => {
+    const { client, adapter } = setup();
+    await client.get('/activities', { baseURL: 'https://other.test/api' });
+    expect(axios.getUri(adapter.mock.calls[0]![0])).toBe('/api/activities');
+  });
+  it('cancels before transport', async () => {
+    const { client, adapter } = setup();
+    const controller = new AbortController();
+    controller.abort();
+    await expect(client.get('/activities', { signal: controller.signal })).rejects.toThrow();
+    expect(adapter).not.toHaveBeenCalled();
+  });
+  it.each([400, 404, 409, 422, 500, 503])('maps %i to safe errors', async status => {
+    const { client } = setup(status);
+    await expect(client.get('/activities')).rejects.toMatchObject({ status });
+    await expect(client.get('/activities')).rejects.not.toThrow('internal error');
+  });
+  it('parses dictionary field details defensively', () => {
+    const response = { status: 422, data: { error: { details: { Name: ['Name is required'], Notes: { unsafe: 'no' } } } } };
+    const error = normalizeError(new AxiosError('private', '', undefined, undefined, response as never));
+    expect(error).toMatchObject({ fields: { name: 'Name is required' } });
+  });
+  it('parses validator field details and combines messages for the same field', () => {
+    const response = { status: 422, data: { error: { code: 'VALIDATION_ERROR', details: [
+      { field: 'Schedule.FirstDueDate', message: 'Enter a date.' },
+      { field: 'Schedule.FirstDueDate', message: 'Use YYYY-MM-DD.' },
+      { field: 'Notes', message: { invalid: true } },
+    ] } } };
+    const error = normalizeError(new AxiosError('private', '', undefined, undefined, response as never));
+    expect(error).toMatchObject({ status: 422, fields: { 'schedule.firstduedate': 'Enter a date. Use YYYY-MM-DD.' } });
+    expect(error).not.toHaveProperty('fields.notes');
+  });
+});

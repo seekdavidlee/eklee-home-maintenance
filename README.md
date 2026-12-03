@@ -1,0 +1,149 @@
+---
+title: Eklee Home Maintenance
+description: Track home maintenance activities and history, run locally, and deploy to Azure Container Apps
+---
+
+## Introduction
+
+Eklee Home Maintenance keeps a dated record of work around your home. Define your
+own activities, record when you complete them, and find past work by activity or
+date. A new database starts empty; there are no predefined activities.
+
+The app uses a React and TypeScript frontend with an ASP.NET Core API and SQLite.
+Microsoft Entra ID authenticates users; the API grants access only to the
+configured user in the configured tenant with the required delegated scope.
+Azure deployments package the frontend and API in one container and keep the
+database on a persistent file share.
+
+## Activities and History
+
+- Create and edit activities with a name and optional description.
+- Log completed work with a calendar date and optional notes. Edit or delete
+  individual entries from the history.
+- Filter history by activity and inclusive date range.
+- Archive activities you no longer track without losing their history. Existing
+  entries remain editable, but new entries require an active activity.
+
+See the [frontend guide](docs/frontend.md#workflows) for the UI workflows and the
+[API reference](docs/api.md#routes) for endpoints and validation rules.
+
+## Build Status
+
+The [CI/CD workflow](.github/workflows/cicd.yml) builds and tests the .NET solution,
+checks the frontend, and runs offline deployment checks. Pull requests validate
+changes without publishing an image or deploying. Only `main` deploys to the
+maintainer development app.
+
+## Cost
+
+Local development needs no Azure compute or storage. Azure deployments can incur
+charges for Container Apps, persistent Azure Files storage, Log Analytics, and
+Application Insights. Estimate costs for your region and usage before provisioning.
+
+## Which Setup Should I Use
+
+| Audience           | Entry point                                                      | Purpose                                                       |
+|--------------------|------------------------------------------------------------------|---------------------------------------------------------------|
+| App consumers      | [Setup.ps1](Setup.ps1)                                           | Deploy or update a published image in your Azure environment. |
+| Maintainers        | [Setup-Maintainer.ps1](Deployment/Setup-Maintainer.ps1)          | Set up a dedicated non-production deployment and GitHub OIDC. |
+| Local contributors | [Local development](#local-development)                          | Run the frontend and API without deploying.                   |
+
+Both deployment scripts run from the repository root and use
+[azure.yaml](azure.yaml). Maintainer setup is not required for local development.
+
+## Prerequisites
+
+- Local development: .NET 10 SDK as selected by [global.json](global.json), and
+  Node.js 24.2 or newer on the Node 24 line with npm.
+- Azure deployment: Git, PowerShell 7.4 or newer, Azure CLI, Azure Developer CLI,
+  an Azure subscription, and permission to provision resources and manage Entra
+  app registrations. Deploying a published image does not require Node.js or .NET.
+- Maintainer deployment: authenticated GitHub CLI access and permission to
+  configure the GitHub `dev` environment and assign Azure resource-group roles.
+
+## Local Development
+
+### App Registration Setup
+
+Register a single-tenant Entra API that issues v2 access tokens and exposes a
+delegated scope. Register a separate SPA client, add `http://localhost:5173` as a
+SPA redirect URI, and grant the SPA delegated permission to the API. Configure
+the API with the tenant ID, token audience, allowed user's object ID, and required
+scope name. Follow [API authorization](docs/api.md#entra-authorization) for the
+exact settings. Neither registration needs a client secret for this flow.
+
+### Running the ASP.NET Core API
+
+From the repository root, with the Entra settings configured:
+
+```powershell
+dotnet dev-certs https --trust
+dotnet run --project Eklee.HomeMaintenance --launch-profile https
+```
+
+The API listens at `https://localhost:7200`. SQLite uses a local file by default.
+`/api/health` checks readiness without authentication; it does not verify Entra
+sign-in or authorization. The development OpenAPI document is at `/openapi/v1.json`.
+
+### Running the React Frontend
+
+Use the [environment template](Eklee.HomeMaintenance.UI/.env.example) to configure
+an ignored `.env` in the UI directory. Set the SPA client ID, tenant-specific
+authority, registered redirect URI, and fully qualified API scope. These are
+public settings; do not put tokens or secrets in the file. Keep the default
+`/api` path to use Vite's HTTPS proxy. Follow the [frontend HTTPS guide](docs/frontend.md#https-and-preview)
+to make Node trust the API certificate without disabling TLS verification.
+
+In a second terminal at the repository root:
+
+```powershell
+npm --prefix Eklee.HomeMaintenance.UI ci --ignore-scripts --no-audit --no-fund
+npm --prefix Eklee.HomeMaintenance.UI run dev
+```
+
+Open <http://localhost:5173> and sign in as the configured user. If Vite uses a
+different port, update both the UI setting and the registered SPA redirect URI.
+Signing in as another tenant user does not grant access.
+
+### Running Checks
+
+Run the API tests and frontend checks from the repository root. On Windows
+PowerShell, use `npm.cmd` in place of `npm` if the wrapper drops `--run`.
+
+```powershell
+dotnet test Eklee.HomeMaintenance.slnx
+npm --prefix Eklee.HomeMaintenance.UI run lint
+npm --prefix Eklee.HomeMaintenance.UI run build
+npm --prefix Eklee.HomeMaintenance.UI test -- --run
+```
+
+## Consumer Deployment
+
+Run `./Setup.ps1` and select **Full setup** for a new environment. The script
+collects the Azure target and allowed user's object ID, resolves a public GHCR
+image to an immutable digest, and uses `azd up` to provision and deploy. Setup
+configures Entra and registers the deployed HTTPS origin for SPA sign-in.
+
+For an existing environment, choose the **version-only** option to change the
+deployed image without reprovisioning. The [deployment guide](docs/deployment.md)
+covers publishing the first image, dry runs, custom domains, and recovery.
+
+> [!IMPORTANT]
+> Keep one SQLite writer per environment. Deployments interrupt service while the
+> old writer stops. Back up the database before upgrades; the persistent file
+> share is not a backup.
+
+## Maintainer Deployment
+
+Use [Setup-Maintainer.ps1](Deployment/Setup-Maintainer.ps1) with a dedicated
+non-production profile and a published image digest. It provisions the dev app
+and configures GitHub OIDC for image deployment. Do not point maintainer CI at
+consumer data. Configure branch restrictions and required reviewers in the
+GitHub `dev` environment before using it.
+
+See [maintainer setup and releases](docs/deployment.md#maintainer-profile) for
+the profile, GitHub variables, release promotion, and health-check behavior.
+
+## License
+
+See [LICENSE](LICENSE).

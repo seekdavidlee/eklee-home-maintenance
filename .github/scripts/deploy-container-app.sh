@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+: "${RESOURCE_GROUP:?RESOURCE_GROUP is required}"
+: "${CONTAINER_APP_NAME:?CONTAINER_APP_NAME is required}"
+: "${APP_URL:?APP_URL is required}"
+: "${IMAGE:?IMAGE is required}"
+: "${GITHUB_RUN_ID:?GITHUB_RUN_ID is required}"
+: "${GITHUB_RUN_ATTEMPT:?GITHUB_RUN_ATTEMPT is required}"
+[[ "$IMAGE" =~ ^ghcr\.io/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$ ]] || { echo '::error::Expected a GHCR image digest.'; exit 1; }
+[[ "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+-[0-9]+$ ]] || { echo '::error::Invalid workflow run identifiers.'; exit 1; }
+
+app=$(az containerapp show --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" -o json)
+host=$(jq -r '.properties.configuration.ingress.fqdn' <<< "$app")
+[[ "$APP_URL" == "https://$host" && "$host" != null ]] || { echo '::error::APP_URL does not match the provisioned app.'; exit 1; }
+jq -e '
+  .properties.configuration.activeRevisionsMode == "Multiple" and
+  .properties.template.scale.minReplicas == 1 and
+  .properties.template.scale.maxReplicas == 1 and
+  any(.properties.template.containers[];
+    .name == "home-maintenance" and
+    any(.volumeMounts[]?; .mountPath == "/data" and .volumeName == "sqlite")) and
+  any(.properties.template.volumes[]?; .name == "sqlite" and .storageType == "AzureFile")
+' <<< "$app" >/dev/null || { echo '::error::App does not match the provisioned single-writer storage contract.'; exit 1; }
+
+revisions=$(az containerapp revision list --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" -o json)
+jq -e 'type == "array" and all(.[]; (.name | type) == "string" and (.properties.active | type) == "boolean")' <<< "$revisions" >/dev/null || { echo '::error::Invalid revision list.'; exit 1; }
+while IFS= read -r revision; do
+  [[ -z "$revision" ]] && continue
+  az containerapp revision deactivate --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" --revision "$revision" --output none
+done < <(jq -r '.[] | select(.properties.active == true) | .name' <<< "$revisions")
+
+for attempt in $(seq 1 60); do
+  stopped=true
+  while IFS= read -r revision; do
+    [[ -z "$revision" ]] && continue
+    replicas=$(az containerapp replica list --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" --revision "$revision" -o json)
+    jq -e 'type == "array"' <<< "$replicas" >/dev/null || { echo '::error::Invalid replica list; refusing deployment.'; exit 1; }
+    if [[ $(jq 'length' <<< "$replicas") != 0 ]]; then stopped=false; fi
+  done < <(jq -r '.[].name' <<< "$revisions")
+  if [[ "$stopped" == true ]]; then break; fi
+  if [[ "$attempt" == 60 ]]; then echo '::error::Old replicas have not stopped; refusing to start another SQLite writer.'; exit 1; fi
+  sleep 5
+done
+
+revision=$(az containerapp update --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" \
+  --container-name home-maintenance --image "$IMAGE" \
+  --revision-suffix "ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+  --min-replicas 1 --max-replicas 1 --query properties.latestRevisionName -o tsv)
+[[ -n "$revision" && "$revision" != None ]] || { echo '::error::Update returned no revision; app may be offline.'; exit 1; }
+az containerapp ingress traffic set --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" --revision-weight "$revision=100" --output none
+
+for attempt in $(seq 1 48); do
+  revisions=$(az containerapp revision list --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" -o json)
+  app=$(az containerapp show --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" -o json)
+  if jq -e --arg revision "$revision" --arg image "$IMAGE" '
+      [.[] | select(.properties.active == true)] as $active |
+      ($active | length) == 1 and
+      $active[0].name == $revision and
+      $active[0].properties.healthState == "Healthy" and
+      $active[0].properties.provisioningState == "Provisioned" and
+      any($active[0].properties.template.containers[]; .name == "home-maintenance" and .image == $image)
+    ' <<< "$revisions" >/dev/null &&
+    jq -e --arg revision "$revision" '
+      .properties.latestReadyRevisionName == $revision and
+      ([.properties.configuration.ingress.traffic[]? | select(.revisionName == $revision) | .weight] | add) == 100
+    ' <<< "$app" >/dev/null &&
+    curl --fail --silent --show-error --connect-timeout 5 --max-time 15 "$APP_URL/api/health" >/dev/null; then
+    echo "Deployed $IMAGE to $APP_URL with one active revision."
+    exit 0
+  fi
+  sleep 10
+done
+echo '::error::New revision did not become healthy; app may be offline. Inspect the deployment before retrying.'
+exit 1

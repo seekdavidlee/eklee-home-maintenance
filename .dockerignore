@@ -1,0 +1,13 @@
+**/bin
+**/obj
+**/node_modules
+**/dist
+**/App_Data
+**/*.db*
+**/.env*
+.azure
+.git
+.github
+.vscode
+docs
+Eklee.HomeMaintenance.Tests

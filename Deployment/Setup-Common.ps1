@@ -1,0 +1,480 @@
+Set-StrictMode -Version Latest
+
+function Invoke-SetupCommand {
+    param([string]$Command, [string[]]$Arguments, [switch]$StreamOutput)
+    if ($StreamOutput) { & $Command @Arguments }
+    else { $result = & $Command @Arguments }
+    if ($LASTEXITCODE -ne 0) {
+        $operation = [System.Collections.Generic.List[string]]::new()
+        $operation.Add($Command)
+        foreach ($argument in @($Arguments | Select-Object -First 3)) {
+            if ($argument -notmatch '^[a-z][a-z-]*$') { break }
+            $operation.Add($argument)
+        }
+        throw "$($operation -join ' ') failed (exit $LASTEXITCODE). Setup stopped. No further setup steps were run."
+    }
+    if (-not $StreamOutput) { return $result }
+}
+
+function Invoke-AzureJson {
+    param([string[]]$Arguments)
+    $result = Invoke-SetupCommand az ($Arguments + @('--output', 'json', '--only-show-errors'))
+    return ($result -join "`n") | ConvertFrom-Json -AsHashtable
+}
+
+function ConvertTo-SetupCustomDomain {
+    param([AllowNull()][string]$Value)
+    if ([string]::IsNullOrWhiteSpace($Value)) { return '' }
+    $hostname = $Value.Trim().ToLowerInvariant()
+    if ($hostname.EndsWith('.')) { $hostname = $hostname.Substring(0, $hostname.Length - 1) }
+    if ($hostname.Length -gt 253 -or $hostname -match '^(?:\d+\.){3}\d+$' -or
+        $hostname -notmatch '^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$') {
+        throw 'Custom domain must be a fully qualified DNS hostname.'
+    }
+    return $hostname
+}
+
+function Assert-SetupTarget {
+    param([System.Collections.IDictionary]$Target, [string]$Purpose, [switch]$AllowMissingImage)
+    foreach ($property in @('purpose', 'tenantId', 'subscriptionId', 'environmentName', 'location', 'prefix',
+            'resourceGroupName', 'appRegistrationName', 'allowedUserObjectId', 'containerImage')) {
+        if ($property -eq 'containerImage' -and $AllowMissingImage -and -not $Target[$property]) { continue }
+        if ([string]::IsNullOrWhiteSpace([string]$Target[$property])) { throw "Profile requires '$property'." }
+    }
+    if ($Target.purpose -ne $Purpose) { throw "Use a dedicated $Purpose profile; do not reuse another deployment's resources." }
+    foreach ($property in @('tenantId', 'subscriptionId', 'allowedUserObjectId')) {
+        $identifier = [guid]::Empty
+        if (-not [guid]::TryParse($Target[$property], [ref]$identifier) -or $identifier -eq [guid]::Empty) {
+            throw "Profile '$property' must be a non-empty GUID."
+        }
+    }
+    if ($Target.environmentName -notmatch '^[a-z0-9][a-z0-9-]{0,31}$') { throw 'Invalid azd environment name.' }
+    if ($Target.prefix -notmatch '^[a-z][a-z0-9]{2,9}$') { throw 'Prefix requires 3-10 lowercase letters/digits, starting with a letter.' }
+    if ($Target.resourceGroupName -notmatch '^[a-zA-Z0-9_().-]{1,90}$' -or $Target.resourceGroupName.EndsWith('.')) { throw 'Invalid resource group name.' }
+    if ($Target.location -notmatch '^[a-z0-9]+$') { throw 'Use an Azure region name such as eastus.' }
+    if ($Target.appRegistrationName -notmatch '^[a-zA-Z0-9_.-]{3,100}$') { throw 'Invalid app registration name.' }
+    $null = ConvertTo-SetupCustomDomain $Target['customDomainName']
+    if (-not ($AllowMissingImage -and -not $Target['containerImage']) -and $Target.containerImage -notmatch '^ghcr\.io/[a-z0-9._-]+/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$') {
+        throw 'Use a public GHCR application image pinned as ghcr.io/owner/package@sha256:<64 lowercase hex digits>.'
+    }
+}
+
+function Read-SetupProfile {
+    param([string]$Path, [string]$Purpose)
+    if (-not (Test-Path -LiteralPath $Path)) { throw "Create the $Purpose profile at '$Path'; see docs/deployment.md." }
+    $target = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -AsHashtable
+    if ($target -isnot [System.Collections.IDictionary]) { throw 'Profile must contain exactly one target object.' }
+    Assert-SetupTarget -Target $target -Purpose $Purpose
+    return $target
+}
+
+function Invoke-SetupDeployment {
+    param([System.Collections.IDictionary]$Target, [string]$RepositoryPath)
+    foreach ($command in @('az', 'azd')) { Get-Command $command -ErrorAction Stop | Out-Null }
+    Push-Location $RepositoryPath
+    try {
+        Connect-ToTarget -Target $Target
+        Write-Host "Preparing azd environment '$($Target.environmentName)'..."
+        Set-AzdEnvironment -Target $Target -RepositoryPath $RepositoryPath
+        Write-Host 'Preparing application registrations...'
+        & "$RepositoryPath/Deployment/Before-Provision.ps1"
+        Write-Host 'Starting Azure provisioning...'
+        Invoke-SetupCommand azd @('up') -StreamOutput
+        Set-SetupStorageAccess -Target $Target
+        Write-Host "Application URL: $((Get-SetupEnvironment).APP_URL)"
+    }
+    finally { Pop-Location }
+}
+
+function Set-SetupStorageAccess {
+    param([System.Collections.IDictionary]$Target)
+    $account = Invoke-AzureJson @('account', 'show', '--subscription', $Target.subscriptionId)
+    if ($account.tenantId -ne $Target.tenantId -or $account.id -ne $Target.subscriptionId -or $account.user.type -ne 'user') {
+        throw 'Storage access requires an Azure CLI user signed in to the selected tenant and subscription.'
+    }
+    $user = Invoke-AzureJson @('ad', 'signed-in-user', 'show')
+    $userId = [guid]::Empty
+    if (-not [guid]::TryParse([string]$user.id, [ref]$userId) -or $userId -eq [guid]::Empty) {
+        throw 'Could not resolve the signed-in user object ID for storage access.'
+    }
+    $group = Invoke-AzureJson @('group', 'show', '--name', $Target.resourceGroupName, '--subscription', $Target.subscriptionId)
+    if ($group.tags['application'] -ne 'eklee-home-maintenance' -or $group.tags['azd-env-name'] -ne $Target.environmentName) {
+        throw 'Selected environment does not own the storage resource group.'
+    }
+    $storageAccounts = @(Invoke-AzureJson @('storage', 'account', 'list', '--resource-group', $Target.resourceGroupName,
+        '--subscription', $Target.subscriptionId))
+    if ($storageAccounts.Count -ne 1) { throw 'Expected exactly one application storage account; no storage roles were assigned.' }
+    $scope = [string]$storageAccounts[0].id
+    $expectedScope = "/subscriptions/$($Target.subscriptionId)/resourceGroups/$($Target.resourceGroupName)/providers/Microsoft.Storage/storageAccounts/"
+    if (-not $scope.StartsWith($expectedScope, [StringComparison]::OrdinalIgnoreCase) -or
+        $scope.Substring($expectedScope.Length) -notmatch '^[a-z0-9]{3,24}$') {
+        throw 'Storage account is outside the selected resource group.'
+    }
+    foreach ($role in @('Reader', 'Storage File Data Privileged Contributor')) {
+        $arguments = @('role', 'assignment', 'list', '--subscription', $Target.subscriptionId,
+            '--scope', $scope, '--assignee', $userId.ToString(), '--role', $role)
+        $assignments = @(Invoke-AzureJson $arguments)
+        if ($assignments.Count -eq 0) {
+            try {
+                $null = Invoke-AzureJson @('role', 'assignment', 'create', '--subscription', $Target.subscriptionId,
+                    '--scope', $scope, '--assignee-object-id', $userId.ToString(), '--assignee-principal-type', 'User', '--role', $role)
+            } catch {
+                throw "Could not assign '$role' on '$scope'. The setup user needs Microsoft.Authorization/roleAssignments/write (for example, Role Based Access Control Administrator at this scope). Rerun setup after access is granted. $($_.Exception.Message)"
+            }
+            $assignments = @(Invoke-AzureJson $arguments)
+        }
+        if ($assignments.Count -eq 0) { throw "Storage role '$role' could not be verified at '$scope'. Allow RBAC propagation and rerun setup." }
+    }
+    Write-Host "Verified storage RBAC for signed-in user $userId at $scope. Data access may take several minutes to propagate."
+}
+
+function Connect-ToTarget {
+    param([System.Collections.IDictionary]$Target)
+    $currentOutput = & az account show --output json 2>$null
+    $account = if ($LASTEXITCODE -eq 0 -and $currentOutput) { ($currentOutput -join "`n") | ConvertFrom-Json -AsHashtable } else { $null }
+    $reuseTenant = $null -ne $account -and $account.tenantId -eq $Target.tenantId
+    if (-not $reuseTenant) { $null = Invoke-SetupCommand az @('login', '--tenant', $Target.tenantId, '--output', 'none') }
+    $null = Invoke-SetupCommand az @('account', 'set', '--subscription', $Target.subscriptionId)
+    $account = Invoke-AzureJson @('account', 'show')
+    if ($account.id -ne $Target.subscriptionId -or $account.tenantId -ne $Target.tenantId) { throw 'Active Azure CLI subscription/tenant does not match the selected target.' }
+    $status = & azd auth login --check-status 2>$null
+    $signedIn = $LASTEXITCODE -eq 0
+    $accountLine = @($status | Where-Object { $_ -match '^Logged in to Azure as\s+(.+)$' } | Select-Object -First 1)
+    $azdAccount = if ($accountLine.Count -eq 1) { ($accountLine[0] -replace '^Logged in to Azure as\s+', '').Trim() } else { '' }
+    if ($reuseTenant -and $signedIn -and $account.user.name -and $azdAccount -eq $account.user.name) {
+        Write-Host 'Reusing existing Azure CLI and azd authentication.'
+    } else { $null = Invoke-SetupCommand azd @('auth', 'login', '--tenant-id', $Target.tenantId) }
+}
+
+function Set-AzdEnvironment {
+    param([System.Collections.IDictionary]$Target, [string]$RepositoryPath)
+    Push-Location $RepositoryPath
+    try {
+        $environments = (Invoke-SetupCommand azd @('env', 'list', '--output', 'json') -join "`n") | ConvertFrom-Json
+        if (@($environments | Where-Object Name -eq $Target.environmentName).Count -gt 0) {
+            $null = Invoke-SetupCommand azd @('env', 'select', $Target.environmentName)
+            $existing = Get-SetupEnvironment
+            foreach ($property in @('AZURE_TENANT_ID', 'AZURE_SUBSCRIPTION_ID', 'RESOURCE_GROUP', 'RESOURCE_PREFIX', 'APP_REGISTRATION_NAME', 'SETUP_PURPOSE')) {
+                $expected = switch ($property) {
+                    'AZURE_TENANT_ID' { $Target.tenantId }
+                    'AZURE_SUBSCRIPTION_ID' { $Target.subscriptionId }
+                    'RESOURCE_GROUP' { $Target.resourceGroupName }
+                    'RESOURCE_PREFIX' { $Target.prefix }
+                    'APP_REGISTRATION_NAME' { $Target.appRegistrationName }
+                    'SETUP_PURPOSE' { $Target.purpose }
+                }
+                if ($existing[$property] -and $existing[$property] -ne $expected) { throw "Existing environment '$property' differs; use a new environment instead." }
+            }
+        }
+        else {
+            $null = Invoke-SetupCommand azd @('env', 'new', $Target.environmentName, '--subscription', $Target.subscriptionId, '--location', $Target.location)
+        }
+        $values = @{
+            AZURE_TENANT_ID = $Target.tenantId
+            AZURE_SUBSCRIPTION_ID = $Target.subscriptionId
+            AZURE_LOCATION = $Target.location
+            RESOURCE_GROUP = $Target.resourceGroupName
+            RESOURCE_PREFIX = $Target.prefix
+            APP_REGISTRATION_NAME = $Target.appRegistrationName
+            ALLOWED_USER_OBJECT_ID = $Target.allowedUserObjectId
+            SETUP_PURPOSE = $Target.purpose
+            CUSTOM_DOMAIN_NAME = ConvertTo-SetupCustomDomain $Target['customDomainName']
+            CUSTOM_RELEASE_DOMAIN_NAME = ConvertTo-SetupCustomDomain $Target['customReleaseDomainName']
+            CUSTOM_BRANCH_DOMAIN_NAME = ConvertTo-SetupCustomDomain $Target['customBranchDomainName']
+        }
+        if ($Target['containerImage']) { $values['CONTAINER_IMAGE'] = $Target.containerImage }
+        foreach ($entry in $values.GetEnumerator()) { $null = Invoke-SetupCommand azd @('env', 'set', $entry.Key, $entry.Value) }
+    }
+    finally { Pop-Location }
+}
+
+function Stop-SetupRevisions {
+    param([string]$ContainerAppName, [string]$ResourceGroupName, [string]$SubscriptionId)
+    $arguments = @('--name', $ContainerAppName, '--resource-group', $ResourceGroupName, '--subscription', $SubscriptionId)
+    $revisions = @(Invoke-AzureJson (@('containerapp', 'revision', 'list') + $arguments))
+    foreach ($revision in $revisions) {
+        if ($revision.properties.active) {
+            $null = Invoke-SetupCommand az @('containerapp', 'revision', 'deactivate', '--revision', $revision.name,
+                '--resource-group', $ResourceGroupName, '--subscription', $SubscriptionId, '--output', 'none')
+        }
+    }
+    $deadline = (Get-Date).AddMinutes(5)
+    while ($true) {
+        $replicaCount = 0
+        foreach ($revision in $revisions) {
+            $replicas = @(Invoke-AzureJson (@('containerapp', 'replica', 'list', '--revision', $revision.name) + $arguments))
+            $replicaCount += $replicas.Count
+        }
+        if ($replicaCount -eq 0) { return }
+        $remaining = ($deadline - (Get-Date)).TotalSeconds
+        if ($remaining -le 0) {
+            throw 'Old replicas are still shutting down after waiting 5 minutes. Rerun setup after they stop; no new revision was started.'
+        }
+        Write-Host "Waiting for $replicaCount old replica(s) to stop (up to $([math]::Ceiling($remaining)) seconds remaining)..."
+        Start-Sleep -Seconds ([math]::Min(10, $remaining))
+    }
+}
+
+function Assert-SingleSetupRevision {
+    param([string]$ContainerAppName, [string]$ResourceGroupName, [string]$SubscriptionId)
+    $arguments = @('--name', $ContainerAppName, '--resource-group', $ResourceGroupName, '--subscription', $SubscriptionId)
+    $app = Invoke-AzureJson (@('containerapp', 'show') + $arguments)
+    $revisions = @(Invoke-AzureJson (@('containerapp', 'revision', 'list') + $arguments))
+    $active = @($revisions | Where-Object { $_.properties.active })
+    if ($active.Count -ne 1 -or $app.properties.template.scale.minReplicas -ne 1 -or $app.properties.template.scale.maxReplicas -ne 1) {
+        throw 'Deployment must have exactly one active revision and min/max replicas set to one.'
+    }
+}
+
+function Get-SetupEnvironment {
+    return (Invoke-SetupCommand azd @('env', 'get-values', '--output', 'json') -join "`n") | ConvertFrom-Json -AsHashtable
+}
+
+function Get-SetupApplication {
+    param([string]$DisplayName)
+    $applications = @(Invoke-AzureJson @('ad', 'app', 'list', '--display-name', $DisplayName) | Where-Object { $_.displayName -eq $DisplayName })
+    if ($applications.Count -gt 1) { throw "Duplicate app registrations named '$DisplayName'. Resolve them before setup." }
+    if ($applications.Count -eq 1) { return $applications[0] }
+    return Invoke-AzureJson @('ad', 'app', 'create', '--display-name', $DisplayName, '--sign-in-audience', 'AzureADMyOrg')
+}
+
+function Invoke-SetupGraph {
+    param([string]$Method, [string]$Uri, [object]$Body)
+    $temporaryFile = New-TemporaryFile
+    try {
+        $Body | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $temporaryFile.FullName -Encoding utf8NoBOM
+        $null = Invoke-SetupCommand az @('rest', '--method', $Method, '--url', $Uri, '--body', "@$($temporaryFile.FullName)",
+            '--headers', 'Content-Type=application/json', '--output', 'none', '--only-show-errors')
+    }
+    finally { Remove-Item -LiteralPath $temporaryFile.FullName -Force }
+}
+
+function Get-MaintainerOidcSubject {
+    param([string]$Repository, [string]$Environment)
+    $oidc = (Invoke-SetupCommand gh @('api', "repos/$Repository/actions/oidc/customization/sub",
+        '--header', 'X-GitHub-Api-Version: 2026-03-10') -join "`n") | ConvertFrom-Json -AsHashtable
+    if ($oidc['use_default'] -ne $true) {
+        throw "GitHub repository '$Repository' must use the default OIDC subject template for maintainer setup."
+    }
+    $legacySubject = "repo:${Repository}:environment:$Environment"
+    $subject = $legacySubject
+    if ($oidc['sub_claim_prefix']) {
+        $prefix = [string]$oidc['sub_claim_prefix']
+        $ownerName, $repoName = $Repository.Split('/')
+        $ownerPattern = [regex]::Escape($ownerName)
+        $repoPattern = [regex]::Escape($repoName)
+        if ($prefix -notmatch "\A(?:repo:)?(?:$ownerPattern/$repoPattern|$ownerPattern@[0-9]+/$repoPattern@[0-9]+)\z") {
+            throw "GitHub returned an unexpected OIDC subject prefix for '$Repository'."
+        }
+        if ($prefix -cnotlike 'repo:*') { $prefix = "repo:$prefix" }
+        $subject = "${prefix}:environment:$Environment"
+    } elseif ($oidc['use_immutable_subject'] -eq $true) {
+        throw "GitHub did not return the immutable OIDC subject prefix for '$Repository'. Check its Actions OIDC settings."
+    }
+    return @{ Current = $subject; Legacy = $legacySubject }
+}
+
+function Set-MaintainerIdentity {
+    param([System.Collections.IDictionary]$Target, [string]$Repository)
+    $subjects = Get-MaintainerOidcSubject -Repository $Repository -Environment dev
+    $subject = $subjects.Current
+    $legacySubject = $subjects.Legacy
+    $null = Invoke-SetupCommand gh @('api', '--method', 'PUT', "repos/$Repository/environments/dev", '--silent')
+    $variables = (Invoke-SetupCommand gh @('variable', 'list', '--repo', $Repository, '--env', 'dev', '--json', 'name,value') -join "`n") | ConvertFrom-Json
+    $existingClient = @($variables | Where-Object name -eq AZURE_CLIENT_ID)
+    $applicationName = "$($Target.appRegistrationName)-github"
+    $application = $null
+    if ($existingClient.Count -gt 0) {
+        $clientId = [guid]::Empty
+        if ($existingClient.Count -ne 1 -or -not [guid]::TryParseExact($existingClient[0].value, 'D', [ref]$clientId) -or
+            $clientId -eq [guid]::Empty) { throw 'GitHub dev AZURE_CLIENT_ID must be a non-empty GUID.' }
+        $applications = @(Invoke-AzureJson @('ad', 'app', 'list', '--filter', "appId eq '$clientId'"))
+        if ($applications.Count -gt 1) { throw 'GitHub dev AZURE_CLIENT_ID matched multiple Entra registrations.' }
+        if ($applications.Count -eq 1) { $application = $applications[0] }
+    }
+    if ($null -eq $application) { $application = Get-SetupApplication $applicationName }
+    if ($application.displayName -ne $applicationName) { throw 'Existing dev deployment identity belongs to another target.' }
+    $principals = @(Invoke-AzureJson @('ad', 'sp', 'list', '--filter', "appId eq '$($application.appId)'"))
+    $principal = if ($principals.Count -eq 1) { $principals[0] } else { Invoke-AzureJson @('ad', 'sp', 'create', '--id', $application.appId) }
+    $credential = @{
+        name = 'github-dev'
+        issuer = 'https://token.actions.githubusercontent.com'
+        subject = $subject
+        audiences = @('api://AzureADTokenExchange')
+    }
+    $credentials = @(Invoke-AzureJson @('ad', 'app', 'federated-credential', 'list', '--id', $application.id))
+    $existing = @($credentials | Where-Object { $_.name -eq 'github-dev' })
+    $credentialUri = "https://graph.microsoft.com/v1.0/applications/$($application.id)/federatedIdentityCredentials"
+    if ($existing.Count -eq 0) {
+        Invoke-SetupGraph POST $credentialUri $credential
+    } else {
+        $current = $existing[0]
+        if ($current.subject -cne $subject -and $current.subject -ne $legacySubject) {
+            throw 'Deployment identity is already bound to another repository or OIDC subject.'
+        }
+        if ($current.issuer -cne $credential.issuer -or @($current.audiences).Count -ne 1 -or
+            $current.audiences[0] -cne $credential.audiences[0]) {
+            throw 'Existing github-dev credential has an unexpected issuer or audience. Verify it in Microsoft Entra before rerunning setup.'
+        }
+        if ($current.subject -cne $subject) {
+            Invoke-SetupGraph PATCH "$credentialUri/$($current.id)" @{ subject = $subject }
+        }
+    }
+    $scope = "/subscriptions/$($Target.subscriptionId)/resourceGroups/$($Target.resourceGroupName)"
+    $assignmentArguments = @('role', 'assignment', 'list', '--subscription', $Target.subscriptionId,
+        '--scope', $scope, '--assignee', $principal.id, '--role', 'Contributor')
+    $assignments = @(Invoke-AzureJson $assignmentArguments)
+    if ($assignments.Count -eq 0) {
+        $null = Invoke-AzureJson @('role', 'assignment', 'create', '--subscription', $Target.subscriptionId,
+            '--scope', $scope, '--assignee-object-id', $principal.id, '--assignee-principal-type', 'ServicePrincipal', '--role', 'Contributor')
+        $assignments = @(Invoke-AzureJson $assignmentArguments)
+    }
+    if ($assignments.Count -eq 0) {
+        throw "GitHub deployment Contributor access could not be verified at '$scope'. Check Azure role-assignment permissions and allow RBAC propagation, then rerun maintainer setup."
+    }
+    $environment = Get-SetupEnvironment
+    $values = @{
+        AZURE_CLIENT_ID = $application.appId
+        AZURE_TENANT_ID = $Target.tenantId
+        AZURE_SUBSCRIPTION_ID = $Target.subscriptionId
+        RESOURCE_GROUP = $Target.resourceGroupName
+        CONTAINER_APP_NAME = $environment.CONTAINER_APP_NAME
+        APP_URL = $environment.APP_URL
+        DEV_CONTAINER_APP_NAME = $environment.CONTAINER_APP_NAME
+        DEV_APP_URL = $environment.APP_URL
+        RELEASE_CONTAINER_APP_NAME = $environment.RELEASE_CONTAINER_APP_NAME
+        RELEASE_APP_URL = $environment.RELEASE_APP_URL
+        BRANCH_CONTAINER_APP_NAME = $environment.BRANCH_CONTAINER_APP_NAME
+        BRANCH_APP_URL = $environment.BRANCH_APP_URL
+    }
+    foreach ($entry in $values.GetEnumerator()) {
+        $null = Invoke-SetupCommand gh @('variable', 'set', $entry.Key, '--body', $entry.Value, '--repo', $Repository, '--env', 'dev')
+    }
+    Write-Host "GitHub dev deployment identity: $($application.appId)"
+    Write-Host "Verified Azure Contributor access: $scope"
+    Write-Host 'Configure dev branch restrictions and required reviewers before allowing GitHub deployments.'
+}
+
+function Set-RunnerE2eEnvironment {
+    param([string]$Repository)
+    $uri = "repos/$Repository/environments/runner-e2e"
+    $existing = Invoke-SetupCommand gh @('api', "repos/$Repository/environments", '--paginate',
+        '--jq', '.environments[] | select(.name == "runner-e2e")')
+    $environment = if ($existing) { ($existing -join "`n") | ConvertFrom-Json -AsHashtable }
+    if (-not $environment -or -not $environment['deployment_branch_policy'] -or
+        -not $environment['deployment_branch_policy']['custom_branch_policies']) {
+        if ($environment -and @($environment['protection_rules'] | Where-Object { $_ -and $_['type'] -ne 'branch_policy' }).Count) {
+            throw 'Set runner-e2e to selected branches (main and release/*) in GitHub before rerunning setup, so its existing protection rules are preserved.'
+        }
+        $null = Invoke-SetupCommand gh @('api', '--method', 'PUT', $uri, '--silent',
+            '--field', 'deployment_branch_policy[protected_branches]=false',
+            '--field', 'deployment_branch_policy[custom_branch_policies]=true')
+    }
+    $policies = @((Invoke-SetupCommand gh @('api', "$uri/deployment-branch-policies", '--paginate',
+        '--jq', '.branch_policies[] | [.type, .name] | @tsv')) | Where-Object { $_ })
+    $allowed = @('main', 'release/*')
+    $expected = @($allowed | ForEach-Object { "branch`t$_" })
+    if (@($policies | Where-Object { $_ -cnotin $expected }).Count) {
+        throw 'GitHub runner-e2e has unexpected deployment policies. Allow only the main and release/* branch patterns before rerunning setup.'
+    }
+    foreach ($branch in $allowed) {
+        if ("branch`t$branch" -cnotin $policies) {
+            $null = Invoke-SetupCommand gh @('api', '--method', 'POST', "$uri/deployment-branch-policies", '--silent',
+                '--raw-field', "name=$branch", '--raw-field', 'type=branch')
+        }
+    }
+}
+
+function Get-SetupServicePrincipal {
+    param([string]$ClientId)
+    $principals = @(Invoke-AzureJson @('ad', 'sp', 'list', '--filter', "appId eq '$ClientId'"))
+    if ($principals.Count -gt 1) { throw "Multiple Entra service principals found for '$ClientId'." }
+    if ($principals.Count -eq 1) { return $principals[0] }
+    return Invoke-AzureJson @('ad', 'sp', 'create', '--id', $ClientId)
+}
+
+function Set-MaintainerE2eIdentity {
+    param([System.Collections.IDictionary]$Target, [string]$Repository)
+    $account = Invoke-AzureJson @('account', 'show')
+    if ($account.tenantId -ne $Target.tenantId -or $account.user.type -ne 'user') {
+        throw 'Sign in with az login as a user in the maintainer profile tenant before configuring runner-e2e.'
+    }
+    $subjects = Get-MaintainerOidcSubject -Repository $Repository -Environment runner-e2e
+    Set-RunnerE2eEnvironment -Repository $Repository
+
+    $graph = 'https://graph.microsoft.com/v1.0'
+    $client = Get-SetupApplication "$($Target.appRegistrationName)-e2e-github"
+    $api = Get-SetupApplication "$($Target.appRegistrationName)-e2e-api"
+    if ($client.signInAudience -ne 'AzureADMyOrg' -or $api.signInAudience -ne 'AzureADMyOrg') {
+        throw 'Both runner-e2e registrations must be single-tenant applications.'
+    }
+
+    $credential = @{
+        name = 'github-runner-e2e'; issuer = 'https://token.actions.githubusercontent.com'
+        subject = $subjects.Current; audiences = @('api://AzureADTokenExchange')
+    }
+    $credentials = @(Invoke-AzureJson @('ad', 'app', 'federated-credential', 'list', '--id', $client.id))
+    $credentialUri = "$graph/applications/$($client.id)/federatedIdentityCredentials"
+    if ($credentials.Count -eq 0) {
+        Invoke-SetupGraph POST $credentialUri $credential
+    } else {
+        $current = $credentials[0]
+        if ($credentials.Count -ne 1 -or $current.name -cne $credential.name -or $current.issuer -cne $credential.issuer -or
+            @($current.audiences).Count -ne 1 -or $current.audiences[0] -cne $credential.audiences[0] -or
+            ($current.subject -cne $subjects.Current -and $current.subject -cne $subjects.Legacy)) {
+            throw 'The runner-e2e client already has an unexpected federated credential. Verify the registration before rerunning setup.'
+        }
+        if ($current.subject -cne $subjects.Current) {
+            Invoke-SetupGraph PATCH "$credentialUri/$($current.id)" @{ subject = $subjects.Current }
+        }
+    }
+
+    $role = @{ id = '18bb7f08-ee4e-4e51-95c4-f2b4c433ecae'; value = 'E2E.Tester'; isEnabled = $true
+        allowedMemberTypes = @('Application'); displayName = 'E2E Tester'; description = 'Run isolated maintenance UI tests.' }
+    $roles = @($api['appRoles'] | Where-Object { $_ })
+    $identifierUri = "api://$($api.appId)"
+    $identifierUris = @($api['identifierUris'] | Where-Object { $_ })
+    $apiSettings = $api['api']
+    if (($roles.Count -gt 0 -and ($roles.Count -ne 1 -or $roles[0].value -cne $role.value -or
+        -not $roles[0].isEnabled -or @($roles[0].allowedMemberTypes).Count -ne 1 -or
+        $roles[0].allowedMemberTypes[0] -cne 'Application')) -or
+        @($identifierUris | Where-Object { $_ -ne $identifierUri }).Count -gt 0 -or
+        ($apiSettings -and @($apiSettings['oauth2PermissionScopes'] | Where-Object { $_ }).Count -gt 0)) {
+        throw 'The runner-e2e API registration is not dedicated to the E2E.Tester app role. Verify it before rerunning setup.'
+    }
+    $apiUpdate = @{}
+    if ($roles.Count -eq 0) { $apiUpdate.appRoles = @($role) } else { $role = $roles[0] }
+    if ($identifierUris.Count -eq 0) { $apiUpdate.identifierUris = @($identifierUri) }
+    if (-not $apiSettings -or $apiSettings['requestedAccessTokenVersion'] -ne 2) {
+        $apiUpdate.api = @{ requestedAccessTokenVersion = 2 }
+    }
+    if ($apiUpdate.Count) { Invoke-SetupGraph PATCH "$graph/applications/$($api.id)" $apiUpdate }
+
+    $clientPrincipal = Get-SetupServicePrincipal $client.appId
+    $apiPrincipal = Get-SetupServicePrincipal $api.appId
+    if (-not $apiPrincipal['appRoleAssignmentRequired']) {
+        Invoke-SetupGraph PATCH "$graph/servicePrincipals/$($apiPrincipal.id)" @{ appRoleAssignmentRequired = $true }
+    }
+    $assignments = @()
+    $next = "$graph/servicePrincipals/$($clientPrincipal.id)/appRoleAssignments"
+    while ($next) {
+        $page = Invoke-AzureJson @('rest', '--method', 'GET', '--url', $next)
+        $assignments += @($page['value'] | Where-Object { $_ })
+        $next = $page['@odata.nextLink']
+    }
+    $otherAssignments = @($assignments | Where-Object { $_.resourceId -ne $apiPrincipal.id -or $_.appRoleId -ne $role.id })
+    if ($otherAssignments.Count) { throw 'The runner-e2e client has unexpected Entra app role assignments.' }
+    if (-not $assignments.Count) {
+        Invoke-SetupGraph POST "$graph/servicePrincipals/$($apiPrincipal.id)/appRoleAssignedTo" @{
+            principalId = $clientPrincipal.id; resourceId = $apiPrincipal.id; appRoleId = $role.id
+        }
+    }
+
+    foreach ($entry in @{
+        E2E_TENANT_ID = $Target.tenantId; E2E_CLIENT_ID = $client.appId
+        E2E_PRINCIPAL_OBJECT_ID = $clientPrincipal.id; E2E_API_CLIENT_ID = $api.appId
+    }.GetEnumerator()) {
+        $null = Invoke-SetupCommand gh @('variable', 'set', $entry.Key, '--body', $entry.Value, '--repo', $Repository, '--env', 'runner-e2e')
+    }
+    Write-Host 'Configured GitHub runner-e2e OIDC and Entra E2E.Tester access without Azure resource permissions.'
+}

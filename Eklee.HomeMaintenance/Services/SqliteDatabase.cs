@@ -1,0 +1,84 @@
+using Eklee.HomeMaintenance.Models;
+using Microsoft.Data.Sqlite;
+
+namespace Eklee.HomeMaintenance.Services;
+
+public sealed class SqliteDatabase(string? connectionString, string contentRoot, int lockTimeoutSeconds = 2,
+    ILogger<SqliteDatabase>? logger = null)
+{
+    public async Task<T> ExecuteAsync<T>(Func<SqliteConnection, Task<T>> operation,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(connectionString) || lockTimeoutSeconds is < 1 or > 5)
+            {
+                logger?.LogError("Persistence configuration is missing or invalid.");
+                throw Unavailable();
+            }
+            var settings = new SqliteConnectionStringBuilder(connectionString)
+            {
+                ForeignKeys = true,
+                DefaultTimeout = lockTimeoutSeconds,
+                Pooling = false
+            };
+            if (string.IsNullOrWhiteSpace(settings.DataSource) || settings.DataSource == ":memory:"
+                || settings.Mode == SqliteOpenMode.Memory)
+            {
+                logger?.LogError("Persistence requires a file-backed SQLite data source.");
+                throw Unavailable();
+            }
+            settings.DataSource = Path.GetFullPath(settings.DataSource, contentRoot);
+            Directory.CreateDirectory(Path.GetDirectoryName(settings.DataSource)!);
+            await using var connection = new SqliteConnection(settings.ToString());
+            await connection.OpenAsync(cancellationToken);
+            return await operation(connection);
+        }
+        catch (Exception exception) when (exception is SqliteException or IOException
+            or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            logger?.LogError(exception,
+                "Persistence operation failed. SQLite error code: {SqliteErrorCode}; extended error code: {SqliteExtendedErrorCode}",
+                (exception as SqliteException)?.SqliteErrorCode,
+                (exception as SqliteException)?.SqliteExtendedErrorCode);
+            throw Unavailable();
+        }
+    }
+
+    public Task InitializeAsync(CancellationToken cancellationToken = default)
+    {
+        return ExecuteAsync(async connection =>
+        {
+            await SchemaInitializer.InitializeAsync(connection, Path.Combine(AppContext.BaseDirectory, "database"), cancellationToken);
+            return true;
+        }, cancellationToken);
+    }
+
+    public Task<bool> HealthAsync(CancellationToken cancellationToken = default)
+    {
+        return ExecuteAsync(async connection =>
+        {
+            using var command = Command(connection, null, "SELECT COUNT(*) FROM Activities;");
+            await command.ExecuteScalarAsync(cancellationToken);
+            return true;
+        }, cancellationToken);
+    }
+
+    public static SqliteCommand Command(SqliteConnection connection, SqliteTransaction? transaction,
+        string sql, params (string Name, object? Value)[] parameters)
+    {
+        var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        foreach (var (name, value) in parameters)
+        {
+            command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        }
+        return command;
+    }
+
+    public static ApiException Unavailable()
+    {
+        return new ApiException(503, ErrorCode.SERVICE_UNAVAILABLE, "Persistence is unavailable.");
+    }
+}
