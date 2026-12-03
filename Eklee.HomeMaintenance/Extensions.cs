@@ -27,12 +27,14 @@ public static class Extensions
         });
         services.AddOpenApi();
         services.AddSingleton<IValidator<ActivityRequest>, ActivityRequestValidator>();
+        services.AddSingleton<IValidator<EquipmentRequest>, EquipmentRequestValidator>();
         services.AddSingleton<IValidator<MaintenanceEntryRequest>, MaintenanceEntryRequestValidator>();
         services.AddSingleton(provider => new SqliteDatabase(
             provider.GetRequiredService<IConfiguration>().GetConnectionString("HomeMaintenance"),
             provider.GetRequiredService<IHostEnvironment>().ContentRootPath,
             logger: provider.GetRequiredService<ILogger<SqliteDatabase>>()));
         services.AddScoped<IActivityService, ActivityService>();
+        services.AddScoped<EquipmentService>();
         services.AddScoped<IMaintenanceEntryService, MaintenanceEntryService>();
         services.Configure<EntraOptions>(configuration.GetSection(EntraOptions.SectionName));
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();

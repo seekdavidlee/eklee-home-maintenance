@@ -1,3 +1,13 @@
+CREATE TABLE Equipment (
+    Id INTEGER PRIMARY KEY,
+    Name TEXT NOT NULL,
+    SerialNumber TEXT,
+    ManufacturerName TEXT,
+    WarrantyDate TEXT,
+    WarrantyDetails TEXT,
+    PurchaseDate TEXT,
+    Notes TEXT CHECK (length(Notes) <= 300)
+);
 CREATE TABLE Activities (
     Id INTEGER PRIMARY KEY AUTOINCREMENT,
     Name TEXT NOT NULL CHECK(length(trim(Name)) BETWEEN 1 AND 200),
@@ -6,6 +16,7 @@ CREATE TABLE Activities (
     ScheduleInterval INTEGER,
     ScheduleUnit TEXT,
     FirstDueDate TEXT,
+    EquipmentId INTEGER REFERENCES Equipment(Id),
     CHECK ((ScheduleInterval IS NULL AND ScheduleUnit IS NULL AND FirstDueDate IS NULL)
         OR (ScheduleInterval IS NOT NULL AND ScheduleInterval BETWEEN 1 AND 999
             AND ScheduleUnit IS NOT NULL AND ScheduleUnit IN ('days', 'weeks', 'months', 'years')

@@ -47,11 +47,12 @@ export function Activities() {
     {resource.error && <Failure error={resource.error} retry={resource.retry} />}
     {resource.data && <Box>
       {resource.data.items.length === 0 ? <Empty title="No activities found" /> : <TableContainer sx={{ bgcolor: 'background.paper', border: 1, borderColor: 'divider', borderRadius: 1 }}>
-        <Table aria-label="Activities" sx={{ minWidth: 680, tableLayout: 'fixed' }}>
-          <TableHead><TableRow><TableCell width="27%">Activity</TableCell><TableCell width="25%">Description</TableCell><TableCell width="17%">Next due</TableCell><TableCell width="14%">Status</TableCell><TableCell width="17%">Actions</TableCell></TableRow></TableHead>
+        <Table aria-label="Activities" sx={{ minWidth: 760, tableLayout: 'fixed' }}>
+          <TableHead><TableRow><TableCell width="20%">Activity</TableCell><TableCell width="23%">Description</TableCell><TableCell width="17%">Equipment</TableCell><TableCell width="14%">Next due</TableCell><TableCell width="12%">Status</TableCell><TableCell width="14%">Actions</TableCell></TableRow></TableHead>
           <TableBody>{resource.data.items.map(activity => <TableRow key={activity.id} hover>
             <TableCell><Link component={RouterLink} to={`/activities/${activity.id}`}>{activity.name}</Link></TableCell>
             <TableCell>{activity.description || ''}</TableCell>
+            <TableCell sx={{ overflowWrap: 'anywhere' }}>{activity.equipmentName || '-'}</TableCell>
             <TableCell>{!activity.isArchived && activity.nextDueDate ? <>
               <time dateTime={activity.nextDueDate}>{activity.nextDueDate}</time>
               {activity.nextDueDate < today && <Typography variant="body2" color="error">Overdue</Typography>}

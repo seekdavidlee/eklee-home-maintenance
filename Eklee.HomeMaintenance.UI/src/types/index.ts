@@ -5,6 +5,8 @@ export interface Activity {
   isArchived: boolean;
   schedule: ActivitySchedule | null;
   nextDueDate: string | null;
+  equipmentId?: number | null;
+  equipmentName?: string | null;
 }
 
 export const scheduleUnits = ['days', 'weeks', 'months', 'years'] as const;
@@ -19,7 +21,20 @@ export interface ActivityRequest {
   name: string;
   description: string | null;
   schedule?: ActivitySchedule | null;
+  equipmentId?: number | null;
 }
+
+export interface EquipmentRequest {
+  name: string;
+  serialNumber: string | null;
+  manufacturerName: string | null;
+  warrantyDate: string | null;
+  warrantyDetails: string | null;
+  purchaseDate: string | null;
+  notes: string | null;
+}
+
+export interface Equipment extends EquipmentRequest { id: number }
 
 export interface MaintenanceEntry {
   id: number;

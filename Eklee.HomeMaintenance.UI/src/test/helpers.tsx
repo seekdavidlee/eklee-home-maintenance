@@ -20,6 +20,8 @@ export function testApi() {
     createActivity: vi.fn().mockResolvedValue(activity),
     updateActivity: vi.fn().mockResolvedValue(activity),
     archiveActivity: vi.fn().mockResolvedValue({ ...activity, isArchived: true }),
+    listEquipment: vi.fn().mockResolvedValue([]),
+    createEquipment: vi.fn(),
     listEntries: vi.fn().mockResolvedValue({ items: [entry], page: 1, pageSize: 20, totalCount: 1 }),
     getEntry: vi.fn().mockResolvedValue(entry),
     createEntry: vi.fn().mockResolvedValue(entry),

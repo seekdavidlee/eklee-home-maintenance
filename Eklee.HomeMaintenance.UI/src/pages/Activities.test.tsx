@@ -49,7 +49,7 @@ describe('activities workflow', () => {
     await userEvent.type(within(dialog).getByRole('textbox', { name: 'Name' }), ' New activity ');
     fireEvent.change(within(dialog).getByLabelText(/^First due date/), { target: { value: '2027-03-01' } });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create activity' }));
-    await waitFor(() => expect(api.createActivity).toHaveBeenCalledWith({ name: 'New activity', description: null, schedule: { interval: 1, unit: 'months', firstDueDate: '2027-03-01' } }));
+    await waitFor(() => expect(api.createActivity).toHaveBeenCalledWith({ name: 'New activity', description: null, schedule: { interval: 1, unit: 'months', firstDueDate: '2027-03-01' }, equipmentId: null }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
   it('lets the initial empty-state dialog be dismissed and reopened', async () => {

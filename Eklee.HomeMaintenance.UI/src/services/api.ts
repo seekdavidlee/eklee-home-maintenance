@@ -1,5 +1,5 @@
 import type { AxiosInstance } from 'axios';
-import type { Activity, ActivityQuery, ActivityRequest, EntryQuery, EntryRequest, MaintenanceEntry, PagedResult } from '../types';
+import type { Activity, ActivityQuery, ActivityRequest, EntryQuery, EntryRequest, Equipment, EquipmentRequest, MaintenanceEntry, PagedResult } from '../types';
 
 export function createApi(client: AxiosInstance) {
   const idPath = (id: number) => {
@@ -12,6 +12,16 @@ export function createApi(client: AxiosInstance) {
     createActivity: async (body: ActivityRequest) => (await client.post<Activity>('/activities', body)).data,
     updateActivity: async (id: number, body: ActivityRequest) => (await client.put<Activity>(`/activities/${idPath(id)}`, body)).data,
     archiveActivity: async (id: number) => (await client.post<Activity>(`/activities/${idPath(id)}/archive`)).data,
+    listEquipment: async (signal: AbortSignal) => {
+      const equipment: Equipment[] = [];
+      const pageSize = 100;
+      for (let page = 1; ; page++) {
+        const { data } = await client.get<PagedResult<Equipment>>('/equipment', { params: { page, pageSize }, signal });
+        equipment.push(...data.items);
+        if (data.items.length < pageSize || page * pageSize >= data.totalCount) return equipment;
+      }
+    },
+    createEquipment: async (body: EquipmentRequest) => (await client.post<Equipment>('/equipment', body)).data,
     listEntries: async (params: EntryQuery, signal?: AbortSignal) => (await client.get<PagedResult<MaintenanceEntry>>('/maintenance-entries', { params, signal })).data,
     getEntry: async (id: number, signal?: AbortSignal) => (await client.get<MaintenanceEntry>(`/maintenance-entries/${idPath(id)}`, { signal })).data,
     createEntry: async (body: EntryRequest) => (await client.post<MaintenanceEntry>('/maintenance-entries', body)).data,

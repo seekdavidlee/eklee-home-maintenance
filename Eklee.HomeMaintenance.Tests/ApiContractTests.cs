@@ -34,6 +34,9 @@ public sealed class ApiContractTests
     [InlineData("GET", "/api/activities/1")]
     [InlineData("PUT", "/api/activities/1")]
     [InlineData("POST", "/api/activities/1/archive")]
+    [InlineData("GET", "/api/equipment")]
+    [InlineData("POST", "/api/equipment")]
+    [InlineData("GET", "/api/equipment/1")]
     [InlineData("GET", "/api/maintenance-entries")]
     [InlineData("POST", "/api/maintenance-entries")]
     [InlineData("GET", "/api/maintenance-entries/1")]
@@ -49,7 +52,7 @@ public sealed class ApiContractTests
     }
 
     [Fact]
-    public async Task AllElevenRoutesHonorCrudHistoryLocationAndArchiveContracts()
+    public async Task ActivityAndEntryRoutesHonorCrudHistoryLocationAndArchiveContracts()
     {
         using var factory = new ApiFactory();
         using var client = factory.AuthorizedClient();
@@ -104,6 +107,46 @@ public sealed class ApiContractTests
         using var factory = new ApiFactory();
         using var client = factory.AuthorizedClient();
         await AssertErrorAsync(await client.GetAsync(path), 400, "BAD_REQUEST");
+    }
+
+    [Fact]
+    public async Task EquipmentRoundTripsAndCanBeLinkedAndUnlinked()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.AuthorizedClient();
+        var request = new EquipmentRequest("  Furnace  ", "SN-123", "Manufacturer", "2028-01-01",
+            "Parts warranty", "2026-01-01", new string('n', 300));
+        using var created = await client.PostAsJsonAsync("/api/equipment", request);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var equipment = (await created.Content.ReadFromJsonAsync<Equipment>())!;
+        Assert.Equal(new Equipment(equipment.Id, "Furnace", request.SerialNumber, request.ManufacturerName,
+            request.WarrantyDate, request.WarrantyDetails, request.PurchaseDate, request.Notes), equipment);
+        Assert.Equal(equipment, await client.GetFromJsonAsync<Equipment>(created.Headers.Location));
+        Assert.Equal(equipment, Assert.Single((await client.GetFromJsonAsync<PagedResult<Equipment>>("/api/equipment?pageSize=1"))!.Items));
+
+        using var activityCreated = await client.PostAsJsonAsync("/api/activities", new ActivityRequest("Replace filter", null, EquipmentId: equipment.Id));
+        Assert.Equal(HttpStatusCode.Created, activityCreated.StatusCode);
+        var activity = Assert.Single((await client.GetFromJsonAsync<PagedResult<Activity>>("/api/activities"))!.Items);
+        Assert.Equal(equipment.Id, activity.EquipmentId);
+        Assert.Equal(equipment.Name, activity.EquipmentName);
+        using var unlinked = await client.PutAsJsonAsync(activityCreated.Headers.Location, new ActivityRequest(activity.Name, null));
+        Assert.Equal(HttpStatusCode.OK, unlinked.StatusCode);
+        Assert.Null((await unlinked.Content.ReadFromJsonAsync<Activity>())!.EquipmentId);
+        Assert.Equal(equipment, await client.GetFromJsonAsync<Equipment>(created.Headers.Location));
+    }
+
+    [Fact]
+    public async Task EquipmentAcceptsNameOnlyAndRejectsInvalidOptionalDetailsAndReferences()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.AuthorizedClient();
+        using var created = await client.PostAsJsonAsync("/api/equipment", new { name = "Furnace" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        Assert.Null((await created.Content.ReadFromJsonAsync<Equipment>())!.WarrantyDate);
+        await AssertErrorAsync(await client.PostAsJsonAsync("/api/equipment", new { name = "   " }), 422, "VALIDATION_ERROR");
+        await AssertErrorAsync(await client.PostAsJsonAsync("/api/equipment", new { name = "Furnace", notes = new string('n', 301) }), 422, "VALIDATION_ERROR");
+        await AssertErrorAsync(await client.PostAsJsonAsync("/api/equipment", new { name = "Furnace", purchaseDate = "2026-02-29" }), 422, "VALIDATION_ERROR");
+        await AssertErrorAsync(await client.PostAsJsonAsync("/api/activities", new ActivityRequest("Replace filter", null, EquipmentId: long.MaxValue)), 422, "VALIDATION_ERROR");
     }
 
     [Theory]
@@ -210,7 +253,7 @@ public sealed class ApiContractTests
     }
 
     [Fact]
-    public async Task DevelopmentOpenApiContainsExactlyElevenOperations()
+    public async Task DevelopmentOpenApiContainsExactlyFourteenOperations()
     {
         using var factory = new ApiFactory();
         using var client = factory.CreateClient();
@@ -220,7 +263,7 @@ public sealed class ApiContractTests
         var methods = new[] { "get", "post", "put", "delete" };
         var count = json.RootElement.GetProperty("paths").EnumerateObject()
             .Sum(path => path.Value.EnumerateObject().Count(operation => methods.Contains(operation.Name)));
-        Assert.Equal(11, count);
+        Assert.Equal(14, count);
     }
 
     [Fact]

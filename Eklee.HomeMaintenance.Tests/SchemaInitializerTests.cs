@@ -18,7 +18,14 @@ public sealed class SchemaInitializerTests : IDisposable
         Assert.Empty((await fixture.Entries.ListAsync(new())).Items);
         await using var connection = await fixture.OpenAsync();
         using var version = SqliteDatabase.Command(connection, null, "SELECT Version FROM SchemaMigrations;");
-        Assert.Equal("20261203000000", await version.ExecuteScalarAsync());
+        await using (var history = await version.ExecuteReaderAsync())
+        {
+            Assert.True(await history.ReadAsync());
+            Assert.Equal("20261203000000", history.GetString(0));
+            Assert.False(await history.ReadAsync());
+        }
+        using var equipment = SqliteDatabase.Command(connection, null, "SELECT COUNT(*) FROM Equipment;");
+        Assert.Equal(0, Convert.ToInt32(await equipment.ExecuteScalarAsync()));
         using var indexes = SqliteDatabase.Command(connection, null,
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name LIKE 'IX_%';");
         Assert.Equal(3, Convert.ToInt32(await indexes.ExecuteScalarAsync()));
@@ -31,7 +38,7 @@ public sealed class SchemaInitializerTests : IDisposable
         var entry = await fixture.Entries.CreateAsync(new(activity.Id, "2026-01-01", null));
         await using (var connection = await fixture.OpenAsync())
         {
-            using var downgrade = SqliteDatabase.Command(connection, null, "UPDATE SchemaMigrations SET Version = '20200101000000';");
+            using var downgrade = SqliteDatabase.Command(connection, null, "UPDATE SchemaMigrations SET Version = '20200101000000' WHERE Version = '20261203000000';");
             await downgrade.ExecuteNonQueryAsync();
             await Assert.ThrowsAsync<InvalidOperationException>(() => SchemaInitializer.InitializeAsync(connection, Path.Combine(AppContext.BaseDirectory, "database")));
             using var version = SqliteDatabase.Command(connection, null, "SELECT Version FROM SchemaMigrations;");
@@ -46,7 +53,7 @@ public sealed class SchemaInitializerTests : IDisposable
     {
         await using (var connection = await fixture.OpenAsync())
         {
-            using var version = SqliteDatabase.Command(connection, null, "UPDATE SchemaMigrations SET Version = '20990101000000';");
+            using var version = SqliteDatabase.Command(connection, null, "UPDATE SchemaMigrations SET Version = '20990101000000' WHERE Version = '20261203000000';");
             await version.ExecuteNonQueryAsync();
         }
         await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Database.InitializeAsync());
@@ -56,7 +63,7 @@ public sealed class SchemaInitializerTests : IDisposable
     public async Task DatabaseOperationsDoNotRerunMigrations()
     {
         await using var connection = await fixture.OpenAsync();
-        using var change = SqliteDatabase.Command(connection, null, "UPDATE SchemaMigrations SET Version = '20990101000000';");
+        using var change = SqliteDatabase.Command(connection, null, "UPDATE SchemaMigrations SET Version = '20990101000000' WHERE Version = '20261203000000';");
         await change.ExecuteNonQueryAsync();
         Assert.True(await fixture.Database.HealthAsync());
     }
@@ -65,10 +72,7 @@ public sealed class SchemaInitializerTests : IDisposable
     public async Task NewerMigrationsRunOnceInOrder()
     {
         var root = Path.Combine(fixture.Root, "migrations");
-        var initial = Path.Combine(root, "20261203000000");
-        Directory.CreateDirectory(initial);
-        File.Copy(Path.Combine(AppContext.BaseDirectory, "database", "20261203000000", "push.sql"), Path.Combine(initial, "push.sql"));
-        File.Copy(Path.Combine(AppContext.BaseDirectory, "database", "20261203000000", "rollback.sql"), Path.Combine(initial, "rollback.sql"));
+        CopyCurrentMigrations(root);
         var next = Path.Combine(root, "20261203000001");
         Directory.CreateDirectory(next);
         await File.WriteAllTextAsync(Path.Combine(next, "push.sql"), "CREATE TABLE MigrationTest (Id INTEGER PRIMARY KEY);");
@@ -84,10 +88,7 @@ public sealed class SchemaInitializerTests : IDisposable
     public async Task FailedMigrationRollsBackSchemaAndHistory()
     {
         var root = Path.Combine(fixture.Root, "failed-migrations");
-        var initial = Path.Combine(root, "20261203000000");
-        Directory.CreateDirectory(initial);
-        File.Copy(Path.Combine(AppContext.BaseDirectory, "database", "20261203000000", "push.sql"), Path.Combine(initial, "push.sql"));
-        File.Copy(Path.Combine(AppContext.BaseDirectory, "database", "20261203000000", "rollback.sql"), Path.Combine(initial, "rollback.sql"));
+        CopyCurrentMigrations(root);
         var next = Path.Combine(root, "20261203000001");
         Directory.CreateDirectory(next);
         await File.WriteAllTextAsync(Path.Combine(next, "push.sql"), "CREATE TABLE MigrationTest (Id INTEGER); INVALID SQL;");
@@ -111,7 +112,7 @@ public sealed class SchemaInitializerTests : IDisposable
         transaction.Commit();
         using var count = SqliteDatabase.Command(connection, null, "SELECT COUNT(*) FROM SchemaMigrations;");
         Assert.Equal(0, Convert.ToInt32(await count.ExecuteScalarAsync()));
-        using var table = SqliteDatabase.Command(connection, null, "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('Activities', 'MaintenanceEntries');");
+        using var table = SqliteDatabase.Command(connection, null, "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('Activities', 'MaintenanceEntries', 'Equipment');");
         Assert.Equal(0, Convert.ToInt32(await table.ExecuteScalarAsync()));
     }
 
@@ -234,6 +235,19 @@ public sealed class SchemaInitializerTests : IDisposable
         await using var connection = await fixture.OpenAsync();
         using var version = SqliteDatabase.Command(connection, null, "SELECT COUNT(*) FROM SchemaMigrations;");
         Assert.Equal(1, Convert.ToInt32(await version.ExecuteScalarAsync()));
+    }
+
+    private static void CopyCurrentMigrations(string root)
+    {
+        foreach (var source in Directory.GetDirectories(Path.Combine(AppContext.BaseDirectory, "database")))
+        {
+            var destination = Path.Combine(root, Path.GetFileName(source));
+            Directory.CreateDirectory(destination);
+            foreach (var file in Directory.GetFiles(source, "*.sql"))
+            {
+                File.Copy(file, Path.Combine(destination, Path.GetFileName(file)));
+            }
+        }
     }
 
     public void Dispose() => fixture.Dispose();

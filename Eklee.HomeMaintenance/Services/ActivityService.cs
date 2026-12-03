@@ -11,7 +11,7 @@ public sealed class ActivityService(SqliteDatabase database, IValidator<Activity
             CASE WHEN ScheduleInterval IS NOT NULL THEN (
                 SELECT MaintenanceDate FROM MaintenanceEntries WHERE ActivityId = Activities.Id
                 ORDER BY MaintenanceDate DESC, Id DESC LIMIT 1
-            ) END
+            ) END, EquipmentId, (SELECT Name FROM Equipment WHERE Id = Activities.EquipmentId)
         FROM Activities
         """;
 
@@ -21,16 +21,17 @@ public sealed class ActivityService(SqliteDatabase database, IValidator<Activity
         return database.ExecuteAsync(async connection =>
         {
             using var transaction = connection.BeginTransaction(deferred: false);
+            await ValidateEquipmentAsync(connection, transaction, request.EquipmentId, cancellationToken);
             using var command = SqliteDatabase.Command(connection, transaction, """
-                INSERT INTO Activities(Name, Description, ScheduleInterval, ScheduleUnit, FirstDueDate)
-                VALUES ($name, $description, $interval, $unit, $firstDueDate) RETURNING Id;
+                INSERT INTO Activities(Name, Description, ScheduleInterval, ScheduleUnit, FirstDueDate, EquipmentId)
+                VALUES ($name, $description, $interval, $unit, $firstDueDate, $equipmentId) RETURNING Id;
                 """, ("$name", request.Name!.Trim()), ("$description", request.Description),
                 ("$interval", request.Schedule?.Interval), ("$unit", request.Schedule?.Unit),
-                ("$firstDueDate", request.Schedule?.FirstDueDate));
+                ("$firstDueDate", request.Schedule?.FirstDueDate), ("$equipmentId", request.EquipmentId));
             var id = Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken));
+            var activity = await FindAsync(connection, transaction, id, cancellationToken);
             transaction.Commit();
-            return new Activity(id, request.Name.Trim(), request.Description, false, request.Schedule,
-                request.Schedule?.FirstDueDate);
+            return activity;
         }, cancellationToken);
     }
 
@@ -73,14 +74,15 @@ public sealed class ActivityService(SqliteDatabase database, IValidator<Activity
         return database.ExecuteAsync(async connection =>
         {
             using var transaction = connection.BeginTransaction(deferred: false);
+            await ValidateEquipmentAsync(connection, transaction, request.EquipmentId, cancellationToken);
             using var command = SqliteDatabase.Command(connection, transaction,
                 """
                 UPDATE Activities SET Name = $name, Description = $description,
-                    ScheduleInterval = $interval, ScheduleUnit = $unit, FirstDueDate = $firstDueDate
+                    ScheduleInterval = $interval, ScheduleUnit = $unit, FirstDueDate = $firstDueDate, EquipmentId = $equipmentId
                 WHERE Id = $id;
                 """, ("$name", request.Name!.Trim()), ("$description", request.Description),
                 ("$interval", request.Schedule?.Interval), ("$unit", request.Schedule?.Unit),
-                ("$firstDueDate", request.Schedule?.FirstDueDate), ("$id", id));
+                ("$firstDueDate", request.Schedule?.FirstDueDate), ("$equipmentId", request.EquipmentId), ("$id", id));
             await command.ExecuteNonQueryAsync(cancellationToken);
             var activity = await FindAsync(connection, transaction, id, cancellationToken);
             transaction.Commit();
@@ -116,13 +118,30 @@ public sealed class ActivityService(SqliteDatabase database, IValidator<Activity
         return Read(reader);
     }
 
+    private static async Task ValidateEquipmentAsync(SqliteConnection connection, SqliteTransaction transaction,
+        long? equipmentId, CancellationToken cancellationToken)
+    {
+        if (equipmentId is null)
+        {
+            return;
+        }
+        using var command = SqliteDatabase.Command(connection, transaction,
+            "SELECT 1 FROM Equipment WHERE Id = $id;", ("$id", equipmentId));
+        if (await command.ExecuteScalarAsync(cancellationToken) is null)
+        {
+            throw new ApiException(422, ErrorCode.VALIDATION_ERROR, "Equipment was not found.",
+                new Dictionary<string, string[]> { ["equipmentId"] = ["Equipment does not exist."] });
+        }
+    }
+
     private static Activity Read(SqliteDataReader reader)
     {
         var schedule = reader.IsDBNull(4) ? null : new ActivitySchedule(reader.GetInt32(4), reader.GetString(5),
             reader.GetString(6));
         var latestCompletion = reader.IsDBNull(7) ? null : reader.GetString(7);
         return new Activity(reader.GetInt64(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2),
-            reader.GetBoolean(3), schedule, NextDueDate(schedule, latestCompletion));
+            reader.GetBoolean(3), schedule, NextDueDate(schedule, latestCompletion),
+            reader.IsDBNull(8) ? null : reader.GetInt64(8), reader.IsDBNull(9) ? null : reader.GetString(9));
     }
 
     private static string? NextDueDate(ActivitySchedule? schedule, string? latestCompletion)

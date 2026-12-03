@@ -44,11 +44,14 @@ All maintenance routes require the shared policy. Identifiers are positive gener
 | Method | Path | Contract |
 |--------|------|----------|
 | GET | `/api/health` | Anonymous readiness; 200 healthy or 503 unavailable |
-| POST | `/api/activities` | Create `{ name, description?, schedule? }` |
+| POST | `/api/activities` | Create `{ name, description?, schedule?, equipmentId? }` |
 | GET | `/api/activities` | List; `page`, `pageSize`, `includeArchived=false` |
 | GET | `/api/activities/{id}` | Retrieve active or archived activity |
-| PUT | `/api/activities/{id}` | Replace name, description, and schedule; retain archive state |
+| PUT | `/api/activities/{id}` | Replace name, description, schedule, and equipment link; retain archive state |
 | POST | `/api/activities/{id}/archive` | Idempotent archive preserving history |
+| POST | `/api/equipment` | Create named equipment with optional details |
+| GET | `/api/equipment` | List equipment by identifier; `page`, `pageSize` |
+| GET | `/api/equipment/{id}` | Retrieve saved equipment details |
 | POST | `/api/maintenance-entries` | Create `{ activityId, maintenanceDate, notes? }` |
 | GET | `/api/maintenance-entries` | History; `page`, `pageSize`, `activityId`, `fromDate`, `toDate` |
 | GET | `/api/maintenance-entries/{id}` | Retrieve an entry |
@@ -60,6 +63,11 @@ Activity names are trimmed, required, and limited to 200 characters; description
 A recurring activity accepts a `schedule` such as `{ "interval": 3, "unit": "months", "firstDueDate": "2027-03-01" }`.
 The interval is a whole number from 1 to 999; units are `days`, `weeks`, `months`, and `years`.
 Omit the schedule or send `null` to leave the activity unscheduled or remove its schedule.
+
+Set `equipmentId` to link an existing equipment record, or omit it or send `null` to leave the activity unlinked.
+Activity responses include `equipmentId` and `equipmentName`. An unknown equipment ID returns 422.
+Equipment requires a name and accepts `serialNumber`, `manufacturerName`, `warrantyDate`, `warrantyDetails`,
+`purchaseDate`, and `notes`. Notes accept up to 300 characters. Removing a link does not delete the equipment record.
 
 Activity responses include `schedule` and `nextDueDate`. Until a completion is logged, the next due date is the first due date.
 After that, the API adds the interval to the latest actual completion date. For example, a March 15 completion on a three-month schedule is next due June 15, even if it was originally due March 1.
@@ -95,7 +103,7 @@ Relative database paths resolve against the application's content root, not the 
 
 Create a new, later timestamped folder for each change. Keep existing scripts unchanged and include a rollback script that reverses the schema change and deletes its version from `SchemaMigrations`. Rollbacks are manual, not automatic: stop the application, back up the database, and execute rollback scripts newest first in transactions. Rollbacks can destroy data. Migration scripts are copied to build and publish outputs.
 
-Use a fresh SQLite database for this migration baseline. Existing databases from the previous schema system are not supported; point `ConnectionStrings__HomeMaintenance` at a new database path.
+Use a fresh SQLite database for this migration baseline. Databases created before equipment was folded into the initial migration are not upgraded in place. Stop the application and remove the old database before restarting, or point `ConnectionStrings__HomeMaintenance` at a new database path. Startup creates the schema automatically.
 
 Each operation opens and disposes a connection with foreign keys enabled and a two-second lock timeout. Write transactions keep activity-reference checks and changes atomic; list transactions keep counts and items consistent. The Microsoft.Data.Sqlite async API does not make SQLite's underlying I/O asynchronous; this local single-user design does not assume database-server concurrency.
 

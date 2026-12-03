@@ -101,8 +101,8 @@ not an internet-facing production host. Do not expose its proxy publicly.
 
 | Route | Behavior |
 |-------|----------|
-| `/` | Paginated activities with next due dates, overdue indicators, create/edit dialogs, and archive controls |
-| `/activities/:id` | Next due date, schedule editing, and archive controls |
+| `/` | Paginated activities with equipment names, next due dates, create/edit dialogs, and archive controls |
+| `/activities/:id` | Next due date, schedule and equipment editing, and archive controls |
 
 The create dialog opens automatically on the first successful load when no
 active activities are found. Every activity created or edited in the UI has a
@@ -110,6 +110,12 @@ repeat interval and first due date. Maintenance history and completion logging
 are not available in the UI. The existing API still exposes maintenance-entry
 operations and calculates next due dates from the latest recorded completion,
 or the first due date when no completion exists.
+
+When creating or editing an activity, leave **Equipment** set to **No equipment**,
+choose an existing item, or select **Add equipment**. Give the new item a name;
+its serial number, manufacturer, purchase date, warranty date, warranty details,
+and additional information are optional. Additional information is limited to 300 characters.
+Saving the equipment selects it for the activity. Save the activity to apply the link.
 
 Names are trimmed and limited to 200 characters, and descriptions to 2,000.
 Dates use native calendar inputs and `yyyy-MM-dd` strings without timezone

@@ -12,6 +12,7 @@ public sealed class ActivityRequestValidator : AbstractValidator<ActivityRequest
         RuleFor(request => request.Name).Must(name => name is null || name.Trim().Length <= 200)
             .WithMessage("Name must contain at most 200 characters after trimming.");
         RuleFor(request => request.Description).MaximumLength(2000);
+        RuleFor(request => request.EquipmentId).GreaterThan(0);
         When(request => request.Schedule is not null, () =>
         {
             RuleFor(request => request.Schedule!.Interval).InclusiveBetween(1, 999);
@@ -21,6 +22,24 @@ public sealed class ActivityRequestValidator : AbstractValidator<ActivityRequest
                 .WithMessage("First due date must be a valid yyyy-MM-dd calendar date.");
         });
     }
+}
+
+public sealed class EquipmentRequestValidator : AbstractValidator<EquipmentRequest>
+{
+    public EquipmentRequestValidator()
+    {
+        RuleFor(request => request.Name).NotEmpty().MaximumLength(200);
+        RuleFor(request => request.SerialNumber).MaximumLength(200);
+        RuleFor(request => request.ManufacturerName).MaximumLength(200);
+        RuleFor(request => request.WarrantyDetails).MaximumLength(4000);
+        RuleFor(request => request.Notes).MaximumLength(300);
+        RuleFor(request => request.WarrantyDate).Must(IsOptionalDate)
+            .WithMessage("Warranty date must be a valid yyyy-MM-dd calendar date.");
+        RuleFor(request => request.PurchaseDate).Must(IsOptionalDate)
+            .WithMessage("Purchase date must be a valid yyyy-MM-dd calendar date.");
+    }
+
+    private static bool IsOptionalDate(string? value) => value is null || CalendarDate.TryParse(value, out _);
 }
 
 public sealed class MaintenanceEntryRequestValidator : AbstractValidator<MaintenanceEntryRequest>
