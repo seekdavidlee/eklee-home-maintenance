@@ -127,14 +127,13 @@ jobs:
   deploy:
     name: Deploy to Azure Container Apps
     needs: build-and-push
-    #if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: dev
     permissions:
       contents: read
       id-token: write
     concurrency:
-      group: home-maintenance-dev-deployment
+      group: home-maintenance-${{ github.ref_name == 'main' && 'dev' || startsWith(github.ref_name, 'release/') && 'release' || 'branch' }}-deployment
       cancel-in-progress: false
     timeout-minutes: 20
     steps:
@@ -146,10 +145,29 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Resolve deployment target
+        id: target
+        env:
+          BRANCH_NAME: ${{ github.ref_name }}
+          DEV_CONTAINER_APP_NAME: ${{ vars.DEV_CONTAINER_APP_NAME }}
+          RELEASE_CONTAINER_APP_NAME: ${{ vars.RELEASE_CONTAINER_APP_NAME }}
+          BRANCH_CONTAINER_APP_NAME: ${{ vars.BRANCH_CONTAINER_APP_NAME }}
+          DEV_APP_URL: ${{ vars.DEV_APP_URL }}
+          RELEASE_APP_URL: ${{ vars.RELEASE_APP_URL }}
+          BRANCH_APP_URL: ${{ vars.BRANCH_APP_URL }}
+        run: |
+          set -euo pipefail
+          name=$(bash .github/scripts/resolve-container-app-name.sh)
+          if [[ "$BRANCH_NAME" == main ]]; then url="$DEV_APP_URL";
+          elif [[ "$BRANCH_NAME" == release/* ]]; then url="$RELEASE_APP_URL";
+          else url="$BRANCH_APP_URL"; fi
+          : "${url:?Target app URL is required}"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
       - name: Update the single SQLite writer
         env:
           RESOURCE_GROUP: ${{ vars.RESOURCE_GROUP }}
-          CONTAINER_APP_NAME: ${{ vars.CONTAINER_APP_NAME }}
-          APP_URL: ${{ vars.APP_URL }}
+          CONTAINER_APP_NAME: ${{ steps.target.outputs.name }}
+          APP_URL: ${{ steps.target.outputs.url }}
           IMAGE: ${{ needs.build-and-push.outputs.image }}
         run: bash .github/scripts/deploy-container-app.sh

@@ -93,7 +93,7 @@ function Invoke-AzureJson {
 }
 
 function Get-SetupEnvironment {
-    return @{ CONTAINER_APP_NAME = 'hm-test-app'; APP_URL = 'https://hm-test.example.com' }
+    return @{ CONTAINER_APP_NAME = 'hm-test-app'; APP_URL = 'https://hm-test.example.com'; RELEASE_CONTAINER_APP_NAME = 'hm-release-app'; RELEASE_APP_URL = 'https://release.example.com'; BRANCH_CONTAINER_APP_NAME = 'hm-branch-app'; BRANCH_APP_URL = 'https://branch.example.com' }
 }
 
 function Invoke-SetupGraph {
@@ -147,8 +147,16 @@ foreach ($scenario in @('existing', 'legacy', 'migrate', 'new-credential', 'fore
         $expectedRoleCalls = if ($scenario -in @('create', 'stale-recreate')) { 3 } else { 1 }
         if ($roleCalls.Count -ne $expectedRoleCalls) { throw 'Assignment was not reused or verified after creation.' }
         if (($output -join "`n") -notlike "*Verified Azure Contributor access: $scope*") { throw 'Missing access confirmation.' }
-        if (@($githubCalls | Where-Object { $_[0] -eq 'variable' -and $_[1] -eq 'set' }).Count -ne 6) {
-            throw 'Expected six GitHub environment variables.'
+        if (@($githubCalls | Where-Object { $_[0] -eq 'variable' -and $_[1] -eq 'set' }).Count -ne 12) {
+            throw 'Expected twelve GitHub environment variables.'
+        }
+        foreach ($expected in @{
+            DEV_CONTAINER_APP_NAME = 'hm-test-app'; DEV_APP_URL = 'https://hm-test.example.com'
+            RELEASE_CONTAINER_APP_NAME = 'hm-release-app'; RELEASE_APP_URL = 'https://release.example.com'
+            BRANCH_CONTAINER_APP_NAME = 'hm-branch-app'; BRANCH_APP_URL = 'https://branch.example.com'
+        }.GetEnumerator()) {
+            $writes = @($githubCalls | Where-Object { $_[0] -eq 'variable' -and $_[1] -eq 'set' -and $_[2] -eq $expected.Key })
+            if ($writes.Count -ne 1 -or $writes[0][4] -ne $expected.Value) { throw "Incorrect target variable: $($expected.Key)." }
         }
         $expectedClientId = if ($scenario -in @('stale-reuse', 'stale-recreate')) { $replacementClientId } else { $clientId }
         $clientWrites = @($githubCalls | Where-Object { $_[0] -eq 'variable' -and $_[1] -eq 'set' -and $_[2] -eq 'AZURE_CLIENT_ID' })

@@ -4,9 +4,17 @@ $ErrorActionPreference = 'Stop'
 $environment = Get-SetupEnvironment
 $appUrl = [uri]$environment.APP_URL
 if ($appUrl.Scheme -ne 'https' -or $appUrl.AbsolutePath -ne '/' -or $appUrl.UserInfo -or $appUrl.Query -or $appUrl.Fragment) { throw 'Invalid application URL from provisioning.' }
-$customDomain = ConvertTo-SetupCustomDomain $environment['CUSTOM_DOMAIN_NAME']
+$targets = @(@{ name = $environment.CONTAINER_APP_NAME; url = $environment.APP_URL; domain = $environment['CUSTOM_DOMAIN_NAME'] })
+if ($environment.SETUP_PURPOSE -eq 'maintainer') {
+	$targets += @(
+		@{ name = $environment.RELEASE_CONTAINER_APP_NAME; url = $environment.RELEASE_APP_URL; domain = $environment['CUSTOM_RELEASE_DOMAIN_NAME'] },
+		@{ name = $environment.BRANCH_CONTAINER_APP_NAME; url = $environment.BRANCH_APP_URL; domain = $environment['CUSTOM_BRANCH_DOMAIN_NAME'] }
+	)
+}
+foreach ($target in $targets) {
+$customDomain = ConvertTo-SetupCustomDomain $target.domain
 if ($customDomain) {
-	$arguments = @('--name', $environment.CONTAINER_APP_NAME, '--resource-group', $environment.RESOURCE_GROUP, '--subscription', $environment.AZURE_SUBSCRIPTION_ID)
+	$arguments = @('--name', $target.name, '--resource-group', $environment.RESOURCE_GROUP, '--subscription', $environment.AZURE_SUBSCRIPTION_ID)
 	$app = Invoke-AzureJson (@('containerapp', 'show') + $arguments)
 	$domains = @($app.properties.configuration.ingress['customDomains'] | Where-Object { $null -ne $_ -and $_.name -eq $customDomain })
 	if ($domains.Count -eq 0 -or $domains[0].bindingType -ne 'SniEnabled') {
@@ -56,9 +64,17 @@ if ($customDomain) {
 		}
 	}
 }
+}
 $spa = Invoke-AzureJson @('ad', 'app', 'show', '--id', $environment.SPA_CLIENT_ID)
 $spaSettings = $spa.spa
-$spaSettings.redirectUris = @(@($spaSettings.redirectUris) + $appUrl.GetLeftPart([UriPartial]::Authority) | Select-Object -Unique)
-if ($customDomain) { $spaSettings.redirectUris = @(@($spaSettings.redirectUris) + "https://$customDomain" | Select-Object -Unique) }
+foreach ($target in $targets) {
+	$targetUrl = [uri]$target.url
+	if ($targetUrl.Scheme -ne 'https' -or $targetUrl.AbsolutePath -ne '/' -or $targetUrl.UserInfo -or $targetUrl.Query -or $targetUrl.Fragment) { throw 'Invalid application URL from provisioning.' }
+	$spaSettings.redirectUris = @(@($spaSettings.redirectUris) + $targetUrl.GetLeftPart([UriPartial]::Authority) | Select-Object -Unique)
+	$customDomain = ConvertTo-SetupCustomDomain $target.domain
+	if ($customDomain) { $spaSettings.redirectUris = @(@($spaSettings.redirectUris) + "https://$customDomain" | Select-Object -Unique) }
+}
 Invoke-SetupGraph PATCH "https://graph.microsoft.com/v1.0/applications/$($spa.id)" @{ spa = $spaSettings }
-Assert-SingleSetupRevision -ContainerAppName $environment.CONTAINER_APP_NAME -ResourceGroupName $environment.RESOURCE_GROUP -SubscriptionId $environment.AZURE_SUBSCRIPTION_ID
+foreach ($target in $targets) {
+	Assert-SingleSetupRevision -ContainerAppName $target.name -ResourceGroupName $environment.RESOURCE_GROUP -SubscriptionId $environment.AZURE_SUBSCRIPTION_ID
+}

@@ -17,6 +17,16 @@ $target = @{
 }
 if ($target.purpose -notin @('consumer', 'maintainer')) { throw 'Run Setup.ps1 or Deployment/Setup-Maintainer.ps1 first.' }
 Assert-SetupTarget $target $target.purpose
+if ($target.purpose -eq 'maintainer') {
+    $domains = @(
+        ConvertTo-SetupCustomDomain $environment['CUSTOM_DOMAIN_NAME']
+        ConvertTo-SetupCustomDomain $environment['CUSTOM_RELEASE_DOMAIN_NAME']
+        ConvertTo-SetupCustomDomain $environment['CUSTOM_BRANCH_DOMAIN_NAME']
+    )
+    if (@($domains | Where-Object { -not $_ }).Count -gt 0 -or @($domains | Select-Object -Unique).Count -ne 3) {
+        throw 'Maintainer setup requires three distinct custom subdomains. Rerun Deployment/Setup-Maintainer.ps1.'
+    }
+}
 $null = Invoke-SetupCommand azd @('env', 'set', 'CUSTOM_DOMAIN_NAME', (ConvertTo-SetupCustomDomain $target.customDomainName))
 $account = Invoke-AzureJson @('account', 'show')
 if ($account.id -ne $target.subscriptionId -or $account.tenantId -ne $target.tenantId) { throw 'Azure CLI account must match the selected azd environment.' }
@@ -76,8 +86,12 @@ $null = Invoke-SetupCommand azd @('env', 'set', 'SPA_CLIENT_ID', $spa.appId)
 $null = Invoke-SetupCommand azd @('env', 'set', 'REVISION_SUFFIX', "r$([guid]::NewGuid().ToString('N').Substring(0, 20))")
 if ($groupExists) {
     $apps = @(Invoke-AzureJson @('containerapp', 'list', '--resource-group', $target.resourceGroupName))
-    $app = @($apps | Where-Object { $_.name -eq "$($target.prefix)-app" })
-    if ($app.Count -eq 1) {
-        Stop-SetupRevisions -ContainerAppName $app[0].name -ResourceGroupName $target.resourceGroupName -SubscriptionId $target.subscriptionId
+    $appNames = @("$($target.prefix)-app")
+    if ($target.purpose -eq 'maintainer') { $appNames += @("$($target.prefix)-release-app", "$($target.prefix)-branch-app") }
+    foreach ($appName in $appNames) {
+        $app = @($apps | Where-Object { $_.name -eq $appName })
+        if ($app.Count -eq 1) {
+            Stop-SetupRevisions -ContainerAppName $app[0].name -ResourceGroupName $target.resourceGroupName -SubscriptionId $target.subscriptionId
+        }
     }
 }

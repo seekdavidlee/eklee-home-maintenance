@@ -76,6 +76,26 @@ foreach ($field in @(
         $changed = $true
     }
 }
+if (-not $target['customDevDomainName'] -and $target['customDomainName']) {
+    $target['customDevDomainName'] = $target['customDomainName']
+    $changed = $true
+}
+foreach ($domain in @(
+    @{ name = 'customDevDomainName'; label = 'Main/dev custom subdomain' },
+    @{ name = 'customReleaseDomainName'; label = 'Release custom subdomain' },
+    @{ name = 'customBranchDomainName'; label = 'Branch custom subdomain' }
+)) {
+    if ([string]::IsNullOrWhiteSpace([string]$target[$domain.name])) {
+        $value = Read-Host $domain.label
+        if ([string]::IsNullOrWhiteSpace($value)) { throw "Profile requires '$($domain.name)'." }
+        $target[$domain.name] = ConvertTo-SetupCustomDomain $value
+        $changed = $true
+    }
+}
+$domains = @('customDevDomainName', 'customReleaseDomainName', 'customBranchDomainName' | ForEach-Object { ConvertTo-SetupCustomDomain $target[$_] })
+if (@($domains | Select-Object -Unique).Count -ne 3) { throw 'Maintainer custom subdomains must be distinct.' }
+if ($target['customDomainName'] -cne $domains[0]) { $changed = $true }
+$target['customDomainName'] = $domains[0]
 Assert-SetupTarget -Target $target -Purpose maintainer
 foreach ($consumer in $consumers) {
     if ($consumer['environmentName'] -eq $target['environmentName'] -or

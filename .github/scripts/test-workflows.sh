@@ -92,3 +92,9 @@ long_ref=$(printf 'feature/%0300d' 1)
 long_tag=$(REF_NAME="$long_ref" bash .github/scripts/resolve-image-tag.sh)
 [[ ${#long_tag} -le 128 ]]
 echo 'PASS image tags: main, release, collision resistance, bounded length'
+
+export DEV_CONTAINER_APP_NAME=dev-app RELEASE_CONTAINER_APP_NAME=release-app BRANCH_CONTAINER_APP_NAME=branch-app
+[[ $(BRANCH_NAME=main bash .github/scripts/resolve-container-app-name.sh) == dev-app ]]
+[[ $(BRANCH_NAME=release/1.2.3 bash .github/scripts/resolve-container-app-name.sh) == release-app ]]
+[[ $(BRANCH_NAME=feature/example bash .github/scripts/resolve-container-app-name.sh) == branch-app ]]
+echo 'PASS container app routing: main, release, branch'

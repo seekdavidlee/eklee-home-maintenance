@@ -179,6 +179,8 @@ function Set-AzdEnvironment {
             ALLOWED_USER_OBJECT_ID = $Target.allowedUserObjectId
             SETUP_PURPOSE = $Target.purpose
             CUSTOM_DOMAIN_NAME = ConvertTo-SetupCustomDomain $Target['customDomainName']
+            CUSTOM_RELEASE_DOMAIN_NAME = ConvertTo-SetupCustomDomain $Target['customReleaseDomainName']
+            CUSTOM_BRANCH_DOMAIN_NAME = ConvertTo-SetupCustomDomain $Target['customBranchDomainName']
         }
         if ($Target['containerImage']) { $values['CONTAINER_IMAGE'] = $Target.containerImage }
         foreach ($entry in $values.GetEnumerator()) { $null = Invoke-SetupCommand azd @('env', 'set', $entry.Key, $entry.Value) }
@@ -330,6 +332,12 @@ function Set-MaintainerIdentity {
         RESOURCE_GROUP = $Target.resourceGroupName
         CONTAINER_APP_NAME = $environment.CONTAINER_APP_NAME
         APP_URL = $environment.APP_URL
+        DEV_CONTAINER_APP_NAME = $environment.CONTAINER_APP_NAME
+        DEV_APP_URL = $environment.APP_URL
+        RELEASE_CONTAINER_APP_NAME = $environment.RELEASE_CONTAINER_APP_NAME
+        RELEASE_APP_URL = $environment.RELEASE_APP_URL
+        BRANCH_CONTAINER_APP_NAME = $environment.BRANCH_CONTAINER_APP_NAME
+        BRANCH_APP_URL = $environment.BRANCH_APP_URL
     }
     foreach ($entry in $values.GetEnumerator()) {
         $null = Invoke-SetupCommand gh @('variable', 'set', $entry.Key, '--body', $entry.Value, '--repo', $Repository, '--env', 'dev')

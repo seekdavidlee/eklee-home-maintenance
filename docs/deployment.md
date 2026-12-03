@@ -158,9 +158,10 @@ verification ID. Use the record-name format required by your DNS provider, and
 wait for public DNS propagation. Apex domains are not supported by this CNAME flow.
 
 Set `customDomainName` to `home.example.com` in the selected consumer target in
-`~/.eklee-home-maintenance/setup.json`, or in the maintainer profile, then run
-full setup again. New consumer targets can also provide the hostname at the
-prompt. Provisioning adds the hostname, binds the managed certificate, and
+`~/.eklee-home-maintenance/setup.json`, then run full setup again. New consumer
+targets can also provide the hostname at the prompt. Maintainer setup prompts
+for three distinct hostnames as described below. Provisioning adds each hostname,
+binds the managed certificate, and
 registers the HTTPS redirect. Before binding, setup checks certificates for the
 domain, reuses a succeeded certificate, or waits up to 20 minutes for an existing
 pending request. Failed historical certificates do not prevent reuse of a ready
@@ -214,6 +215,19 @@ profile must be a single target object with `purpose` set to `maintainer`, not
 the consumer catalog. `-WhatIf` prompts and validates without saving the profile
 or deploying resources.
 
+Enter three distinct custom subdomains for `main`/dev, `release/*`, and all other
+branches. They are saved as `customDevDomainName`, `customReleaseDomainName`,
+and `customBranchDomainName`. An existing `customDomainName` is reused for dev.
+To change a saved hostname, edit the corresponding profile property and rerun
+setup. Add the displayed DNS records for each app when prompted.
+
+Each target has its own Container App and SQLite file share. The existing
+maintainer app and `sqlite` share remain the dev target; release and branch
+start with empty databases. Full setup stops all three apps while replacing
+their revisions. Release branches share one release target, and all other
+non-main branches share one branch target: the last deployment to each target
+wins. Restrict the GitHub `dev` environment to trusted branches and reviewers.
+
 ```powershell
 ./Deployment/Setup-Maintainer.ps1 -GitHubRepository <owner>/<repository> -WhatIf
 ./Deployment/Setup-Maintainer.ps1 -GitHubRepository <owner>/<repository>
@@ -224,7 +238,9 @@ service principal, grants Contributor only on the environment's resource group,
 and verifies that assignment in the selected subscription before reporting success.
 It binds `repo:<owner>/<repository>:environment:dev` to GitHub OIDC and configures
 `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `RESOURCE_GROUP`,
-`CONTAINER_APP_NAME`, and `APP_URL` in the GitHub `dev` environment. Configure
+`DEV_CONTAINER_APP_NAME`, `DEV_APP_URL`, `RELEASE_CONTAINER_APP_NAME`,
+`RELEASE_APP_URL`, `BRANCH_CONTAINER_APP_NAME`, and `BRANCH_APP_URL` in the
+GitHub `dev` environment. Configure
 required reviewers and deployment branch restrictions yourself before use.
 
 The final output identifies the deployment client ID and verified Azure scope.
@@ -253,15 +269,15 @@ Successful branch pushes publish Linux amd64 images to
 release tags, `latest` for `main`, and a `sha-<full-commit-sha>` companion tag.
 Each `main` run also publishes `run-<run-id>-<attempt>` so promotion uses the exact CI
 run's image even if the commit is rebuilt later.
-Only `main` deploys to the single maintainer `dev` app. Feature and release
-branches publish images but do not overwrite that app or provision extra targets.
+`main` deploys to dev, `release/*` to release, and other branches to the shared
+branch app. Each deployment uses the image digest produced by that run.
 GHCR publication needs package write permission. Make the package public before
 setup or deployment because the app pulls images anonymously.
 
-The deploy job requires the six GitHub `dev` variables configured by maintainer
-setup: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`,
-`RESOURCE_GROUP`, `CONTAINER_APP_NAME`, and `APP_URL`. Restrict the environment to
-`main` and configure required reviewers. No `VITE_*`, Key Vault, Blob Storage, or
+The deploy job requires the Azure identity, resource group, and three app name
+and URL pairs configured by maintainer setup in the GitHub `dev` environment.
+Restrict the environment to trusted branches and configure required reviewers.
+No `VITE_*`, Key Vault, Blob Storage, or
 hosted E2E identity variables are needed. Protect `main` with the
 `release/promotion-policy` check and require the CI test jobs on pull requests.
 
@@ -379,7 +395,7 @@ postprovision hook checks exactly one active revision and the fixed scale limits
 Updates intentionally interrupt availability. Never run simultaneous setup or
 deployment jobs, manually reactivate an old revision, or use rolling image updates:
 replica limits apply per revision, not across revisions. Serialize any future
-deployment automation for this app. CI serializes dev deployments, deactivates old
+deployment automation for this app. CI serializes deployments per target, deactivates old
 revisions, waits for every old replica list to become empty, then activates the
 new digest and verifies that it alone is active, healthy, and receives all traffic.
 This queue does not coordinate with manual setup runs. Do not share the SQLite

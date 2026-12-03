@@ -41,6 +41,12 @@ param allowedUserObjectId string
 @description('Optional custom subdomain.')
 param customDomainName string = ''
 
+@description('Release custom subdomain for maintainer setup.')
+param releaseDomainName string = ''
+
+@description('Branch custom subdomain for maintainer setup.')
+param branchDomainName string = ''
+
 resource resourceGroup 'Microsoft.Resources/resourceGroups@2025-04-01' = {
   name: resourceGroupName
   location: location
@@ -63,9 +69,16 @@ module application './resources.bicep' = {
     spaClientId: spaClientId
     allowedUserObjectId: allowedUserObjectId
     customDomainName: customDomainName
+    maintainerTargets: setupPurpose == 'maintainer'
+    releaseDomainName: releaseDomainName
+    branchDomainName: branchDomainName
   }
 }
 
 output RESOURCE_GROUP string = resourceGroup.name
 output CONTAINER_APP_NAME string = application.outputs.containerAppName
 output APP_URL string = application.outputs.appUrl
+output RELEASE_CONTAINER_APP_NAME string = application.outputs.releaseContainerAppName
+output RELEASE_APP_URL string = application.outputs.releaseAppUrl
+output BRANCH_CONTAINER_APP_NAME string = application.outputs.branchContainerAppName
+output BRANCH_APP_URL string = application.outputs.branchAppUrl
