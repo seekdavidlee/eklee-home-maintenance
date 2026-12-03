@@ -195,8 +195,21 @@ function Stop-SetupRevisions {
             $null = Invoke-SetupCommand az @('containerapp', 'revision', 'deactivate', '--revision', $revision.name,
                 '--resource-group', $ResourceGroupName, '--subscription', $SubscriptionId, '--output', 'none')
         }
-        $replicas = @(Invoke-AzureJson (@('containerapp', 'replica', 'list', '--revision', $revision.name) + $arguments))
-        if ($replicas.Count -gt 0) { throw 'Old replicas are still shutting down. Rerun setup after they stop; no new revision was started.' }
+    }
+    $deadline = (Get-Date).AddMinutes(5)
+    while ($true) {
+        $replicaCount = 0
+        foreach ($revision in $revisions) {
+            $replicas = @(Invoke-AzureJson (@('containerapp', 'replica', 'list', '--revision', $revision.name) + $arguments))
+            $replicaCount += $replicas.Count
+        }
+        if ($replicaCount -eq 0) { return }
+        $remaining = ($deadline - (Get-Date)).TotalSeconds
+        if ($remaining -le 0) {
+            throw 'Old replicas are still shutting down after waiting 5 minutes. Rerun setup after they stop; no new revision was started.'
+        }
+        Write-Host "Waiting for $replicaCount old replica(s) to stop (up to $([math]::Ceiling($remaining)) seconds remaining)..."
+        Start-Sleep -Seconds ([math]::Min(10, $remaining))
     }
 }
 
