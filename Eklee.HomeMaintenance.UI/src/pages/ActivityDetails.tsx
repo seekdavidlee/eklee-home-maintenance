@@ -41,7 +41,7 @@ function Details({ id }: { id: number }) {
         </Stack>
         {logging && <Dialog open fullWidth maxWidth="sm" aria-labelledby="log-completion-title">
           <DialogTitle id="log-completion-title">Log completion</DialogTitle>
-          <DialogContent>
+          <DialogContent sx={{ '&&': { pt: 2 } }}>
             <EntryForm activities={[resource.data]} fixedActivityId={id} close={() => setLogging(false)} />
           </DialogContent>
         </Dialog>}

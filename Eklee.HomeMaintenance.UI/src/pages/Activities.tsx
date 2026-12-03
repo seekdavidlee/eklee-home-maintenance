@@ -82,7 +82,7 @@ export function Activities() {
     {editing && <ActivityDialog activity={editing === 'new' ? undefined : editing} query={query} close={closeEditor} saved={closeEditor} />}
     {logging && <Dialog open fullWidth maxWidth="sm" aria-labelledby="log-completion-title">
       <DialogTitle id="log-completion-title">Log completion</DialogTitle>
-      <DialogContent><EntryForm activities={[logging]} fixedActivityId={logging.id} close={() => setLogging(null)} /></DialogContent>
+      <DialogContent sx={{ '&&': { pt: 2 } }}><EntryForm activities={[logging]} fixedActivityId={logging.id} close={() => setLogging(null)} /></DialogContent>
     </Dialog>}
     {archiving && <Confirmation title="Archive activity" label="Archive activity" icon={<ArchiveOutlined />} close={() => setArchiving(null)} write={async () => { await api.archiveActivity(archiving.id); changed(true); }} done={() => setArchiving(null)}>
       Archive {archiving.name}? This cannot be restored.
