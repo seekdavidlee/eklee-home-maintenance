@@ -272,10 +272,18 @@ function Set-MaintainerIdentity {
     $null = Invoke-SetupCommand gh @('api', '--method', 'PUT', "repos/$Repository/environments/dev", '--silent')
     $variables = (Invoke-SetupCommand gh @('variable', 'list', '--repo', $Repository, '--env', 'dev', '--json', 'name,value') -join "`n") | ConvertFrom-Json
     $existingClient = @($variables | Where-Object name -eq AZURE_CLIENT_ID)
-    $application = if ($existingClient.Count -eq 1) {
-        Invoke-AzureJson @('ad', 'app', 'show', '--id', $existingClient[0].value)
-    } else { Get-SetupApplication "$($Target.appRegistrationName)-github" }
-    if ($application.displayName -ne "$($Target.appRegistrationName)-github") { throw 'Existing dev deployment identity belongs to another target.' }
+    $applicationName = "$($Target.appRegistrationName)-github"
+    $application = $null
+    if ($existingClient.Count -gt 0) {
+        $clientId = [guid]::Empty
+        if ($existingClient.Count -ne 1 -or -not [guid]::TryParseExact($existingClient[0].value, 'D', [ref]$clientId) -or
+            $clientId -eq [guid]::Empty) { throw 'GitHub dev AZURE_CLIENT_ID must be a non-empty GUID.' }
+        $applications = @(Invoke-AzureJson @('ad', 'app', 'list', '--filter', "appId eq '$clientId'"))
+        if ($applications.Count -gt 1) { throw 'GitHub dev AZURE_CLIENT_ID matched multiple Entra registrations.' }
+        if ($applications.Count -eq 1) { $application = $applications[0] }
+    }
+    if ($null -eq $application) { $application = Get-SetupApplication $applicationName }
+    if ($application.displayName -ne $applicationName) { throw 'Existing dev deployment identity belongs to another target.' }
     $principals = @(Invoke-AzureJson @('ad', 'sp', 'list', '--filter', "appId eq '$($application.appId)'"))
     $principal = if ($principals.Count -eq 1) { $principals[0] } else { Invoke-AzureJson @('ad', 'sp', 'create', '--id', $application.appId) }
     $credential = @{
