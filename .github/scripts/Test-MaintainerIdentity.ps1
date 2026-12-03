@@ -11,13 +11,22 @@ $target = @{
 $scope = "/subscriptions/$($target.subscriptionId)/resourceGroups/$($target.resourceGroupName)"
 $clientId = '33333333-3333-3333-3333-333333333333'
 $principalId = '44444444-4444-4444-4444-444444444444'
+$legacySubject = 'repo:example/home:environment:dev'
+$immutableSubject = 'repo:example@123/home@456:environment:dev'
 
 function Invoke-SetupCommand {
     param([string]$Command, [string[]]$Arguments)
     if ($Command -ne 'gh') { throw "Unexpected command: $Command" }
     $script:githubCalls.Add($Arguments)
     switch ($Arguments[0]) {
-        'api' { return }
+        'api' {
+            if ($Arguments[1] -eq 'repos/example/home/actions/oidc/customization/sub') {
+                $settings = @{ use_default = ($script:scenario -ne 'custom-template') }
+                if ($script:scenario -ne 'legacy') { $settings.sub_claim_prefix = 'repo:example@123/home@456' }
+                return ($settings | ConvertTo-Json)
+            }
+            if ($Arguments[3] -eq 'repos/example/home/environments/dev') { return }
+        }
         'variable' {
             if ($Arguments[1] -eq 'list') {
                 return (@(@{ name = 'AZURE_CLIENT_ID'; value = $clientId }) | ConvertTo-Json -AsArray)
@@ -35,10 +44,20 @@ function Invoke-AzureJson {
         'ad app show' { return @{ id = 'application-object'; appId = $clientId; displayName = 'hm-test-github' } }
         'ad sp list' { return @{ id = $principalId } }
         'ad app federated-credential' {
-            return @{ name = 'github-dev'; subject = 'repo:example/home:environment:dev' }
+            if ($script:scenario -eq 'new-credential') { return }
+            $subject = switch ($script:scenario) {
+                { $_ -in @('legacy', 'migrate') } { $legacySubject }
+                'foreign' { 'repo:example@123/home@789:environment:dev' }
+                default { $immutableSubject }
+            }
+            return @{
+                id = 'credential-object'; name = 'github-dev'; subject = $subject
+                issuer = 'https://token.actions.githubusercontent.com'; audiences = @('api://AzureADTokenExchange')
+            }
         }
         'role assignment list' {
-            if ($script:scenario -eq 'existing' -or ($script:scenario -eq 'create' -and $script:created)) {
+            if ($script:scenario -in @('existing', 'legacy', 'migrate', 'new-credential') -or
+                ($script:scenario -eq 'create' -and $script:created)) {
                 return @{ id = 'assignment' }
             }
             return
@@ -56,15 +75,36 @@ function Get-SetupEnvironment {
     return @{ CONTAINER_APP_NAME = 'hm-test-app'; APP_URL = 'https://hm-test.example.com' }
 }
 
-foreach ($scenario in @('existing', 'create', 'missing', 'denied')) {
+function Invoke-SetupGraph {
+    param([string]$Method, [string]$Uri, [object]$Body)
+    $script:graphCalls.Add(@{ method = $Method; uri = $Uri; body = $Body })
+}
+
+foreach ($scenario in @('existing', 'legacy', 'migrate', 'new-credential', 'foreign', 'custom-template', 'create', 'missing', 'denied')) {
     $azureCalls = [System.Collections.Generic.List[object]]::new()
     $githubCalls = [System.Collections.Generic.List[object]]::new()
+    $graphCalls = [System.Collections.Generic.List[object]]::new()
     $created = $false
     $failure = $null
     try { $output = @(Set-MaintainerIdentity -Target $target -Repository 'example/home' 6>&1) }
     catch { $failure = $_ }
-    $shouldSucceed = $scenario -in @('existing', 'create')
+    $shouldSucceed = $scenario -in @('existing', 'legacy', 'migrate', 'new-credential', 'create')
     if ($shouldSucceed -eq ($null -ne $failure)) { throw "Unexpected result for ${scenario}: $failure" }
+    if ($scenario -in @('migrate', 'new-credential')) {
+        $method, $suffix = if ($scenario -eq 'migrate') { 'PATCH', '/credential-object' } else { 'POST', '' }
+        $uri = "https://graph.microsoft.com/v1.0/applications/application-object/federatedIdentityCredentials$suffix"
+        if ($graphCalls.Count -ne 1 -or $graphCalls[0].method -cne $method -or $graphCalls[0].uri -cne $uri -or
+            $graphCalls[0].body.subject -cne $immutableSubject) { throw "Unexpected credential write for $scenario." }
+        if ($scenario -eq 'migrate' -and $graphCalls[0].body.Count -ne 1) { throw 'Migration must change only the subject.' }
+        if ($scenario -eq 'new-credential' -and ($graphCalls[0].body.name -cne 'github-dev' -or
+            $graphCalls[0].body.issuer -cne 'https://token.actions.githubusercontent.com' -or
+            $graphCalls[0].body.audiences[0] -cne 'api://AzureADTokenExchange')) { throw 'Incorrect new credential settings.' }
+    } elseif ($graphCalls.Count -ne 0) { throw "Unexpected credential write for $scenario." }
+    if ($scenario -eq 'foreign' -and $failure.Exception.Message -notlike '*bound to another repository*') {
+        throw 'Missing mismatched subject error.'
+    }
+    if ($scenario -eq 'custom-template' -and ($failure.Exception.Message -notlike '*default OIDC subject template*' -or
+        $githubCalls.Count -ne 1 -or $azureCalls.Count -ne 0)) { throw 'Custom templates must be rejected before writes.' }
     $roleCalls = @($azureCalls | Where-Object { $_[0] -eq 'role' })
     foreach ($arguments in $roleCalls) {
         if ($arguments[$arguments.IndexOf('--scope') + 1] -ne $scope -or
@@ -76,7 +116,7 @@ foreach ($scenario in @('existing', 'create', 'missing', 'denied')) {
         if ($arguments[$arguments.IndexOf($assigneeFlag) + 1] -ne $principalId) { throw 'Wrong deployment principal.' }
     }
     if ($shouldSucceed) {
-        $expectedRoleCalls = if ($scenario -eq 'existing') { 1 } else { 3 }
+        $expectedRoleCalls = if ($scenario -eq 'create') { 3 } else { 1 }
         if ($roleCalls.Count -ne $expectedRoleCalls) { throw 'Assignment was not reused or verified after creation.' }
         if (($output -join "`n") -notlike "*Verified Azure Contributor access: $scope*") { throw 'Missing access confirmation.' }
         if (@($githubCalls | Where-Object { $_[0] -eq 'variable' -and $_[1] -eq 'set' }).Count -ne 6) {

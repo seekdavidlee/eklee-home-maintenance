@@ -249,6 +249,26 @@ function Invoke-SetupGraph {
 
 function Set-MaintainerIdentity {
     param([System.Collections.IDictionary]$Target, [string]$Repository)
+    $oidc = (Invoke-SetupCommand gh @('api', "repos/$Repository/actions/oidc/customization/sub",
+        '--header', 'X-GitHub-Api-Version: 2026-03-10') -join "`n") | ConvertFrom-Json -AsHashtable
+    if ($oidc['use_default'] -ne $true) {
+        throw "GitHub repository '$Repository' must use the default OIDC subject template for maintainer setup."
+    }
+    $legacySubject = "repo:${Repository}:environment:dev"
+    $subject = $legacySubject
+    if ($oidc['sub_claim_prefix']) {
+        $prefix = [string]$oidc['sub_claim_prefix']
+        $ownerName, $repoName = $Repository.Split('/')
+        $ownerPattern = [regex]::Escape($ownerName)
+        $repoPattern = [regex]::Escape($repoName)
+        if ($prefix -notmatch "\A(?:repo:)?(?:$ownerPattern/$repoPattern|$ownerPattern@[0-9]+/$repoPattern@[0-9]+)\z") {
+            throw "GitHub returned an unexpected OIDC subject prefix for '$Repository'."
+        }
+        if ($prefix -cnotlike 'repo:*') { $prefix = "repo:$prefix" }
+        $subject = "${prefix}:environment:dev"
+    } elseif ($oidc['use_immutable_subject'] -eq $true) {
+        throw "GitHub did not return the immutable OIDC subject prefix for '$Repository'. Check its Actions OIDC settings."
+    }
     $null = Invoke-SetupCommand gh @('api', '--method', 'PUT', "repos/$Repository/environments/dev", '--silent')
     $variables = (Invoke-SetupCommand gh @('variable', 'list', '--repo', $Repository, '--env', 'dev', '--json', 'name,value') -join "`n") | ConvertFrom-Json
     $existingClient = @($variables | Where-Object name -eq AZURE_CLIENT_ID)
@@ -261,14 +281,26 @@ function Set-MaintainerIdentity {
     $credential = @{
         name = 'github-dev'
         issuer = 'https://token.actions.githubusercontent.com'
-        subject = "repo:${Repository}:environment:dev"
+        subject = $subject
         audiences = @('api://AzureADTokenExchange')
     }
     $credentials = @(Invoke-AzureJson @('ad', 'app', 'federated-credential', 'list', '--id', $application.id))
     $existing = @($credentials | Where-Object { $_.name -eq 'github-dev' })
-    if ($existing.Count -eq 1 -and $existing[0].subject -ne $credential.subject) { throw 'Deployment identity is already bound to another repository.' }
+    $credentialUri = "https://graph.microsoft.com/v1.0/applications/$($application.id)/federatedIdentityCredentials"
     if ($existing.Count -eq 0) {
-        Invoke-SetupGraph POST "https://graph.microsoft.com/v1.0/applications/$($application.id)/federatedIdentityCredentials" $credential
+        Invoke-SetupGraph POST $credentialUri $credential
+    } else {
+        $current = $existing[0]
+        if ($current.subject -cne $subject -and $current.subject -ne $legacySubject) {
+            throw 'Deployment identity is already bound to another repository or OIDC subject.'
+        }
+        if ($current.issuer -cne $credential.issuer -or @($current.audiences).Count -ne 1 -or
+            $current.audiences[0] -cne $credential.audiences[0]) {
+            throw 'Existing github-dev credential has an unexpected issuer or audience. Verify it in Microsoft Entra before rerunning setup.'
+        }
+        if ($current.subject -cne $subject) {
+            Invoke-SetupGraph PATCH "$credentialUri/$($current.id)" @{ subject = $subject }
+        }
     }
     $scope = "/subscriptions/$($Target.subscriptionId)/resourceGroups/$($Target.resourceGroupName)"
     $assignmentArguments = @('role', 'assignment', 'list', '--subscription', $Target.subscriptionId,
