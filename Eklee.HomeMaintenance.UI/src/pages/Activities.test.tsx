@@ -59,7 +59,8 @@ describe('activities workflow', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Create activity' });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    await userEvent.click(screen.getAllByRole('button', { name: 'Create activity' })[0]!);
+    expect(screen.getByText('No activities found')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Create activity' }));
     expect(screen.getByRole('dialog', { name: 'Create activity' })).toBeInTheDocument();
   });
   it('does not open the create dialog after archiving the last activity', async () => {

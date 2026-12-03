@@ -4,7 +4,7 @@ import SaveOutlined from '@mui/icons-material/SaveOutlined';
 import { scheduleUnits } from '../types';
 import type { Activity, ActivitySchedule } from '../types';
 import { useRuntime } from '../services/Runtime';
-import { activityErrors } from '../services/validation';
+import { activityErrors, localToday } from '../services/validation';
 import { useMutation } from '../services/useMutation';
 import { ApiError } from '../services/errors';
 import { Failure } from './States';
@@ -21,7 +21,7 @@ export function ActivityForm({ activity, saved, cancel, busyChanged }: {
   const [description, setDescription] = useState(activity?.description || '');
   const [interval, setInterval] = useState(String(activity?.schedule?.interval ?? 1));
   const [unit, setUnit] = useState<ActivitySchedule['unit']>(activity?.schedule?.unit ?? 'months');
-  const [firstDueDate, setFirstDueDate] = useState(activity?.schedule?.firstDueDate ?? '');
+  const [firstDueDate, setFirstDueDate] = useState(() => activity ? activity.schedule?.firstDueDate ?? '' : localToday());
   const [errors, setErrors] = useState<Record<string, string>>({});
   const mutation = useMutation();
   const fields = { ...errors, ...(mutation.error instanceof ApiError ? mutation.error.fields : {}) };

@@ -11,6 +11,7 @@ import { ActivityDialog } from '../components/ActivityForm';
 import { RuntimeContext } from '../services/Runtime';
 import { ActivityLookup } from '../services/activityLookup';
 import { testApi } from '../test/helpers';
+import { version } from '../../package.json';
 
 function setup(status: AccessStatus) {
   const session = new Session({} as IPublicClientApplication, { clientId: 'test', authority: 'test', redirectUri: 'http://localhost', scope: 'api://test/scope', apiBaseUrl: '/api' });
@@ -25,14 +26,22 @@ function Draft() {
 }
 
 describe('shared access boundary', () => {
-  it('shows only a centered sign-in action when signed out', async () => {
+  it('shows the app name, centered sign-in action, and version when signed out', async () => {
     const session = setup('signed-out');
     render(<SessionContext.Provider value={session}><AccessBoundary><Draft /></AccessBoundary></SessionContext.Provider>);
     const button = screen.getByRole('button', { name: 'Sign in' });
+    expect(screen.getByRole('heading', { name: 'Home Maintenance' })).toBeVisible();
+    expect(screen.getByRole('contentinfo')).toHaveTextContent(`Version ${version}`);
     expect(screen.queryByText('Sign in with your Microsoft account.')).not.toBeInTheDocument();
-    expect(button.parentElement?.parentElement).toHaveStyle({ justifyContent: 'center', alignItems: 'center', minHeight: '100vh' });
+    expect(button.parentElement?.parentElement).toHaveStyle({ justifyContent: 'center', alignItems: 'center' });
     await userEvent.click(button);
     expect(session.interact).toHaveBeenCalledTimes(1);
+  });
+  it('shows the version when signed in', () => {
+    const session = setup('ready');
+    render(<SessionContext.Provider value={session}><AccessBoundary><Draft /></AccessBoundary></SessionContext.Provider>);
+    expect(screen.getByRole('textbox', { name: 'Draft' })).toBeVisible();
+    expect(screen.getByRole('contentinfo')).toHaveTextContent(`Version ${version}`);
   });
   it.each(['signed-out', 'unauthorized', 'forbidden', 'reauthentication', 'auth-error'] as const)('blocks initial private tree for %s', status => {
     const session = setup(status);

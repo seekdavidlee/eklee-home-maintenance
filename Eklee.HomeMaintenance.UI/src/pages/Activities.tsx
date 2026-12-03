@@ -46,7 +46,7 @@ export function Activities() {
     {resource.loading && <Loading label="Loading activities" />}
     {resource.error && <Failure error={resource.error} retry={resource.retry} />}
     {resource.data && <Box>
-      {resource.data.items.length === 0 ? <Empty title="No activities found" action={create} /> : <TableContainer sx={{ bgcolor: 'background.paper', border: 1, borderColor: 'divider', borderRadius: 1 }}>
+      {resource.data.items.length === 0 ? <Empty title="No activities found" /> : <TableContainer sx={{ bgcolor: 'background.paper', border: 1, borderColor: 'divider', borderRadius: 1 }}>
         <Table aria-label="Activities" sx={{ minWidth: 680, tableLayout: 'fixed' }}>
           <TableHead><TableRow><TableCell width="27%">Activity</TableCell><TableCell width="25%">Description</TableCell><TableCell width="17%">Next due</TableCell><TableCell width="14%">Status</TableCell><TableCell width="17%">Actions</TableCell></TableRow></TableHead>
           <TableBody>{resource.data.items.map(activity => <TableRow key={activity.id} hover>

@@ -12,6 +12,21 @@ function runtime(createActivity = vi.fn().mockResolvedValue({ id: 1, name: 'Insp
 }
 
 describe('shared activity form', () => {
+  it('defaults the first due date to today and submits it', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2027, 2, 1, 0, 30));
+      const value = runtime();
+      render(<RuntimeContext.Provider value={value}><ActivityForm saved={vi.fn()} cancel={vi.fn()} /></RuntimeContext.Provider>);
+      expect(screen.getByLabelText(/^First due date/)).toHaveValue('2027-03-01');
+      fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Inspection' } });
+      fireEvent.submit(screen.getByRole('form', { name: 'Create activity' }));
+      expect(value.api.createActivity).toHaveBeenCalledWith({ name: 'Inspection', description: null,
+        schedule: { interval: 1, unit: 'months', firstDueDate: '2027-03-01' } });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('validates nonblank names before requesting', async () => {
     const value = runtime();
     render(<RuntimeContext.Provider value={value}><ActivityForm saved={vi.fn()} cancel={vi.fn()} /></RuntimeContext.Provider>);
@@ -45,6 +60,7 @@ describe('shared activity form', () => {
     await userEvent.type(screen.getByRole('textbox', { name: 'Name' }), 'Inspection');
     expect(screen.queryByRole('checkbox', { name: 'Repeats' })).not.toBeInTheDocument();
     expect(screen.getByRole('spinbutton', { name: 'Repeat every' })).toBeVisible();
+    fireEvent.change(screen.getByLabelText(/^First due date/), { target: { value: '' } });
     await userEvent.click(screen.getByRole('button', { name: 'Create activity' }));
     expect(screen.getByText('Enter a valid calendar date.')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/^First due date/), { target: { value: '2027-03-01' } });

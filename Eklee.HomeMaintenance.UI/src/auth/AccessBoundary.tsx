@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { Alert, Box, Button, Stack, Typography } from '@mui/material';
 import Login from '@mui/icons-material/Login';
 import Logout from '@mui/icons-material/Logout';
+import { version } from '../../package.json';
 import { useSession } from './context';
 
 const states = {
@@ -16,8 +17,9 @@ export function AccessBoundary({ children }: { children: ReactNode }) {
   const { session, status, interacting } = useSession();
   const [entered, setEntered] = useState(status === 'ready');
   useEffect(() => { if (status === 'ready') setEntered(true); }, [status]);
-  return <>
-    {status !== 'ready' && <Stack spacing={2} sx={status === 'signed-out' ? { minHeight: '100vh', alignItems: 'center', justifyContent: 'center', p: 2 } : { maxWidth: 760, mx: 'auto', p: { xs: 2, sm: 3 } }}>
+  return <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
+    {status !== 'ready' && <Stack spacing={2} sx={status === 'signed-out' ? { flex: 1, alignItems: 'center', justifyContent: 'center', p: 2 } : { width: '100%', maxWidth: 760, mx: 'auto', p: { xs: 2, sm: 3 } }}>
+      {status === 'signed-out' && <Typography variant="h1">Home Maintenance</Typography>}
       {status !== 'signed-out' && <><Typography variant="h1">{states[status][0]}</Typography>
       <Alert severity="error">{states[status][1]}</Alert></>}
       <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', gap: 1 }}>
@@ -25,6 +27,9 @@ export function AccessBoundary({ children }: { children: ReactNode }) {
         {status !== 'signed-out' && <Button startIcon={<Logout />} disabled={interacting} onClick={() => { void session.interact(true); }}>Sign out</Button>}
       </Stack>
     </Stack>}
-    {entered && <Box hidden={status !== 'ready'} inert={status !== 'ready'}>{children}</Box>}
-  </>;
+    {entered && <Box hidden={status !== 'ready'} inert={status !== 'ready'} sx={{ flex: 1 }}>{children}</Box>}
+    <Box component="footer" sx={{ mt: 'auto', px: 2, py: 2, textAlign: 'center' }}>
+      <Typography variant="body2" color="text.secondary">Version {version}</Typography>
+    </Box>
+  </Box>;
 }
