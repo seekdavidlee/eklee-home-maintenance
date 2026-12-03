@@ -1,7 +1,14 @@
-name: home-maintenance
-resourceGroup: ${AZURE_RESOURCE_GROUP}
-
+name: eklee-home-maintenance
 infra:
   provider: bicep
   path: Deployment
   module: main
+hooks:
+  preprovision:
+    shell: pwsh
+    run: ./Deployment/Before-Provision.ps1
+    interactive: false
+  postprovision:
+    shell: pwsh
+    run: ./Deployment/After-Provision.ps1
+    interactive: true

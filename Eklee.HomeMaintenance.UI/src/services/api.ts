@@ -1,0 +1,23 @@
+import type { AxiosInstance } from 'axios';
+import type { Activity, ActivityQuery, ActivityRequest, EntryQuery, EntryRequest, MaintenanceEntry, PagedResult } from '../types';
+
+export function createApi(client: AxiosInstance) {
+  const idPath = (id: number) => {
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error('Identifier must be a positive integer.');
+    return encodeURIComponent(String(id));
+  };
+  return {
+    listActivities: async (params: ActivityQuery, signal?: AbortSignal) => (await client.get<PagedResult<Activity>>('/activities', { params, signal })).data,
+    getActivity: async (id: number, signal?: AbortSignal) => (await client.get<Activity>(`/activities/${idPath(id)}`, { signal })).data,
+    createActivity: async (body: ActivityRequest) => (await client.post<Activity>('/activities', body)).data,
+    updateActivity: async (id: number, body: ActivityRequest) => (await client.put<Activity>(`/activities/${idPath(id)}`, body)).data,
+    archiveActivity: async (id: number) => (await client.post<Activity>(`/activities/${idPath(id)}/archive`)).data,
+    listEntries: async (params: EntryQuery, signal?: AbortSignal) => (await client.get<PagedResult<MaintenanceEntry>>('/maintenance-entries', { params, signal })).data,
+    getEntry: async (id: number, signal?: AbortSignal) => (await client.get<MaintenanceEntry>(`/maintenance-entries/${idPath(id)}`, { signal })).data,
+    createEntry: async (body: EntryRequest) => (await client.post<MaintenanceEntry>('/maintenance-entries', body)).data,
+    updateEntry: async (id: number, body: EntryRequest) => (await client.put<MaintenanceEntry>(`/maintenance-entries/${idPath(id)}`, body)).data,
+    deleteEntry: async (id: number) => { await client.delete(`/maintenance-entries/${idPath(id)}`); },
+  };
+}
+
+export type Api = ReturnType<typeof createApi>;

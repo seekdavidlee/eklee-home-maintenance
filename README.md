@@ -1,171 +1,149 @@
 ---
-title: Home Maintenance Tracker
-description: Local development instructions for the Home Maintenance Tracker frontend and API
-ms.date: 2026-08-23
-ms.topic: how-to
+title: Eklee Home Maintenance
+description: Track home maintenance activities and history, run locally, and deploy to Azure Container Apps
 ---
 
-## Run Locally
+## Introduction
 
-For authenticated local development, initialize the Azure and Entra resources before
-starting either development server:
+Eklee Home Maintenance keeps a dated record of work around your home. Define your
+own activities, record when you complete them, and find past work by activity or
+date. A new database starts empty; there are no predefined activities.
 
-```powershell
-az login
-.\Deployment\Initialize-Deployment.ps1 -Prefix contoso
-```
+The app uses a React and TypeScript frontend with an ASP.NET Core API and SQLite.
+Microsoft Entra ID authenticates users; the API grants access only to the
+configured user in the configured tenant with the required delegated scope.
+Azure deployments package the frontend and API in one container and keep the
+database on a persistent file share.
 
-The initializer writes the API values to .NET user secrets and creates `frontend/.env.local`
-with the Entra and Vite proxy settings. The file contains local configuration and is ignored
-by Git.
+## Activities and History
 
-The initializer creates or updates one shared API and SPA app registration and configures the
-local redirect URI. It also assigns the signed-in Azure CLI user the `Storage Blob Data
-Contributor` role on the provisioned storage account so local API development can use
-`DefaultAzureCredential`. The frontend can run in preview mode without authentication, but
-sign-in and API access require the initializer to complete successfully.
+- Create and edit activities with a name and optional description.
+- Log completed work with a calendar date and optional notes. Edit or delete
+  individual entries from the history.
+- Filter history by activity and inclusive date range.
+- Archive activities you no longer track without losing their history. Existing
+  entries remain editable, but new entries require an active activity.
 
-The application has two development servers:
+See the [frontend guide](docs/frontend.md#workflows) for the UI workflows and the
+[API reference](docs/api.md#routes) for endpoints and validation rules.
 
-* A React and Vite frontend at `http://localhost:5173`
-* An ASP.NET API at `http://localhost:5219`
+## Build Status
 
-The Vite development server proxies `/api` requests to the API, so start the API before
-using the frontend.
+The [CI/CD workflow](.github/workflows/cicd.yml) builds and tests the .NET solution,
+checks the frontend, and runs offline deployment checks. Pull requests validate
+changes without publishing an image or deploying. Only `main` deploys to the
+maintainer development app.
 
-### Prerequisites
+## Cost
 
-Install the following tools:
+Local development needs no Azure compute or storage. Azure deployments can incur
+charges for Container Apps, persistent Azure Files storage, Log Analytics, and
+Application Insights. Estimate costs for your region and usage before provisioning.
 
-* [.NET 10 SDK](https://dotnet.microsoft.com/download)
-* [Node.js](https://nodejs.org/), including npm
+## Which Setup Should I Use
 
-### Start the API
+| Audience           | Entry point                                                      | Purpose                                                       |
+|--------------------|------------------------------------------------------------------|---------------------------------------------------------------|
+| App consumers      | [Setup.ps1](Setup.ps1)                                           | Deploy or update a published image in your Azure environment. |
+| Maintainers        | [Setup-Maintainer.ps1](Deployment/Setup-Maintainer.ps1)          | Set up a dedicated non-production deployment and GitHub OIDC. |
+| Local contributors | [Local development](#local-development)                          | Run the frontend and API without deploying.                   |
 
-In a terminal at the repository root, run:
+Both deployment scripts run from the repository root and use
+[azure.yaml](azure.yaml). Maintainer setup is not required for local development.
 
-```powershell
-dotnet run --project .\HomeMaintenance.Api\HomeMaintenance.Api.csproj --launch-profile http
-```
+## Prerequisites
 
-The API starts at `http://localhost:5219`. In development, Swagger is available at
-`http://localhost:5219/swagger` and the health check is available at
-`http://localhost:5219/healthz`.
+- Local development: .NET 10 SDK as selected by [global.json](global.json), and
+  Node.js 24.2 or newer on the Node 24 line with npm.
+- Azure deployment: Git, PowerShell 7.4 or newer, Azure CLI, Azure Developer CLI,
+  an Azure subscription, and permission to provision resources and manage Entra
+  app registrations. Deploying a published image does not require Node.js or .NET.
+- Maintainer deployment: authenticated GitHub CLI access and permission to
+  configure the GitHub `dev` environment and assign Azure resource-group roles.
 
-### Start the Frontend
+## Local Development
 
-In a second terminal, run:
+### App Registration Setup
 
-```powershell
-Set-Location .\frontend
-npm install
-npm run dev
-```
+Register a single-tenant Entra API that issues v2 access tokens and exposes a
+delegated scope. Register a separate SPA client, add `http://localhost:5173` as a
+SPA redirect URI, and grant the SPA delegated permission to the API. Configure
+the API with the tenant ID, token audience, allowed user's object ID, and required
+scope name. Follow [API authorization](docs/api.md#entra-authorization) for the
+exact settings. Neither registration needs a client secret for this flow.
 
-Open `http://localhost:5173` in your browser.
+### Running the ASP.NET Core API
 
-## Configuration
-
-The API stores data in Azure Blob Storage and authenticates requests with Microsoft Entra
-ID. Configure the backend with .NET user secrets for local development. They are stored
-outside the repository and are not committed. On Windows, the values are stored under
-`%APPDATA%\Microsoft\UserSecrets\HomeMaintenance.Api-local-development\`.
-
-From the repository root, set the required values:
-
-```powershell
-dotnet user-secrets set "StorageUri" "https://<storage-account>.blob.core.windows.net" --project .\HomeMaintenance.Api
-dotnet user-secrets set "AzureAd:TenantId" "<tenant-id>" --project .\HomeMaintenance.Api
-dotnet user-secrets set "AzureAd:ClientId" "<api-application-client-id>" --project .\HomeMaintenance.Api
-dotnet user-secrets set "AllowedUserObjectId" "<user-object-id>" --project .\HomeMaintenance.Api
-```
-
-Sign in to Azure locally before running the API. Your signed-in identity needs the
-`Storage Blob Data Contributor` role on the configured storage account:
+From the repository root, with the Entra settings configured:
 
 ```powershell
-az login
+dotnet dev-certs https --trust
+dotnet run --project Eklee.HomeMaintenance --launch-profile https
 ```
 
-`StorageContainerName` defaults to `maintenance`; change it only when you need a
-different container:
+The API listens at `https://localhost:7200`. SQLite uses a local file by default.
+`/api/health` checks readiness without authentication; it does not verify Entra
+sign-in or authorization. The development OpenAPI document is at `/openapi/v1.json`.
+
+### Running the React Frontend
+
+Use the [environment template](Eklee.HomeMaintenance.UI/.env.example) to configure
+an ignored `.env` in the UI directory. Set the SPA client ID, tenant-specific
+authority, registered redirect URI, and fully qualified API scope. These are
+public settings; do not put tokens or secrets in the file. Keep the default
+`/api` path to use Vite's HTTPS proxy. Follow the [frontend HTTPS guide](docs/frontend.md#https-and-preview)
+to make Node trust the API certificate without disabling TLS verification.
+
+In a second terminal at the repository root:
 
 ```powershell
-dotnet user-secrets set "StorageContainerName" "maintenance" --project .\HomeMaintenance.Api
+npm --prefix Eklee.HomeMaintenance.UI ci --ignore-scripts --no-audit --no-fund
+npm --prefix Eklee.HomeMaintenance.UI run dev
 ```
 
-The table lists all supported backend settings. You can use user secrets locally,
-environment variables in deployment, or `HomeMaintenance.Api/appsettings.json` for
-non-secret defaults. Do not place secrets in an appsettings file that will be committed.
+Open <http://localhost:5173> and sign in as the configured user. If Vite uses a
+different port, update both the UI setting and the registered SPA redirect URI.
+Signing in as another tenant user does not grant access.
 
-The initializer configures `StorageUri`, `StorageContainerName`, `AzureAd:TenantId`,
-`AzureAd:ClientId`, and `AllowedUserObjectId` as .NET user secrets. The Blob endpoint is read
-from the single storage account provisioned in the resource group.
+### Running Checks
 
-| Setting | Required | Purpose |
-| --- | --- | --- |
-| `StorageUri` | Yes | Azure Blob Storage account endpoint |
-| `StorageContainerName` | No | Blob container name; defaults to `maintenance` |
-| `AzureAd:TenantId` | Yes for authenticated API access | Microsoft Entra tenant ID |
-| `AzureAd:ClientId` | Yes for authenticated API access | API app registration client ID |
-| `AzureAd:Audience` | No | Token audience; defaults to `api://<AzureAd:ClientId>` |
-| `AzureAd:Instance` | No | Entra authority base URL; defaults to `https://login.microsoftonline.com/` |
-| `AllowedUserObjectId` | Yes for authenticated API access | Object ID of the permitted Entra user |
-| `Maintenance:DueSoonWindowDays` | No | Number of days before a task is due to mark it due soon; defaults to `7` |
-
-For environment variables, replace `:` with `__`. For example:
+Run the API tests and frontend checks from the repository root. On Windows
+PowerShell, use `npm.cmd` in place of `npm` if the wrapper drops `--run`.
 
 ```powershell
-$env:AzureAd__TenantId = "<tenant-id>"
-$env:AllowedUserObjectId = "<user-object-id>"
+dotnet test Eklee.HomeMaintenance.slnx
+npm --prefix Eklee.HomeMaintenance.UI run lint
+npm --prefix Eklee.HomeMaintenance.UI run build
+npm --prefix Eklee.HomeMaintenance.UI test -- --run
 ```
 
-The frontend runs in preview mode when `VITE_AZURE_AD_CLIENT_ID` is not set. To enable
-sign-in and call the API, copy the existing template. This file is read by Vite and is
-ignored by Git:
+## Consumer Deployment
 
-```powershell
-Copy-Item .\frontend\.env.example .\frontend\.env.local
-```
+Run `./Setup.ps1` and select **Full setup** for a new environment. The script
+collects the Azure target and allowed user's object ID, resolves a public GHCR
+image to an immutable digest, and uses `azd up` to provision and deploy. Setup
+configures Entra and registers the deployed HTTPS origin for SPA sign-in.
 
-Set these values in `frontend/.env.local`:
+For an existing environment, choose the **version-only** option to change the
+deployed image without reprovisioning. The [deployment guide](docs/deployment.md)
+covers publishing the first image, dry runs, custom domains, and recovery.
 
-| Setting | Required | Purpose |
-| --- | --- | --- |
-| `VITE_AZURE_AD_CLIENT_ID` | Yes for sign-in | Shared API and frontend app registration client ID |
-| `VITE_AZURE_AD_AUTHORITY` | Yes for sign-in | Entra authority, such as `https://login.microsoftonline.com/<tenant-id>` |
-| `VITE_AZURE_AD_API_SCOPE` | Yes for API calls | Delegated permission on the shared app registration, such as `api://<application-client-id>/access_as_user` |
-| `VITE_AZURE_AD_REDIRECT_URI` | No | Redirect URI; defaults to the frontend's current URL |
-| `VITE_API_PROXY_TARGET` | No | Vite API proxy target; defaults to `http://localhost:5219` |
+> [!IMPORTANT]
+> Keep one SQLite writer per environment. Deployments interrupt service while the
+> old writer stops. Back up the database before upgrades; the persistent file
+> share is not a backup.
 
-To make the browser call an API other than the Vite proxy target, add this optional value
-to `frontend/.env.local`:
+## Maintainer Deployment
 
-```dotenv
-VITE_API_BASE_URL=http://localhost:5219
-```
+Use [Setup-Maintainer.ps1](Deployment/Setup-Maintainer.ps1) with a dedicated
+non-production profile and a published image digest. It provisions the dev app
+and configures GitHub OIDC for image deployment. Do not point maintainer CI at
+consumer data. Configure branch restrictions and required reviewers in the
+GitHub `dev` environment before using it.
 
-`VITE_API_BASE_URL` may require CORS configuration on the API.
+See [maintainer setup and releases](docs/deployment.md#maintainer-profile) for
+the profile, GitHub variables, release promotion, and health-check behavior.
 
-## Build
+## License
 
-Build the frontend with:
-
-```powershell
-Set-Location .\frontend
-npm run build
-```
-
-Build the API with:
-
-```powershell
-dotnet build .\HomeMaintenance.Api\HomeMaintenance.Api.csproj
-```
-
-## Deploy to Azure
-
-GitHub Actions builds the SPA and API into one image and publishes it to GitHub Container
-Registry. The subscription owner then provisions Azure Container Apps, Blob Storage, the
-user-assigned managed identity, and Log Analytics locally through `azd`. Start with the
-prefix-driven Azure and Entra initializer, then follow the image publication and `azd`
-provisioning steps in the [deployment guide](Deployment/README.md).
+See [LICENSE](LICENSE).

@@ -1,0 +1,240 @@
+using Eklee.HomeMaintenance.Models;
+using Eklee.HomeMaintenance.Services;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging;
+
+namespace Eklee.HomeMaintenance.Tests;
+
+public sealed class SchemaInitializerTests : IDisposable
+{
+    private readonly SqliteFixture fixture = new();
+
+    [Fact]
+    public async Task InitializesCurrentSchemaWithIndexesAndNoSeedsAtContentRoot()
+    {
+        await fixture.Database.HealthAsync();
+        Assert.True(File.Exists(Path.Combine(fixture.Root, "data", "test.db")));
+        Assert.Empty((await fixture.Activities.ListAsync()).Items);
+        Assert.Empty((await fixture.Entries.ListAsync(new())).Items);
+        await using var connection = await fixture.OpenAsync();
+        using var version = SqliteDatabase.Command(connection, null, "SELECT Version FROM SchemaMigrations;");
+        Assert.Equal("20261203000000", await version.ExecuteScalarAsync());
+        using var indexes = SqliteDatabase.Command(connection, null,
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name LIKE 'IX_%';");
+        Assert.Equal(3, Convert.ToInt32(await indexes.ExecuteScalarAsync()));
+    }
+
+    [Fact]
+    public async Task UnknownHistoryIsRejectedWithoutChangingRecords()
+    {
+        var activity = await fixture.Activities.CreateAsync(new("Existing", null));
+        var entry = await fixture.Entries.CreateAsync(new(activity.Id, "2026-01-01", null));
+        await using (var connection = await fixture.OpenAsync())
+        {
+            using var downgrade = SqliteDatabase.Command(connection, null, "UPDATE SchemaMigrations SET Version = '20200101000000';");
+            await downgrade.ExecuteNonQueryAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() => SchemaInitializer.InitializeAsync(connection, Path.Combine(AppContext.BaseDirectory, "database")));
+            using var version = SqliteDatabase.Command(connection, null, "SELECT Version FROM SchemaMigrations;");
+            Assert.Equal("20200101000000", await version.ExecuteScalarAsync());
+            using var count = SqliteDatabase.Command(connection, null, "SELECT COUNT(*) FROM MaintenanceEntries WHERE Id = $id;", ("$id", entry.Id));
+            Assert.Equal(1, Convert.ToInt32(await count.ExecuteScalarAsync()));
+        }
+    }
+
+    [Fact]
+    public async Task FutureSchemaIsUnavailableNotSilentlyDowngraded()
+    {
+        await using (var connection = await fixture.OpenAsync())
+        {
+            using var version = SqliteDatabase.Command(connection, null, "UPDATE SchemaMigrations SET Version = '20990101000000';");
+            await version.ExecuteNonQueryAsync();
+        }
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Database.InitializeAsync());
+    }
+
+    [Fact]
+    public async Task DatabaseOperationsDoNotRerunMigrations()
+    {
+        await using var connection = await fixture.OpenAsync();
+        using var change = SqliteDatabase.Command(connection, null, "UPDATE SchemaMigrations SET Version = '20990101000000';");
+        await change.ExecuteNonQueryAsync();
+        Assert.True(await fixture.Database.HealthAsync());
+    }
+
+    [Fact]
+    public async Task NewerMigrationsRunOnceInOrder()
+    {
+        var root = Path.Combine(fixture.Root, "migrations");
+        var initial = Path.Combine(root, "20261203000000");
+        Directory.CreateDirectory(initial);
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "database", "20261203000000", "push.sql"), Path.Combine(initial, "push.sql"));
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "database", "20261203000000", "rollback.sql"), Path.Combine(initial, "rollback.sql"));
+        var next = Path.Combine(root, "20261203000001");
+        Directory.CreateDirectory(next);
+        await File.WriteAllTextAsync(Path.Combine(next, "push.sql"), "CREATE TABLE MigrationTest (Id INTEGER PRIMARY KEY);");
+        await File.WriteAllTextAsync(Path.Combine(next, "rollback.sql"), "DROP TABLE MigrationTest;");
+        await using var connection = await fixture.OpenAsync();
+        await SchemaInitializer.InitializeAsync(connection, root);
+        await SchemaInitializer.InitializeAsync(connection, root);
+        using var count = SqliteDatabase.Command(connection, null, "SELECT COUNT(*) FROM SchemaMigrations;");
+        Assert.Equal(2, Convert.ToInt32(await count.ExecuteScalarAsync()));
+    }
+
+    [Fact]
+    public async Task FailedMigrationRollsBackSchemaAndHistory()
+    {
+        var root = Path.Combine(fixture.Root, "failed-migrations");
+        var initial = Path.Combine(root, "20261203000000");
+        Directory.CreateDirectory(initial);
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "database", "20261203000000", "push.sql"), Path.Combine(initial, "push.sql"));
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "database", "20261203000000", "rollback.sql"), Path.Combine(initial, "rollback.sql"));
+        var next = Path.Combine(root, "20261203000001");
+        Directory.CreateDirectory(next);
+        await File.WriteAllTextAsync(Path.Combine(next, "push.sql"), "CREATE TABLE MigrationTest (Id INTEGER); INVALID SQL;");
+        await File.WriteAllTextAsync(Path.Combine(next, "rollback.sql"), "DROP TABLE MigrationTest;");
+        await using var connection = await fixture.OpenAsync();
+        await Assert.ThrowsAsync<SqliteException>(() => SchemaInitializer.InitializeAsync(connection, root));
+        using var count = SqliteDatabase.Command(connection, null, "SELECT COUNT(*) FROM SchemaMigrations;");
+        Assert.Equal(1, Convert.ToInt32(await count.ExecuteScalarAsync()));
+        using var table = SqliteDatabase.Command(connection, null, "SELECT COUNT(*) FROM sqlite_master WHERE name = 'MigrationTest';");
+        Assert.Equal(0, Convert.ToInt32(await table.ExecuteScalarAsync()));
+    }
+
+    [Fact]
+    public async Task RollbackScriptRemovesSchemaAndMigrationRecord()
+    {
+        await using var connection = await fixture.OpenAsync();
+        var sql = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "database", "20261203000000", "rollback.sql"));
+        using var transaction = connection.BeginTransaction();
+        using var rollback = SqliteDatabase.Command(connection, transaction, sql);
+        await rollback.ExecuteNonQueryAsync();
+        transaction.Commit();
+        using var count = SqliteDatabase.Command(connection, null, "SELECT COUNT(*) FROM SchemaMigrations;");
+        Assert.Equal(0, Convert.ToInt32(await count.ExecuteScalarAsync()));
+        using var table = SqliteDatabase.Command(connection, null, "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('Activities', 'MaintenanceEntries');");
+        Assert.Equal(0, Convert.ToInt32(await table.ExecuteScalarAsync()));
+    }
+
+    [Fact]
+    public async Task EveryOperationEnforcesRestrictiveForeignKeys()
+    {
+        var activity = await fixture.Activities.CreateAsync(new("Activity", null));
+        await fixture.Entries.CreateAsync(new(activity.Id, "2026-01-01", null));
+        for (var index = 0; index < 2; index++)
+        {
+            await fixture.Database.ExecuteAsync(async connection =>
+            {
+                using var foreignKeys = SqliteDatabase.Command(connection, null, "PRAGMA foreign_keys;");
+                Assert.Equal(1, Convert.ToInt32(await foreignKeys.ExecuteScalarAsync()));
+                using var delete = SqliteDatabase.Command(connection, null, "DELETE FROM Activities WHERE Id = $id;", ("$id", activity.Id));
+                var failure = await Assert.ThrowsAsync<SqliteException>(() => delete.ExecuteNonQueryAsync());
+                Assert.Equal(19, failure.SqliteErrorCode);
+                using var insert = SqliteDatabase.Command(connection, null,
+                    "INSERT INTO MaintenanceEntries(ActivityId, MaintenanceDate) VALUES ($id, $date);",
+                    ("$id", long.MaxValue), ("$date", "2026-01-01"));
+                await Assert.ThrowsAsync<SqliteException>(() => insert.ExecuteNonQueryAsync());
+                return true;
+            });
+        }
+    }
+
+    [Fact]
+    public async Task WriterLockHasBoundedWaitAndGenericUnavailableError()
+    {
+        var activity = await fixture.Activities.CreateAsync(new("Activity", null));
+        await using var connection = await fixture.OpenAsync();
+        using var transaction = connection.BeginTransaction(deferred: false);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var error = await SqliteFixture.ErrorAsync(503, () => fixture.Activities.ArchiveAsync(activity.Id));
+        Assert.Equal(ErrorCode.SERVICE_UNAVAILABLE, error.Code);
+        Assert.Equal("Persistence is unavailable.", error.Message);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5));
+        transaction.Rollback();
+        Assert.False((await fixture.Activities.GetAsync(activity.Id)).IsArchived);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("invalid-setting=private")]
+    [InlineData("Data Source=:memory:")]
+    public async Task InvalidPersistenceConfigurationFailsGenerically(string? connectionString)
+    {
+        var database = new SqliteDatabase(connectionString, fixture.Root);
+        var error = await SqliteFixture.ErrorAsync(503, () => database.HealthAsync());
+        Assert.Equal("Persistence is unavailable.", error.Message);
+    }
+
+    [Fact]
+    public async Task PersistenceFailureLogsOriginalExceptionAndSqliteCodes()
+    {
+        var logger = new RecordingLogger();
+        var database = new SqliteDatabase("Data Source=data/logging.db", fixture.Root, logger: logger);
+        var failure = new SqliteException("Underlying SQLite failure", 5, 5);
+        var error = await SqliteFixture.ErrorAsync(503,
+            () => database.ExecuteAsync<bool>(_ => throw failure));
+
+        Assert.Equal("Persistence is unavailable.", error.Message);
+        Assert.Same(failure, logger.Exception);
+        Assert.Equal(LogLevel.Error, logger.Level);
+        Assert.Contains("SQLite error code: 5; extended error code: 5", logger.Message);
+        Assert.DoesNotContain("Data Source=", logger.Message);
+    }
+
+    private sealed class RecordingLogger : ILogger<SqliteDatabase>
+    {
+        public Exception? Exception { get; private set; }
+        public LogLevel Level { get; private set; }
+        public string Message { get; private set; } = "";
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state,
+            Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            Exception = exception;
+            Level = logLevel;
+            Message = formatter(state, exception);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, "IX_MaintenanceEntries_Date_Id")]
+    [InlineData(true, "IX_MaintenanceEntries_Activity_Date_Id")]
+    public async Task HistoryQueryPlansUseTheExpectedIndexes(bool filtered, string expectedIndex)
+    {
+        await using var connection = await fixture.OpenAsync();
+        var where = filtered ? "WHERE ActivityId = $activity AND MaintenanceDate >= $from" : "WHERE MaintenanceDate >= $from";
+        using var query = SqliteDatabase.Command(connection, null,
+            "EXPLAIN QUERY PLAN SELECT Id, ActivityId, MaintenanceDate, Notes FROM MaintenanceEntries "
+            + where + " ORDER BY MaintenanceDate DESC, Id DESC LIMIT $limit OFFSET $offset;",
+            ("$activity", 1), ("$from", "2026-01-01"), ("$limit", 20), ("$offset", 0));
+        await using var reader = await query.ExecuteReaderAsync();
+        var details = new List<string>();
+        while (await reader.ReadAsync())
+        {
+            details.Add(reader.GetString(3));
+        }
+        Assert.Contains(details, detail => detail.Contains(expectedIndex, StringComparison.Ordinal));
+        Assert.DoesNotContain(details, detail => detail.Contains("TEMP B-TREE", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ConcurrentFirstUseProducesOneEmptyVersionedSchema()
+    {
+        using var gate = new Barrier(2);
+        Task Initialize() => Task.Run(async () =>
+        {
+            Assert.True(gate.SignalAndWait(TimeSpan.FromSeconds(10)));
+            await fixture.Database.InitializeAsync();
+        });
+        await Task.WhenAll(Initialize(), Initialize());
+        Assert.Empty((await fixture.Activities.ListAsync()).Items);
+        await using var connection = await fixture.OpenAsync();
+        using var version = SqliteDatabase.Command(connection, null, "SELECT COUNT(*) FROM SchemaMigrations;");
+        Assert.Equal(1, Convert.ToInt32(await version.ExecuteScalarAsync()));
+    }
+
+    public void Dispose() => fixture.Dispose();
+}

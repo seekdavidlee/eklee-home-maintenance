@@ -1,0 +1,67 @@
+import { useEffect, useState } from 'react';
+import { Box, Button, Chip, FormControlLabel, IconButton, Link, Stack, Switch, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tooltip, Typography } from '@mui/material';
+import Add from '@mui/icons-material/Add';
+import ArchiveOutlined from '@mui/icons-material/ArchiveOutlined';
+import EditOutlined from '@mui/icons-material/EditOutlined';
+import HomeOutlined from '@mui/icons-material/HomeOutlined';
+import { Link as RouterLink } from 'react-router-dom';
+import type { Activity } from '../types';
+import { useRuntime } from '../services/Runtime';
+import { useResource } from '../services/useResource';
+import { correctedPage, localToday } from '../services/validation';
+import { ActivityDialog } from '../components/ActivityForm';
+import { Confirmation } from '../components/Confirmation';
+import { Pagination } from '../components/Pagination';
+import { Empty, Failure, Loading } from '../components/States';
+
+export function Activities() {
+  const { api, revision, changed } = useRuntime();
+  const [query, setQuery] = useState({ page: 1, pageSize: 20, includeArchived: false });
+  const [editing, setEditing] = useState<Activity | 'new' | null>(null);
+  const [archiving, setArchiving] = useState<Activity | null>(null);
+  const resource = useResource(`activities:${JSON.stringify(query)}:${revision}`, async signal => {
+    const result = await api.listActivities(query, signal);
+    const page = correctedPage(query.page, query.pageSize, result.totalCount);
+    return page === query.page ? result : api.listActivities({ ...query, page }, signal);
+  });
+  const responsePage = resource.data?.page;
+  useEffect(() => {
+    if (responsePage && responsePage !== query.page) setQuery(current => ({ ...current, page: responsePage }));
+  }, [responsePage, query.page]);
+  const create = <Button variant="contained" startIcon={<Add />} onClick={() => setEditing('new')}>Create activity</Button>;
+  const today = localToday();
+  return <Stack spacing={2.5}>
+    <Typography variant="h1" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}><HomeOutlined color="primary" />Activities</Typography>
+    <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
+      <FormControlLabel control={<Switch checked={query.includeArchived} onChange={(_event, checked) => setQuery({ ...query, page: 1, includeArchived: checked })} />} label="Include archived" />
+      {create}
+    </Stack>
+    {resource.loading && <Loading label="Loading activities" />}
+    {resource.error && <Failure error={resource.error} retry={resource.retry} />}
+    {resource.data && <Box>
+      {resource.data.items.length === 0 ? <Empty title="No activities found" action={create} /> : <TableContainer sx={{ bgcolor: 'background.paper', border: 1, borderColor: 'divider', borderRadius: 1 }}>
+        <Table aria-label="Activities" sx={{ minWidth: 680, tableLayout: 'fixed' }}>
+          <TableHead><TableRow><TableCell width="27%">Activity</TableCell><TableCell width="25%">Description</TableCell><TableCell width="17%">Next due</TableCell><TableCell width="14%">Status</TableCell><TableCell width="17%">Actions</TableCell></TableRow></TableHead>
+          <TableBody>{resource.data.items.map(activity => <TableRow key={activity.id} hover>
+            <TableCell><Link component={RouterLink} to={`/activities/${activity.id}`}>{activity.name}</Link></TableCell>
+            <TableCell>{activity.description || ''}</TableCell>
+            <TableCell>{!activity.isArchived && activity.nextDueDate ? <>
+              <time dateTime={activity.nextDueDate}>{activity.nextDueDate}</time>
+              {activity.nextDueDate < today && <Typography variant="body2" color="error">Overdue</Typography>}
+            </> : '-'}</TableCell>
+            <TableCell><Chip size="small" variant="outlined" label={activity.isArchived ? 'Archived' : 'Active'} color={activity.isArchived ? 'default' : 'primary'} /></TableCell>
+            <TableCell>
+              <Tooltip title={`Edit ${activity.name}`}><IconButton aria-label={`Edit ${activity.name}`} onClick={() => setEditing(activity)}><EditOutlined fontSize="small" /></IconButton></Tooltip>
+              {!activity.isArchived && <Tooltip title={`Archive ${activity.name}`}><IconButton color="secondary" aria-label={`Archive ${activity.name}`} onClick={() => setArchiving(activity)}><ArchiveOutlined fontSize="small" /></IconButton></Tooltip>}
+            </TableCell>
+          </TableRow>)}</TableBody>
+        </Table>
+      </TableContainer>}
+      <Pagination data={resource.data} change={(page, pageSize) => setQuery({ ...query, page, pageSize })} />
+    </Box>}
+    {editing && <ActivityDialog activity={editing === 'new' ? undefined : editing} close={() => setEditing(null)} saved={() => setEditing(null)} />}
+    {archiving && <Confirmation title="Archive activity" label="Archive activity" icon={<ArchiveOutlined />} close={() => setArchiving(null)} write={async () => { await api.archiveActivity(archiving.id); changed(true); }} done={() => setArchiving(null)}>
+      Archive {archiving.name}? Maintenance history will be preserved. This cannot be restored.
+    </Confirmation>}
+  </Stack>;
+}

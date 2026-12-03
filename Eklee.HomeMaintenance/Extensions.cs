@@ -1,0 +1,209 @@
+using Eklee.HomeMaintenance.Models;
+using Eklee.HomeMaintenance.Security;
+using Eklee.HomeMaintenance.Services;
+using FluentValidation;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
+
+namespace Eklee.HomeMaintenance;
+
+public static class Extensions
+{
+    public static IServiceCollection AddHomeMaintenance(this IServiceCollection services,
+        IConfiguration configuration, IHostEnvironment environment)
+    {
+        if (!string.IsNullOrWhiteSpace(configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"]))
+        {
+            services.AddApplicationInsightsTelemetry();
+        }
+        services.AddControllers().ConfigureApiBehaviorOptions(options =>
+        {
+            options.InvalidModelStateResponseFactory = _ => new BadRequestObjectResult(
+                Envelope(ErrorCode.BAD_REQUEST, "The request could not be parsed."));
+            options.SuppressMapClientErrors = true;
+        });
+        services.AddOpenApi();
+        services.AddSingleton<IValidator<ActivityRequest>, ActivityRequestValidator>();
+        services.AddSingleton<IValidator<MaintenanceEntryRequest>, MaintenanceEntryRequestValidator>();
+        services.AddSingleton(provider => new SqliteDatabase(
+            provider.GetRequiredService<IConfiguration>().GetConnectionString("HomeMaintenance"),
+            provider.GetRequiredService<IHostEnvironment>().ContentRootPath,
+            logger: provider.GetRequiredService<ILogger<SqliteDatabase>>()));
+        services.AddScoped<IActivityService, ActivityService>();
+        services.AddScoped<IMaintenanceEntryService, MaintenanceEntryService>();
+        services.Configure<EntraOptions>(configuration.GetSection(EntraOptions.SectionName));
+        services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
+        services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme).Configure<IOptions<EntraOptions>>((options, configured) =>
+        {
+            var entra = configured.Value;
+            options.MapInboundClaims = false;
+            options.RequireHttpsMetadata = true;
+            options.IncludeErrorDetails = false;
+            options.TokenValidationParameters = new TokenValidationParameters
+            {
+                RequireSignedTokens = true,
+                ValidateIssuerSigningKey = true,
+                ValidateIssuer = true,
+                ValidateAudience = true,
+                ValidateLifetime = true,
+                RequireExpirationTime = true,
+                ClockSkew = TimeSpan.Zero,
+                ValidAlgorithms = [SecurityAlgorithms.RsaSha256]
+            };
+            if (entra.IsConfigured)
+            {
+                var authority = $"https://login.microsoftonline.com/{Guid.Parse(entra.TenantId):D}/v2.0";
+                options.Authority = authority;
+                options.TokenValidationParameters.ValidIssuer = authority;
+                options.TokenValidationParameters.ValidAudience = entra.Audience;
+            }
+            options.Events = new JwtBearerEvents
+            {
+                OnMessageReceived = context =>
+                {
+                    if (!entra.IsConfigured)
+                    {
+                        context.Fail("Authentication is not configured.");
+                    }
+                    return Task.CompletedTask;
+                },
+                OnChallenge = async context =>
+                {
+                    context.HandleResponse();
+                    context.Response.StatusCode = 401;
+                    context.Response.Headers.WWWAuthenticate = "Bearer";
+                    await context.Response.WriteAsJsonAsync(Envelope(ErrorCode.UNAUTHORIZED, "Authentication is required."),
+                        context.HttpContext.RequestAborted);
+                },
+                OnForbidden = context =>
+                {
+                    context.Response.StatusCode = 403;
+                    return context.Response.WriteAsJsonAsync(Envelope(ErrorCode.FORBIDDEN, "Access is denied."),
+                        context.HttpContext.RequestAborted);
+                }
+            };
+        });
+        services.AddSingleton<IAuthorizationHandler, SingleUserAuthorizationHandler>();
+        services.AddAuthorization(options =>
+        {
+            var policy = new AuthorizationPolicyBuilder(JwtBearerDefaults.AuthenticationScheme)
+                .RequireAuthenticatedUser().AddRequirements(new SingleUserRequirement()).Build();
+            options.AddPolicy(SingleUserRequirement.PolicyName, policy);
+            options.FallbackPolicy = policy;
+        });
+        return services;
+    }
+
+    public static ErrorEnvelope Envelope(ErrorCode code, string message, object? details = null)
+    {
+        return new ErrorEnvelope(new ApiError(code.ToString(), message, details));
+    }
+
+    public static WebApplication UseHomeMaintenance(this WebApplication app)
+    {
+        app.Use(async (context, next) =>
+        {
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            context.Response.Headers.XContentTypeOptions = "nosniff";
+            context.Response.Headers.CacheControl = "no-store";
+            try
+            {
+                await next(context);
+            }
+            catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+            {
+                context.Abort();
+            }
+            catch (Exception exception) when (!context.Response.HasStarted)
+            {
+                context.Response.Clear();
+                context.Response.Headers.CacheControl = "no-store";
+                if (exception is ApiException error)
+                {
+                    context.Response.StatusCode = error.StatusCode;
+                    await context.Response.WriteAsJsonAsync(Envelope(error.Code, error.Message, error.Details), context.RequestAborted);
+                }
+                else
+                {
+                    app.Logger.LogError(exception, "An API operation failed. Trace identifier: {TraceIdentifier}", context.TraceIdentifier);
+                    context.Response.StatusCode = 500;
+                    await context.Response.WriteAsJsonAsync(Envelope(ErrorCode.INTERNAL_ERROR, "An unexpected error occurred."),
+                        context.RequestAborted);
+                }
+            }
+            finally
+            {
+                app.Logger.LogInformation("HTTP {Method} completed with {StatusCode} in {ElapsedMilliseconds} ms. Trace identifier: {TraceIdentifier}",
+                    context.Request.Method, context.Response.StatusCode,
+                    System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds, context.TraceIdentifier);
+            }
+        });
+        app.UseStatusCodePages(async status =>
+        {
+            var response = status.HttpContext.Response;
+            if (response.StatusCode == 415)
+            {
+                response.StatusCode = 400;
+            }
+            var (code, message) = response.StatusCode switch
+            {
+                401 => (ErrorCode.UNAUTHORIZED, "Authentication is required."),
+                403 => (ErrorCode.FORBIDDEN, "Access is denied."),
+                404 => (ErrorCode.NOT_FOUND, "The requested route was not found."),
+                503 => (ErrorCode.SERVICE_UNAVAILABLE, "The service is unavailable."),
+                >= 500 => (ErrorCode.INTERNAL_ERROR, "An unexpected error occurred."),
+                _ => (ErrorCode.BAD_REQUEST, "The request could not be processed.")
+            };
+            await response.WriteAsJsonAsync(Envelope(code, message), status.HttpContext.RequestAborted);
+        });
+        if (!app.Environment.IsDevelopment())
+        {
+            app.UseHsts();
+        }
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapControllers();
+        if (app.Environment.IsDevelopment())
+        {
+            app.MapOpenApi().AllowAnonymous();
+        }
+        return app;
+    }
+
+    public static void ValidateRequest<T>(this IValidator<T> validator, T request)
+    {
+        var result = validator.Validate(request);
+        if (!result.IsValid)
+        {
+            throw new ApiException(422, ErrorCode.VALIDATION_ERROR, "The request failed validation.",
+                result.Errors.Select(error => new { field = error.PropertyName, message = error.ErrorMessage }).ToArray());
+        }
+    }
+
+    public static int ValidatePagination(int page, int pageSize)
+    {
+        if (page < 1 || pageSize is < 1 or > 100)
+        {
+            throw new ApiException(400, ErrorCode.BAD_REQUEST, "Invalid pagination bounds.");
+        }
+        try
+        {
+            return checked((page - 1) * pageSize);
+        }
+        catch (OverflowException)
+        {
+            throw new ApiException(400, ErrorCode.BAD_REQUEST, "Pagination exceeds supported bounds.");
+        }
+    }
+
+    public static void ValidateId(long id)
+    {
+        if (id <= 0)
+        {
+            throw new ApiException(400, ErrorCode.BAD_REQUEST, "Identifiers must be positive integers.");
+        }
+    }
+}

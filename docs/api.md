@@ -1,0 +1,111 @@
+---
+title: Eklee Home Maintenance API
+description: Local configuration, route contracts, persistence, and validation for the home maintenance API
+---
+
+## Local Setup
+
+Use the .NET 10 SDK selected by [global.json](../global.json). Package versions are managed in [Directory.Packages.props](../Directory.Packages.props).
+
+```powershell
+dotnet restore Eklee.HomeMaintenance.slnx
+dotnet build Eklee.HomeMaintenance.slnx --configuration Release
+dotnet run --project Eklee.HomeMaintenance --launch-profile https
+```
+
+The HTTPS profile serves `https://localhost:7200` and loopback HTTP at `http://localhost:5200`. Use HTTPS for bearer tokens. If needed, trust the local development certificate with `dotnet dev-certs https --trust` on your machine. No container, emulator, or Azure resource is required.
+
+The anonymous readiness endpoint is `/api/health`. Development OpenAPI is available at `/openapi/v1.json`. Missing Entra configuration does not prevent readiness checks, but denies access to maintenance routes. Readiness verifies SQLite, not Entra discovery or permission to access private data.
+
+## Entra Authorization
+
+Register a single-tenant Entra API, expose a delegated scope, and configure these identifiers through ASP.NET Core configuration or environment variables:
+
+| Environment Variable | Value |
+|----------------------|-------|
+| `Entra__TenantId` | Tenant GUID |
+| `Entra__Audience` | Exact audience of the API access token |
+| `Entra__AllowedUserObjectId` | Object GUID of the one permitted tenant user |
+| `Entra__RequiredScope` | Exact delegated scope name appearing in `scp` |
+| `ConnectionStrings__HomeMaintenance` | SQLite connection string; default `Data Source=App_Data/home-maintenance.db;Foreign Keys=True` |
+
+Configure the API registration to issue v2 access tokens. Send an API access token, not an ID token, with `Authorization: Bearer <access-token>`. The bearer middleware validates an RS256 signature against HTTPS Entra metadata, the tenant-specific v2 issuer, audience, and expiration with zero clock skew.
+
+The shared authorization policy additionally requires an authenticated identity with exactly one matching `tid`, `oid`, and delegated `scp` claim. The configured scope must be a complete space-delimited scope token. Tenant membership, application roles, and application-only tokens do not grant access. Missing or invalid configuration denies access; there is no development bypass or local login endpoint.
+
+Invalid or absent authentication returns 401; a valid token failing the single-user policy returns 403. No client secret is needed for API token validation. Keep tokens and secrets out of committed files and chat. The [HTTP request file](../Eklee.HomeMaintenance/Eklee.HomeMaintenance.http) reads its bearer token from the local environment.
+
+Live Entra metadata discovery and a real delegated-token request have not yet been verified. In-process HTTP tests use test-only signing keys with real JWT validation; they do not change production authentication.
+
+## Routes
+
+All maintenance routes require the shared policy. Identifiers are positive generated integers. Creates return 201 with a Location header; updates replace editable fields. Missing optional text is stored as null.
+
+| Method | Path | Contract |
+|--------|------|----------|
+| GET | `/api/health` | Anonymous readiness; 200 healthy or 503 unavailable |
+| POST | `/api/activities` | Create `{ name, description?, schedule? }` |
+| GET | `/api/activities` | List; `page`, `pageSize`, `includeArchived=false` |
+| GET | `/api/activities/{id}` | Retrieve active or archived activity |
+| PUT | `/api/activities/{id}` | Replace name, description, and schedule; retain archive state |
+| POST | `/api/activities/{id}/archive` | Idempotent archive preserving history |
+| POST | `/api/maintenance-entries` | Create `{ activityId, maintenanceDate, notes? }` |
+| GET | `/api/maintenance-entries` | History; `page`, `pageSize`, `activityId`, `fromDate`, `toDate` |
+| GET | `/api/maintenance-entries/{id}` | Retrieve an entry |
+| PUT | `/api/maintenance-entries/{id}` | Replace activity, calendar date, and notes |
+| DELETE | `/api/maintenance-entries/{id}` | Delete only the entry; 204 on success |
+
+Activity names are trimmed, required, and limited to 200 characters; descriptions allow 2,000 characters. Entry notes allow 4,000 characters. Dates must be valid ISO calendar dates in `yyyy-MM-dd` form, without timezone conversion.
+
+A recurring activity accepts a `schedule` such as `{ "interval": 3, "unit": "months", "firstDueDate": "2027-03-01" }`.
+The interval is a whole number from 1 to 999; units are `days`, `weeks`, `months`, and `years`.
+Omit the schedule or send `null` to leave the activity unscheduled or remove its schedule.
+
+Activity responses include `schedule` and `nextDueDate`. Until a completion is logged, the next due date is the first due date.
+After that, the API adds the interval to the latest actual completion date. For example, a March 15 completion on a three-month schedule is next due June 15, even if it was originally due March 1.
+Month and year intervals use the last valid day when the target month is shorter. The due date is `null` when unscheduled or when the result exceeds the supported calendar range.
+Edits, deletions, and reassignments affect the next due date on the next read. Use the `activityId` history filter to retrieve one activity's log.
+
+New entries and reassignment require an existing active activity. An entry retaining its archived activity remains editable and deletable. There is no activity deletion or restoration endpoint.
+
+Lists return `{ items, page, pageSize, totalCount }`. Defaults are page 1 and page size 20; the maximum page size is 100. Invalid bounds and offset overflow are rejected. Activities sort by identifier ascending; history sorts by maintenance date descending, then identifier descending. Date filters are inclusive; reversed ranges are rejected. Empty pages and activity filters with no matches are valid.
+
+## Error Contract
+
+Errors return `{ error: { code, message, details } }`. Details are null unless safe field-validation information is available. Responses do not include SQL, local paths, configuration, tokens, or internal exception messages.
+
+| HTTP Status | Code | Meaning |
+|-------------|------|---------|
+| 400 | `BAD_REQUEST` | Malformed body, identifier, query, date filter, or pagination |
+| 401 | `UNAUTHORIZED` | Missing or invalid authentication |
+| 403 | `FORBIDDEN` | Authenticated caller not permitted by the policy |
+| 404 | `NOT_FOUND` | Missing record or route |
+| 409 | `CONFLICT` | Archived activity where an active activity is required |
+| 422 | `VALIDATION_ERROR` | Semantic body validation failure |
+| 500 | `INTERNAL_ERROR` | Unexpected failure |
+| 503 | `SERVICE_UNAVAILABLE` | Essential persistence unavailable |
+
+## Persistence And Structure
+
+[Program.cs](../Eklee.HomeMaintenance/Program.cs) composes the host. [Extensions.cs](../Eklee.HomeMaintenance/Extensions.cs) registers dependencies, JWT validation, authorization, middleware, and shared validation helpers. Controllers own HTTP contracts; models describe requests/responses; services own domain decisions and parameterized SQLite operations. The test project uses disposable real databases and in-process HTTP hosts.
+
+Relative database paths resolve against the application's content root, not the shell directory. The parent directory and database are created at startup. Generated database files and sidecars are ignored by Git. SQLite is essential; startup fails if migrations cannot be applied, and no in-memory substitute is used.
+
+[SchemaInitializer.cs](../Eklee.HomeMaintenance/Services/SchemaInitializer.cs) runs migrations once at startup from the [database directory](../Eklee.HomeMaintenance/database/). Each `YYYYMMDDHHMMSS` folder contains `push.sql` and `rollback.sql`. Applied versions are recorded in `SchemaMigrations`; pending scripts run in timestamp order in a single transaction. Unknown or missing migration history prevents startup. No seed records are created.
+
+Create a new, later timestamped folder for each change. Keep existing scripts unchanged and include a rollback script that reverses the schema change and deletes its version from `SchemaMigrations`. Rollbacks are manual, not automatic: stop the application, back up the database, and execute rollback scripts newest first in transactions. Rollbacks can destroy data. Migration scripts are copied to build and publish outputs.
+
+Use a fresh SQLite database for this migration baseline. Existing databases from the previous schema system are not supported; point `ConnectionStrings__HomeMaintenance` at a new database path.
+
+Each operation opens and disposes a connection with foreign keys enabled and a two-second lock timeout. Write transactions keep activity-reference checks and changes atomic; list transactions keep counts and items consistent. The Microsoft.Data.Sqlite async API does not make SQLite's underlying I/O asynchronous; this local single-user design does not assume database-server concurrency.
+
+## Validation And Scope
+
+```powershell
+./.github/skills/unit-test-backend/scripts/Invoke-BackendUnitTests.ps1 -Filter 'FullyQualifiedName~Eklee.HomeMaintenance.Tests'
+dotnet list Eklee.HomeMaintenance.slnx package --vulnerable --include-transitive
+```
+
+The backend tests cover validation, CRUD, recurring due dates, history preservation, archive/reassignment concurrency, filtering, pagination, fresh schema initialization, foreign keys, persistence failures, JWT validation, authorization denial, and HTTP envelopes.
+
+The [React frontend](frontend.md) uses the same API and authorization policy. Recurring schedules track due dates without sending reminders. No hardcoded activity categories or automatic user records are included.

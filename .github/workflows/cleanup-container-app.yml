@@ -1,0 +1,64 @@
+name: Cleanup Merged GHCR Image
+
+on:
+  pull_request_target:
+    types: [closed]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  cleanup:
+    name: Delete merged branch GHCR image
+    if: >-
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.base.ref, 'release/')
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ghcr-cleanup-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout trusted default branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Delete merged GHCR image
+        env:
+          BRANCH_NAME: ${{ github.event.pull_request.head.ref }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          package_owner="${GITHUB_REPOSITORY%%/*}"
+          package_name="${GITHUB_REPOSITORY#*/}"
+          package_name=$(printf '%s' "$package_name" | tr '[:upper:]' '[:lower:]')
+
+          image_tag=$(REF_NAME="$BRANCH_NAME" bash .github/scripts/resolve-image-tag.sh)
+
+          owner_type=$(gh api "/users/${package_owner}" --jq '.type')
+          if [[ "$owner_type" == "Organization" ]]; then
+            versions_endpoint="/orgs/${package_owner}/packages/container/${package_name}/versions"
+            delete_endpoint="$versions_endpoint"
+          else
+            versions_endpoint="/users/${package_owner}/packages/container/${package_name}/versions"
+            delete_endpoint="/user/packages/container/${package_name}/versions"
+          fi
+
+          version_ids=$(IMAGE_TAG="$image_tag" gh api --paginate \
+            "${versions_endpoint}?per_page=100" \
+            --jq '.[] | select((.metadata.container.tags // []) | index(env.IMAGE_TAG)) | select(all(.metadata.container.tags[]; . == env.IMAGE_TAG or test("^sha-[a-f0-9]{40}$"))) | .id')
+
+          if [[ -z "$version_ids" ]]; then
+            echo "GHCR image tag '${image_tag}' is absent or shares a protected package version."
+            exit 0
+          fi
+
+          while IFS= read -r version_id; do
+            [[ -z "$version_id" ]] && continue
+            gh api --method DELETE --silent "${delete_endpoint}/${version_id}"
+            echo "Deleted GHCR image tag '${image_tag}' (package version ${version_id})."
+          done <<< "$version_ids"
