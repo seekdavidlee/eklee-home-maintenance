@@ -59,6 +59,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+      - name: Test maintainer Azure permissions
+        shell: pwsh
+        run: ./.github/scripts/Test-MaintainerIdentity.ps1
       - name: Check shell syntax
         run: |
           bash -n Deployment/container-entrypoint.sh .github/scripts/resolve-image-tag.sh .github/scripts/deploy-container-app.sh .github/scripts/test-workflows.sh

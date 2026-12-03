@@ -186,11 +186,18 @@ client secret is needed. Setup does not register localhost redirects; see
 
 ## Maintainer Profile
 
-Use one target object, not the consumer catalog, in
-`$HOME/.eklee-home-maintenance/setup-dev.json`, with the same target fields,
-`containerImage` set to a published GHCR digest, and
-`purpose` set to `maintainer` and distinct environment, prefix, resource group,
-and registration values. Never target consumer or production data.
+Maintainer setup prompts for missing profile values and saves one target object
+in `$HOME/.eklee-home-maintenance/setup-dev.json`. Tenant and subscription
+prompts default to the active Azure CLI account when available. If exactly one
+consumer target matches that tenant and subscription, its location, allowed user,
+and image are offered as defaults. Otherwise, setup can use the signed-in user's
+object ID for the selected tenant. Resource group and registration names default
+to the entered prefix. Specify a published GHCR image digest and use distinct
+environment, prefix, resource group, and registration values. Setup rejects values
+that conflict with a saved consumer target. Never target consumer or production data. An existing
+profile must be a single target object with `purpose` set to `maintainer`, not
+the consumer catalog. `-WhatIf` prompts and validates without saving the profile
+or deploying resources.
 
 ```powershell
 ./Deployment/Setup-Maintainer.ps1 -GitHubRepository <owner>/<repository> -WhatIf
@@ -199,10 +206,19 @@ and registration values. Never target consumer or production data.
 
 Maintainer setup also creates or reuses a separate deployment application and
 service principal, grants Contributor only on the environment's resource group,
-and binds `repo:<owner>/<repository>:environment:dev` to GitHub OIDC. It configures
+and verifies that assignment in the selected subscription before reporting success.
+It binds `repo:<owner>/<repository>:environment:dev` to GitHub OIDC and configures
 `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `RESOURCE_GROUP`,
 `CONTAINER_APP_NAME`, and `APP_URL` in the GitHub `dev` environment. Configure
 required reviewers and deployment branch restrictions yourself before use.
+
+The final output identifies the deployment client ID and verified Azure scope.
+If role creation or verification fails, check that your signed-in account can
+assign roles on the resource group, allow for Azure RBAC propagation, and rerun
+maintainer setup. Existing assignments are reused. Subscription-wide Contributor
+is not required or granted. Earlier setup versions printed "No hosted E2E role
+was granted"; that referred to application test access, not Azure deployment
+access. There is no hosted E2E job or application authorization bypass.
 
 GitHub deployment jobs use `environment: dev` and `id-token: write`. Contributor
 does not grant Entra application-management rights; CI only updates the image and

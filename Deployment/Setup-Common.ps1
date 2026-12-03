@@ -1,8 +1,9 @@
 Set-StrictMode -Version Latest
 
 function Invoke-SetupCommand {
-    param([string]$Command, [string[]]$Arguments)
-    $result = & $Command @Arguments
+    param([string]$Command, [string[]]$Arguments, [switch]$StreamOutput)
+    if ($StreamOutput) { & $Command @Arguments }
+    else { $result = & $Command @Arguments }
     if ($LASTEXITCODE -ne 0) {
         $operation = [System.Collections.Generic.List[string]]::new()
         $operation.Add($Command)
@@ -12,7 +13,7 @@ function Invoke-SetupCommand {
         }
         throw "$($operation -join ' ') failed (exit $LASTEXITCODE). Setup stopped. No further setup steps were run."
     }
-    return $result
+    if (-not $StreamOutput) { return $result }
 }
 
 function Invoke-AzureJson {
@@ -73,8 +74,12 @@ function Invoke-SetupDeployment {
     Push-Location $RepositoryPath
     try {
         Connect-ToTarget -Target $Target
+        Write-Host "Preparing azd environment '$($Target.environmentName)'..."
         Set-AzdEnvironment -Target $Target -RepositoryPath $RepositoryPath
-        $null = Invoke-SetupCommand azd @('up')
+        Write-Host 'Preparing application registrations...'
+        & "$RepositoryPath/Deployment/Before-Provision.ps1"
+        Write-Host 'Starting Azure provisioning...'
+        Invoke-SetupCommand azd @('up') -StreamOutput
         Write-Host "Application URL: $((Get-SetupEnvironment).APP_URL)"
     }
     finally { Pop-Location }
@@ -210,10 +215,16 @@ function Set-MaintainerIdentity {
         Invoke-SetupGraph POST "https://graph.microsoft.com/v1.0/applications/$($application.id)/federatedIdentityCredentials" $credential
     }
     $scope = "/subscriptions/$($Target.subscriptionId)/resourceGroups/$($Target.resourceGroupName)"
-    $assignments = @(Invoke-AzureJson @('role', 'assignment', 'list', '--scope', $scope, '--assignee', $principal.id, '--role', 'Contributor'))
+    $assignmentArguments = @('role', 'assignment', 'list', '--subscription', $Target.subscriptionId,
+        '--scope', $scope, '--assignee', $principal.id, '--role', 'Contributor')
+    $assignments = @(Invoke-AzureJson $assignmentArguments)
     if ($assignments.Count -eq 0) {
-        $null = Invoke-AzureJson @('role', 'assignment', 'create', '--scope', $scope, '--assignee-object-id', $principal.id,
-            '--assignee-principal-type', 'ServicePrincipal', '--role', 'Contributor')
+        $null = Invoke-AzureJson @('role', 'assignment', 'create', '--subscription', $Target.subscriptionId,
+            '--scope', $scope, '--assignee-object-id', $principal.id, '--assignee-principal-type', 'ServicePrincipal', '--role', 'Contributor')
+        $assignments = @(Invoke-AzureJson $assignmentArguments)
+    }
+    if ($assignments.Count -eq 0) {
+        throw "GitHub deployment Contributor access could not be verified at '$scope'. Check Azure role-assignment permissions and allow RBAC propagation, then rerun maintainer setup."
     }
     $environment = Get-SetupEnvironment
     $values = @{
@@ -227,5 +238,7 @@ function Set-MaintainerIdentity {
     foreach ($entry in $values.GetEnumerator()) {
         $null = Invoke-SetupCommand gh @('variable', 'set', $entry.Key, '--body', $entry.Value, '--repo', $Repository, '--env', 'dev')
     }
-    Write-Host 'Configure dev branch restrictions and required reviewers before allowing GitHub deployments. No hosted E2E role was granted.'
+    Write-Host "GitHub dev deployment identity: $($application.appId)"
+    Write-Host "Verified Azure Contributor access: $scope"
+    Write-Host 'Configure dev branch restrictions and required reviewers before allowing GitHub deployments.'
 }
