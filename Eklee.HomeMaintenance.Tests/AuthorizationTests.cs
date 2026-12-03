@@ -137,6 +137,17 @@ public sealed class AuthorizationTests
         await ApiContractTests.AssertErrorAsync(response, 403, "FORBIDDEN");
     }
 
+    [Fact]
+    public async Task RunnerE2eRoleDoesNotAuthorizeOnTheNormalBuild()
+    {
+        using var factory = new ApiFactory();
+        var claims = ApiFactory.ValidClaims().Where(claim => claim.Type != "scp")
+            .Concat([new Claim("roles", "E2E.Tester"), new Claim("azp", Guid.NewGuid().ToString())]);
+        using var client = factory.AuthorizedClient(factory.Token(claims));
+        using var response = await client.GetAsync("/api/activities");
+        await ApiContractTests.AssertErrorAsync(response, 403, "FORBIDDEN");
+    }
+
     [Theory]
     [InlineData("Entra:TenantId")]
     [InlineData("Entra:AllowedUserObjectId")]

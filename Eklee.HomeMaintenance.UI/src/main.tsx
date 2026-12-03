@@ -14,7 +14,8 @@ async function main() {
   try {
     const config = await loadConfig(import.meta.env, import.meta.env.VITE_RUNTIME_CONFIG === 'true');
     const session = createSession(config);
-    await session.initialize();
+    if (import.meta.env.VITE_RUNNER_E2E === 'true') session.setStatus('ready');
+    else await session.initialize();
     root.render(<StrictMode><App session={session} /></StrictMode>);
   } catch (error) {
     root.render(<ThemeProvider theme={theme}><CssBaseline /><Container component="main" maxWidth="sm" sx={{ py: 4 }}>

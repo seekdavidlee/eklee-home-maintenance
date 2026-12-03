@@ -26,18 +26,17 @@ export function App({ session }: { session: Session }) {
     if (activities) services.lookup.invalidate();
     setRevision(value => value + 1);
   }, [services]);
+  const routes = <RuntimeContext.Provider value={{ ...services, revision, changed }}>
+    <BrowserRouter><AppRoutes /></BrowserRouter>
+  </RuntimeContext.Provider>;
+  const renderAccess = (content: React.ReactNode) => <SessionContext.Provider value={session}>
+    <AccessBoundary>{content}</AccessBoundary>
+  </SessionContext.Provider>;
   return <ThemeProvider theme={theme}><CssBaseline />
-    <MsalProvider instance={session.instance}>
-      <SessionContext.Provider value={session}>
-        <AccessBoundary>
-          <AuthenticatedTemplate>
-            <RuntimeContext.Provider value={{ ...services, revision, changed }}>
-              <BrowserRouter><AppRoutes /></BrowserRouter>
-            </RuntimeContext.Provider>
-          </AuthenticatedTemplate>
-        </AccessBoundary>
-      </SessionContext.Provider>
-    </MsalProvider>
+    {import.meta.env.VITE_RUNNER_E2E === 'true' ? renderAccess(routes) :
+      <MsalProvider instance={session.instance}>
+        {renderAccess(<AuthenticatedTemplate>{routes}</AuthenticatedTemplate>)}
+      </MsalProvider>}
   </ThemeProvider>;
 }
 

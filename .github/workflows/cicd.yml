@@ -67,10 +67,103 @@ jobs:
           bash -n Deployment/container-entrypoint.sh .github/scripts/resolve-image-tag.sh .github/scripts/deploy-container-app.sh .github/scripts/test-workflows.sh
           bash .github/scripts/test-workflows.sh
 
+  test-runner-e2e:
+    name: Test Maintenance UI in Chromium
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: runner-e2e
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      E2E_TENANT_ID: ${{ vars.E2E_TENANT_ID }}
+      E2E_CLIENT_ID: ${{ vars.E2E_CLIENT_ID }}
+      E2E_PRINCIPAL_OBJECT_ID: ${{ vars.E2E_PRINCIPAL_OBJECT_ID }}
+      E2E_API_CLIENT_ID: ${{ vars.E2E_API_CLIENT_ID }}
+      AZURE_CORE_OUTPUT: none
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: Eklee.HomeMaintenance.UI/package-lock.json
+      - name: Start app with disposable SQLite storage
+        run: |
+          set -euo pipefail
+          for name in E2E_TENANT_ID E2E_CLIENT_ID E2E_PRINCIPAL_OBJECT_ID E2E_API_CLIENT_ID; do
+            if [[ ! "${!name}" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]]; then
+              echo "::error::$name must be configured as a GUID in the runner-e2e environment."
+              exit 1
+            fi
+          done
+          docker build --target runner-e2e --tag home-maintenance-runner-e2e .
+          docker volume create home-maintenance-e2e-data
+          docker run --detach --name home-maintenance-e2e \
+            --publish 127.0.0.1:8080:8080 \
+            --mount type=volume,source=home-maintenance-e2e-data,target=/data \
+            --env AllowedHosts=127.0.0.1 \
+            --env 'ConnectionStrings__HomeMaintenance=Data Source=/data/home-maintenance.db;Foreign Keys=True' \
+            --env Entra__TenantId="$E2E_TENANT_ID" \
+            --env Entra__Audience="$E2E_API_CLIENT_ID" \
+            --env Entra__AllowedUserObjectId="$E2E_PRINCIPAL_OBJECT_ID" \
+            --env Entra__E2eClientId="$E2E_CLIENT_ID" \
+            --env VITE_AZURE_AD_CLIENT_ID="$E2E_CLIENT_ID" \
+            --env VITE_AZURE_AD_AUTHORITY="https://login.microsoftonline.com/$E2E_TENANT_ID" \
+            --env VITE_AZURE_AD_REDIRECT_URI=http://127.0.0.1:8080 \
+            --env VITE_API_SCOPE="api://$E2E_API_CLIENT_ID/access_as_user" \
+            home-maintenance-runner-e2e
+          curl --fail --silent --show-error --max-time 5 --retry 20 --retry-delay 1 \
+            --retry-all-errors http://127.0.0.1:8080/api/health
+      - name: Install Chromium and test dependencies
+        working-directory: Eklee.HomeMaintenance.UI
+        run: |
+          npm ci --include=dev --ignore-scripts --engine-strict --no-audit --no-fund
+          npm exec --no -- playwright install --with-deps chromium
+      - name: Login to Entra with OIDC
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.E2E_CLIENT_ID }}
+          tenant-id: ${{ vars.E2E_TENANT_ID }}
+          allow-no-subscriptions: true
+      - name: Run runner-local Playwright tests
+        working-directory: Eklee.HomeMaintenance.UI
+        run: |
+          set -euo pipefail
+          token=$(az account get-access-token --scope "api://$E2E_API_CLIENT_ID/.default" --query accessToken --output tsv)
+          : "${token:?Entra did not return an E2E access token}"
+          echo "::add-mask::$token"
+          E2E_ACCESS_TOKEN="$token" npm exec --no -- playwright test
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: runner-e2e-playwright-${{ github.run_id }}-${{ github.run_attempt }}
+          path: Eklee.HomeMaintenance.UI/playwright-report/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Remove E2E container and SQLite volume
+        if: always()
+        run: |
+          if docker container inspect home-maintenance-e2e >/dev/null 2>&1; then
+            docker logs home-maintenance-e2e || true
+            docker rm --force home-maintenance-e2e
+          fi
+          if docker volume inspect home-maintenance-e2e-data >/dev/null 2>&1; then
+            docker volume rm home-maintenance-e2e-data
+          fi
+
   build-and-push:
     name: Build and Push Docker Image
-    needs: [test-dotnet, test-npm, test-automation]
-    if: github.event_name == 'push'
+    needs: [test-dotnet, test-npm, test-automation, test-runner-e2e]
+    if: >-
+      !cancelled() && github.event_name == 'push' &&
+      needs.test-dotnet.result == 'success' && needs.test-npm.result == 'success' &&
+      needs.test-automation.result == 'success' &&
+      (needs.test-runner-e2e.result == 'success' || needs.test-runner-e2e.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: read

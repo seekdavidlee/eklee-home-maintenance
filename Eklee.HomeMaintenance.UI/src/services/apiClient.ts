@@ -12,10 +12,12 @@ export function createApiClient(session: Session, adapter?: AxiosAdapter) {
     if (!request.url || !/^\/(?:(?:activities|maintenance-entries)(?:\/\d+(?:\/archive)?)?|equipment(?:\/\d+)?)$/.test(request.url)) {
       throw new Error('Unsupported API path.');
     }
-    const token = await session.token();
-    if (request.signal?.aborted) throw new axios.CanceledError();
     request.baseURL = baseURL;
-    request.headers.set('Authorization', `Bearer ${token}`);
+    if (import.meta.env.VITE_RUNNER_E2E !== 'true') {
+      const token = await session.token();
+      if (request.signal?.aborted) throw new axios.CanceledError();
+      request.headers.set('Authorization', `Bearer ${token}`);
+    }
     return request;
   });
   client.interceptors.response.use(response => response, (error: unknown) => {

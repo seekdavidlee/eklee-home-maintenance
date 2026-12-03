@@ -277,8 +277,8 @@ setup or deployment because the app pulls images anonymously.
 The deploy job requires the Azure identity, resource group, and three app name
 and URL pairs configured by maintainer setup in the GitHub `dev` environment.
 Restrict the environment to trusted branches and configure required reviewers.
-No `VITE_*`, Key Vault, Blob Storage, or
-hosted E2E identity variables are needed. Protect `main` with the
+No `VITE_*`, Key Vault, Blob Storage, or E2E identity variables are needed by the
+deployment job itself. Protect `main` with the
 `release/promotion-policy` check and require the CI test jobs on pull requests.
 
 [Release validation](../.github/workflows/validate-release-promotion.yml) allows
@@ -305,9 +305,35 @@ same-repository issue-closing links and comments on the PR. Issue and pull-reque
 write permissions are required. Publish the workflow and its shared script
 dependencies on the default branch before relying on this automation.
 
-Hosted Playwright testing remains deferred: this repository has no hosted browser
-suite or application-only test role. Deployment only checks public `/api/health`;
-that is not evidence of live sign-in, authorized CRUD, or storage integrity.
+## Runner-Local Browser Tests
+
+Playwright runs Chromium against a loopback-only Docker container, not Azure
+Container Apps. The scenario creates equipment, creates an activity linked to
+it, logs a completion, and verifies all three after page reloads. CI removes the
+container and its named SQLite volume even when a test fails. No shared database
+or delete endpoint is used. This does not test interactive MSAL sign-in or Azure ingress.
+
+1. Register a dedicated single-tenant E2E API in Entra. Set
+  `api.requestedAccessTokenVersion` to `2`, use `api://<E2E_API_CLIENT_ID>` as its
+  identifier URI, and define an enabled `E2E.Tester` app role for `Application` members.
+2. Register a separate CI client, grant its service principal the E2E API's
+  application permission with admin consent, and create a GitHub OIDC federated
+  credential for `repo:<owner>/<repository>:environment:runner-e2e` using audience
+  `api://AzureADTokenExchange`. The principal needs no Azure resource permissions.
+3. Create the GitHub `runner-e2e` environment. Allow only `main` and `release/*`
+  in its deployment branch policy, and protect those branches with branch rules.
+  Set `E2E_TENANT_ID`, `E2E_CLIENT_ID`,
+  `E2E_PRINCIPAL_OBJECT_ID` (the CI application's **enterprise application** object ID),
+  and `E2E_API_CLIENT_ID` as environment variables.
+
+The suite runs automatically on pushes to `main` and `release/*` and must pass
+before publishing the runtime image for those branches. Pull requests and other
+pushes do not get E2E credentials.
+
+The E2E image is built as `runner-e2e` and is never published. The Playwright
+runner attaches the access token only to requests to the loopback API, while
+the API validates the token and checks the tenant, client, principal, and role.
+The published `runtime` target retains delegated-user authentication.
 
 ## Monitoring And Failure Logs
 
