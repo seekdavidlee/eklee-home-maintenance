@@ -130,20 +130,29 @@ function Set-SetupStorageAccess {
 
 function Connect-ToTarget {
     param([System.Collections.IDictionary]$Target)
+    Write-Host 'Checking Azure CLI sign-in...'
     $currentOutput = & az account show --output json 2>$null
     $account = if ($LASTEXITCODE -eq 0 -and $currentOutput) { ($currentOutput -join "`n") | ConvertFrom-Json -AsHashtable } else { $null }
     $reuseTenant = $null -ne $account -and $account.tenantId -eq $Target.tenantId
-    if (-not $reuseTenant) { $null = Invoke-SetupCommand az @('login', '--tenant', $Target.tenantId, '--output', 'none') }
+    if (-not $reuseTenant) {
+        Write-Host 'Signing in to Azure CLI. Complete the Azure sign-in prompt to continue.'
+        Invoke-SetupCommand az @('login', '--tenant', $Target.tenantId, '--output', 'none') -StreamOutput
+    }
+    Write-Host 'Selecting and verifying the Azure CLI subscription...'
     $null = Invoke-SetupCommand az @('account', 'set', '--subscription', $Target.subscriptionId)
     $account = Invoke-AzureJson @('account', 'show')
     if ($account.id -ne $Target.subscriptionId -or $account.tenantId -ne $Target.tenantId) { throw 'Active Azure CLI subscription/tenant does not match the selected target.' }
+    Write-Host 'Checking Azure Developer CLI (azd) sign-in...'
     $status = & azd auth login --check-status 2>$null
     $signedIn = $LASTEXITCODE -eq 0
     $accountLine = @($status | Where-Object { $_ -match '^Logged in to Azure as\s+(.+)$' } | Select-Object -First 1)
     $azdAccount = if ($accountLine.Count -eq 1) { ($accountLine[0] -replace '^Logged in to Azure as\s+', '').Trim() } else { '' }
     if ($reuseTenant -and $signedIn -and $account.user.name -and $azdAccount -eq $account.user.name) {
         Write-Host 'Reusing existing Azure CLI and azd authentication.'
-    } else { $null = Invoke-SetupCommand azd @('auth', 'login', '--tenant-id', $Target.tenantId) }
+    } else {
+        Write-Host 'Signing in to azd. Complete the Azure sign-in prompt to continue.'
+        Invoke-SetupCommand azd @('auth', 'login', '--tenant-id', $Target.tenantId) -StreamOutput
+    }
 }
 
 function Set-AzdEnvironment {
