@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { Alert, Box, Button, Stack, Typography } from '@mui/material';
 import Login from '@mui/icons-material/Login';
 import Logout from '@mui/icons-material/Logout';
+import Refresh from '@mui/icons-material/Refresh';
 import { version } from '../../package.json';
 import { useSession } from './context';
 
@@ -23,6 +24,7 @@ export function AccessBoundary({ children }: { children: ReactNode }) {
       {status !== 'signed-out' && <><Typography variant="h1">{states[status][0]}</Typography>
       <Alert severity="error">{states[status][1]}</Alert></>}
       <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', gap: 1 }}>
+        {status === 'forbidden' && <Button startIcon={<Refresh />} disabled={interacting} onClick={() => session.setStatus('ready')}>Refresh status</Button>}
         <Button variant="contained" startIcon={<Login />} disabled={interacting} onClick={() => { void session.interact(); }}>{interacting ? 'Opening sign-in...' : status === 'forbidden' ? 'Use another account' : 'Sign in'}</Button>
         {status !== 'signed-out' && <Button startIcon={<Logout />} disabled={interacting} onClick={() => { void session.interact(true); }}>Sign out</Button>}
       </Stack>

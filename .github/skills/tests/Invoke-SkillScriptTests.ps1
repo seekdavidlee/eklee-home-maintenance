@@ -327,6 +327,8 @@ if ($MyInvocation.InvocationName -ne '.') {
             dependencies = @{ axios = '1.19.0' }
             devDependencies = @{ vite = '7.3.7' }
         } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $Fixture 'Eklee.KeyVault.UI/package.json')
+        $null = [IO.Directory]::CreateDirectory((Join-Path $Fixture 'Eklee.HomeMaintenance.UI/src'))
+        Copy-Item -LiteralPath (Join-Path $Fixture 'Eklee.KeyVault.UI/package.json') -Destination (Join-Path $Fixture 'Eklee.HomeMaintenance.UI/package.json')
         Copy-Item -LiteralPath (Join-Path $RepoRoot 'Eklee.HomeMaintenance.Tests/Eklee.HomeMaintenance.Tests.csproj') -Destination (Join-Path $Fixture 'Eklee.HomeMaintenance.Tests/Eklee.HomeMaintenance.Tests.csproj')
 
         $TypeParameter = (Get-Command $BranchScript).Parameters['Type']
@@ -764,11 +766,11 @@ if ($MyInvocation.InvocationName -ne '.') {
         $SkillTestState.NativeFailure = $false
 
         Assert-Equal (& $FrontendScript -TestFiles src/example.test.ts -RepoRoot $Fixture).Status 'Blocked' 'missing frontend runner'
-        $PackageFile = Join-Path $Fixture 'Eklee.KeyVault.UI/package.json'
+        $PackageFile = Join-Path $Fixture 'Eklee.HomeMaintenance.UI/package.json'
         $OriginalPackage = Get-Content -LiteralPath $PackageFile -Raw
-        Set-Content -LiteralPath (Join-Path $Fixture 'Eklee.KeyVault.UI/vite.config.ts') -Value 'export default {}'
+        Set-Content -LiteralPath (Join-Path $Fixture 'Eklee.HomeMaintenance.UI/vite.config.ts') -Value 'export default {}'
         Assert-Equal (& $SetupScript -RepoRoot $Fixture).Status 'Blocked' 'setup requires configured approved source'
-        Set-Content -LiteralPath (Join-Path $Fixture 'Eklee.KeyVault.UI/.npmrc') -Value 'registry=https://approved.example/npm/'
+        Set-Content -LiteralPath (Join-Path $Fixture 'Eklee.HomeMaintenance.UI/.npmrc') -Value 'registry=https://approved.example/npm/'
         Assert-Equal (& $SetupScript -RepoRoot $Fixture -WhatIf).Status 'Preview' 'setup preview'
         Assert-Equal $SkillTestState.NpmInstalls 0 'preview never resolves or installs packages'
         Assert-Equal (Get-Content -LiteralPath $PackageFile -Raw) $OriginalPackage 'preview preserves manifest'
@@ -783,9 +785,9 @@ if ($MyInvocation.InvocationName -ne '.') {
         Assert-Equal (& $SetupScript -RepoRoot $Fixture).Status 'Blocked' 'foreign lock downloads block installation'
         Assert-Equal $SkillTestState.NpmCi 0 'foreign tarballs never downloaded'
         Assert-Equal (Get-Content -LiteralPath $PackageFile -Raw) $OriginalPackage 'blocked resolution restores manifest'
-        Assert-Equal (Test-Path -LiteralPath (Join-Path $Fixture 'Eklee.KeyVault.UI/package-lock.json')) $false 'blocked resolution restores missing lock'
+        Assert-Equal (Test-Path -LiteralPath (Join-Path $Fixture 'Eklee.HomeMaintenance.UI/package-lock.json')) $false 'blocked resolution restores missing lock'
         $SkillTestState.LockRegistry = 'https://approved.example/npm/'
-        $LockFile = Join-Path $Fixture 'Eklee.KeyVault.UI/package-lock.json'
+        $LockFile = Join-Path $Fixture 'Eklee.HomeMaintenance.UI/package-lock.json'
         $ForeignLock = '{"lockfileVersion":3,"packages":{"node_modules/example":{"resolved":"https://unapproved.example/package.tgz","integrity":"sha512-fixture"}}}'
         Set-Content -LiteralPath $LockFile -Value $ForeignLock -NoNewline
         $InstallsBefore = $SkillTestState.NpmInstalls
@@ -818,7 +820,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         Assert-Equal ($Setup.Commands[1].Arguments -contains '--include=dev') $true 'production environment cannot omit test dependencies'
         Assert-Equal $SkillTestState.NpmCi 1 'one verified installation'
         Assert-Equal (Get-Content -LiteralPath $PackageFile -Raw | ConvertFrom-Json -AsHashtable).devDependencies.vite ($OriginalPackage | ConvertFrom-Json -AsHashtable).devDependencies.vite 'existing dependency version preserved'
-        $ConfigPath = Join-Path $Fixture 'Eklee.KeyVault.UI/vitest.config.mjs'
+        $ConfigPath = Join-Path $Fixture 'Eklee.HomeMaintenance.UI/vitest.config.mjs'
         $ConfigBefore = Get-Content -LiteralPath $ConfigPath -Raw
         Assert-Equal ($ConfigBefore -match "include: \['src/\*\*/\*\.test") $true 'configuration limits discovery to source unit tests'
         Assert-Equal (& $SetupScript -RepoRoot $Fixture).Status 'Ready' 'setup rerun is idempotent'
@@ -828,11 +830,11 @@ if ($MyInvocation.InvocationName -ne '.') {
         $UiPackage.scripts.test = 'vitest'
         $UiPackage.devDependencies.vitest = '4.1.6'
         $UiPackage | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $PackageFile
-        $null = [IO.Directory]::CreateDirectory((Join-Path $Fixture 'Eklee.KeyVault.UI/node_modules/vitest'))
-        Set-Content -LiteralPath (Join-Path $Fixture 'Eklee.KeyVault.UI/node_modules/vitest/package.json') -Value '{}'
-        Set-Content -LiteralPath (Join-Path $Fixture 'Eklee.KeyVault.UI/src/example.test.ts') -Value 'fixture'
+        $null = [IO.Directory]::CreateDirectory((Join-Path $Fixture 'Eklee.HomeMaintenance.UI/node_modules/vitest'))
+        Set-Content -LiteralPath (Join-Path $Fixture 'Eklee.HomeMaintenance.UI/node_modules/vitest/package.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $Fixture 'Eklee.HomeMaintenance.UI/src/example.test.ts') -Value 'fixture'
         Assert-Equal (& $FrontendScript -TestFiles src/example.test.ts -Build -Lint -RepoRoot $Fixture).Status 'Passed' 'frontend run/build/lint reports'
-        Set-Content -LiteralPath (Join-Path $Fixture 'Eklee.KeyVault.UI/src/second.test.ts') -Value 'fixture'
+        Set-Content -LiteralPath (Join-Path $Fixture 'Eklee.HomeMaintenance.UI/src/second.test.ts') -Value 'fixture'
         $RequestedTests = @('src/example.test.ts', 'src/second.test.ts')
         Assert-Equal (& $FrontendScript -TestFiles $RequestedTests -RepoRoot $Fixture).Status 'Passed' 'every requested file executes with normalized report paths'
         $SkillTestState.TestReportFiles = @('src/example.test.ts')

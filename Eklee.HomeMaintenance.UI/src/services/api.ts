@@ -1,5 +1,5 @@
 import type { AxiosInstance } from 'axios';
-import type { Activity, ActivityQuery, ActivityRequest, EntryQuery, EntryRequest, Equipment, EquipmentRequest, MaintenanceEntry, PageQuery, PagedResult } from '../types';
+import type { AccessRequest, AccessStatus, Activity, ActivityQuery, ActivityRequest, EntryQuery, EntryRequest, Equipment, EquipmentRequest, MaintenanceEntry, PageQuery, PagedResult, RequestStatus } from '../types';
 
 export function createApi(client: AxiosInstance) {
   const idPath = (id: number) => {
@@ -7,6 +7,10 @@ export function createApi(client: AxiosInstance) {
     return encodeURIComponent(String(id));
   };
   return {
+    getAccess: async (signal?: AbortSignal) => (await client.get<AccessStatus>('/access/me', { signal })).data,
+    requestAccess: async () => (await client.post<AccessStatus>('/access/requests')).data,
+    listAccessRequests: async (status: RequestStatus, params: PageQuery, signal?: AbortSignal) => (await client.get<PagedResult<AccessRequest>>('/access/requests', { params: { ...params, status }, signal })).data,
+    decideAccess: async (id: number, operation: 'approve' | 'decline' | 'revoke') => { await client.post(`/access/requests/${idPath(id)}/${operation}`); },
     listActivities: async (params: ActivityQuery, signal?: AbortSignal) => (await client.get<PagedResult<Activity>>('/activities', { params, signal })).data,
     getActivity: async (id: number, signal?: AbortSignal) => (await client.get<Activity>(`/activities/${idPath(id)}`, { signal })).data,
     createActivity: async (body: ActivityRequest) => (await client.post<Activity>('/activities', body)).data,

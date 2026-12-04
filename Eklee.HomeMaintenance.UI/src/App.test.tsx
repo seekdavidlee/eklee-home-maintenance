@@ -5,8 +5,24 @@ import { AppRoutes } from './App';
 import { activity, TestProviders, testApi } from './test/helpers';
 import { ApiError } from './services/errors';
 import { localToday } from './services/validation';
+import { AccessGate } from './auth/AccessGate';
 
 describe('application routes', () => {
+  it('only exposes Users navigation and route to the Admin', async () => {
+    const api = testApi();
+    api.getAccess.mockResolvedValue({ role: 'Member', status: 'Approved' });
+    render(<TestProviders api={api} path="/users"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
+    expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'Users' })).not.toBeInTheDocument();
+    expect(api.listAccessRequests).not.toHaveBeenCalled();
+  });
+  it('shows the Users route and navigation to the Admin', async () => {
+    const api = testApi();
+    render(<TestProviders api={api} path="/users"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
+    expect(await screen.findByRole('heading', { name: 'Users' })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Users' })).toBeVisible();
+    expect(api.listAccessRequests).toHaveBeenCalled();
+  });
   it.each(['/missing', '/activities/not-an-id', '/maintenance-entries', '/maintenance-entries/new', '/maintenance-entries/12'])('rejects %s without requesting private records', path => {
     const api = testApi();
     render(<TestProviders api={api} path={path}><AppRoutes /></TestProviders>);

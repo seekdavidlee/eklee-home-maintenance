@@ -15,8 +15,8 @@ The consumer entry point is `Setup.ps1`, not `Setip.ps1`.
 
 Unlike the reference, every environment has one Container App and its own file
 share. There are no Key Vault resources, test-role bypasses,
-three-target deployments, or hosted E2E provisioning. The single-user API
-authorization remains unchanged.
+three-target deployments, or hosted E2E provisioning. The configured object ID
+remains the sole app Admin, and other users require approval.
 
 ## Prerequisites
 
@@ -195,9 +195,11 @@ the requested scope is `api://<api-client-id>/access_as_user`. It appends the
 generated HTTPS origin to SPA redirects without removing existing redirects.
 Tenant consent policies may still require administrator approval.
 
-The allowed object ID must belong to the intended human user in that tenant.
-Signing in as another user returns 403, even after consent. No registration
-client secret is needed. Setup does not register localhost redirects; see
+The allowed object ID must belong to the intended human Admin in that tenant.
+Other users require a delegated token and Admin approval. Tenant consent and
+enterprise application assignment requirements can prevent a requester from
+signing in before the app can accept a request; see [frontend setup](frontend.md#public-configuration).
+No registration client secret is needed. Setup does not register localhost redirects; see
 [frontend setup](frontend.md) for local development.
 
 ## Maintainer Profile
@@ -463,11 +465,14 @@ CLI failures, wrong scale/mount/URL, mutable image rejection, and image tags.
 Shell scripts are checked out with LF endings through
 [.gitattributes](../.gitattributes).
 
-After setup, open the printed HTTPS URL and sign in as the allowed user. Verify
+After setup, open the printed HTTPS URL and sign in as the configured Admin. Verify
 `/api/health`, create an activity and entry, restart the app, and confirm the
 records remain. Exercise concurrent writes and run offline `PRAGMA integrity_check`
-against a backup. Confirm other users receive 403 and unauthenticated API calls
-receive 401. Confirm only one revision is active and replica count is one.
+against a backup. Confirm an unapproved user can request access but receives 403
+for maintenance data, and unauthenticated API calls receive 401. Approve and
+revoke access using test accounts, checking that refresh and subsequent protected
+requests reflect each decision. Do not log tokens or personal claims. Confirm
+only one revision is active and replica count is one.
 
 Local compilation and smoke tests do not verify Azure quota, region availability,
 SMB mount permissions/locking, tenant consent, or live Microsoft sign-in.
