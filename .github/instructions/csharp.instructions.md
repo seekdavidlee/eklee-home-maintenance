@@ -111,5 +111,5 @@ applyTo: '**/*.cs'
 ## Scope Boundaries
 
 - Initial implementation is API-only; deployment and infrastructure are deferred.
-- Read `.azure/requirements.json` for confirmed decisions and do not implement unanswered proposals as approved requirements.
+- Consult the [README](../../README.md) and [API reference](../../docs/api.md) for current behavior, and do not implement unanswered proposals as approved requirements.
 - Verify project and test paths before using copied skills or workflow commands.

@@ -10,8 +10,8 @@ own activities, record when you complete them, and find past work by activity or
 date. A new database starts empty; there are no predefined activities.
 
 The app uses a React and TypeScript frontend with an ASP.NET Core API and SQLite.
-Microsoft Entra ID authenticates users; the API grants access only to the
-configured user in the configured tenant with the required delegated scope.
+Microsoft Entra ID authenticates users. The configured user is the app Admin;
+other users in the configured tenant can request access for Admin approval.
 Azure deployments package the frontend and API in one container and keep the
 database on a persistent file share.
 
@@ -101,9 +101,10 @@ npm --prefix Eklee.HomeMaintenance.UI ci --ignore-scripts --no-audit --no-fund
 npm --prefix Eklee.HomeMaintenance.UI run dev
 ```
 
-Open <http://localhost:5173> and sign in as the configured user. If Vite uses a
+Open <http://localhost:5173> and sign in as the configured Admin. If Vite uses a
 different port, update both the UI setting and the registered SPA redirect URI.
-Signing in as another tenant user does not grant access.
+Other tenant users must obtain a delegated token and request approval before
+accessing records. See [requester prerequisites](docs/frontend.md#public-configuration).
 
 ### Running Checks
 

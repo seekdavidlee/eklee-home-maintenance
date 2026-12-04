@@ -231,7 +231,7 @@ public sealed class ApiContractTests
         await using var connection = await factory.Storage.OpenAsync();
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT COUNT(*) FROM SchemaMigrations;";
-        Assert.Equal(1, Convert.ToInt32(await command.ExecuteScalarAsync()));
+        Assert.Equal(2, Convert.ToInt32(await command.ExecuteScalarAsync()));
     }
 
     [Fact]
@@ -259,7 +259,7 @@ public sealed class ApiContractTests
     }
 
     [Fact]
-    public async Task DevelopmentOpenApiContainsExactlyFifteenOperations()
+    public async Task DevelopmentOpenApiContainsAccessAndMaintenanceOperations()
     {
         using var factory = new ApiFactory();
         using var client = factory.CreateClient();
@@ -269,7 +269,10 @@ public sealed class ApiContractTests
         var methods = new[] { "get", "post", "put", "delete" };
         var count = json.RootElement.GetProperty("paths").EnumerateObject()
             .Sum(path => path.Value.EnumerateObject().Count(operation => methods.Contains(operation.Name)));
-        Assert.Equal(15, count);
+        Assert.Equal(21, count);
+        Assert.True(json.RootElement.GetProperty("paths").TryGetProperty("/api/access/requests/{id}/approve", out _));
+        Assert.True(json.RootElement.GetProperty("paths").TryGetProperty("/api/access/requests/{id}/decline", out _));
+        Assert.True(json.RootElement.GetProperty("paths").TryGetProperty("/api/access/requests/{id}/revoke", out _));
     }
 
     [Fact]
