@@ -151,7 +151,7 @@ the affected record, trap focus, and restore focus when closed. Errors cover
 malformed IDs, 400/422, missing records, archive conflicts, and 500/503 without
 rendering server internals. There are no production mocks or seeded records.
 
-## Verification And Blockers
+## Verification
 
 Colocated Vitest/React Testing Library tests isolate network and identity.
 They cover configuration and URL safety, MSAL ordering/coordination, token
@@ -172,4 +172,5 @@ Real access remains unverified until public SPA/tenant/scope values, registered
 redirects, delegated consent, API Admin configuration, HTTPS backend
 availability, and Node certificate trust are supplied. Test identities do not
 verify live Entra. Desktop/mobile browser checks of authenticated navigation,
-forms, overflow, and refreshed writes remain for a configured test tenant.
+forms, overflow, and refreshed writes remain for a configured test tenant. Live
+delegated-token verification is an unverified follow-up, not a PR creation gate.

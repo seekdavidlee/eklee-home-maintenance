@@ -7,7 +7,7 @@ description: "Implement a GitHub issue, reconcile affected documentation, and ru
 
 Implement the issue's acceptance criteria with minimal changes and focused tests.
 Success means each criterion and affected documentation have evidence or an
-explicitly reported blocker.
+explicitly reported blocker or deferral.
 
 ## Inputs
 
@@ -21,7 +21,7 @@ explicitly reported blocker.
 Run [Get-IssueContext.ps1](scripts/Get-IssueContext.ps1) from the repository root:
 
 ```powershell
-$Input = & ./.github/skills/implement-issue/scripts/Get-IssueContext.ps1 -Issue 60
+$Input = & ./.github/skills/implement-issue/scripts/Get-IssueContext.ps1 -Issue $Issue
 ```
 
 `Ready` returns `Issue` (including discussion) and `Context` (repository, source,
@@ -36,7 +36,10 @@ Map the criteria to minimal code changes and focused checks under applicable
 repository instructions. Use [frontend unit tests](../unit-test-frontend/SKILL.md)
 or [backend unit tests](../unit-test-backend/SKILL.md) for affected behavior.
 Explain justified non-applicability; missing tooling or unexecuted required
-checks block completion. Repair only in-scope failures.
+checks block completion unless the user explicitly defers a specific check.
+Record each deferred check as an unverified follow-up rather than a blocker to
+local review or PR creation. Never report deferred checks as passed. Repair only
+in-scope failures.
 
 ## Documentation Reconciliation
 
