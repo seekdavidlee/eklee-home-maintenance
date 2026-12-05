@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { vi } from 'vitest';
 import type { Session } from '../auth/session';
 import { SessionContext } from '../auth/context';
+import { AccessVisibilityContext } from '../auth/accessContext';
 import { RuntimeContext } from '../services/Runtime';
 import type { Api } from '../services/api';
 import { ActivityLookup } from '../services/activityLookup';
@@ -15,6 +16,10 @@ export const entry = { id: 12, activityId: 1, maintenanceDate: '2026-11-08', not
 
 export function testApi() {
   return {
+    getAccess: vi.fn().mockResolvedValue({ role: 'Admin', status: null }),
+    requestAccess: vi.fn().mockResolvedValue({ role: 'None', status: 'Pending' }),
+    listAccessRequests: vi.fn().mockResolvedValue({ items: [], page: 1, pageSize: 20, totalCount: 0 }),
+    decideAccess: vi.fn().mockResolvedValue(undefined),
     listActivities: vi.fn().mockResolvedValue({ items: [activity], page: 1, pageSize: 100, totalCount: 1 }),
     getActivity: vi.fn().mockResolvedValue(activity),
     createActivity: vi.fn().mockResolvedValue(activity),
@@ -42,7 +47,9 @@ export function TestProviders({ api, path = '/', children }: { api: Api; path?: 
   });
   return <ThemeProvider theme={theme}><SessionContext.Provider value={session}>
     <RuntimeContext.Provider value={{ api, lookup, revision, changed: (activities = false) => { if (activities) lookup.invalidate(); setRevision(value => value + 1); } }}>
-      <MemoryRouter initialEntries={[path]}>{children}</MemoryRouter>
+      <AccessVisibilityContext.Provider value={true}>
+        <MemoryRouter initialEntries={[path]}>{children}</MemoryRouter>
+      </AccessVisibilityContext.Provider>
     </RuntimeContext.Provider>
   </SessionContext.Provider></ThemeProvider>;
 }

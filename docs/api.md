@@ -25,25 +25,31 @@ Register a single-tenant Entra API, expose a delegated scope, and configure thes
 |----------------------|-------|
 | `Entra__TenantId` | Tenant GUID |
 | `Entra__Audience` | Exact audience of the API access token |
-| `Entra__AllowedUserObjectId` | Object GUID of the one permitted tenant user |
+| `Entra__AllowedUserObjectId` | Object GUID of the sole app Admin in the configured tenant |
 | `Entra__RequiredScope` | Exact delegated scope name appearing in `scp` |
 | `ConnectionStrings__HomeMaintenance` | SQLite connection string; default `Data Source=App_Data/home-maintenance.db;Foreign Keys=True` |
 
 Configure the API registration to issue v2 access tokens. Send an API access token, not an ID token, with `Authorization: Bearer <access-token>`. The bearer middleware validates an RS256 signature against HTTPS Entra metadata, the tenant-specific v2 issuer, audience, and expiration with zero clock skew.
 
-The shared authorization policy additionally requires an authenticated identity with exactly one matching `tid`, `oid`, and delegated `scp` claim. The configured scope must be a complete space-delimited scope token. Tenant membership, application roles, and application-only tokens do not grant access. Missing or invalid configuration denies access; there is no development bypass or local login endpoint.
+Authorization additionally requires an authenticated identity with exactly one `tid`, `oid`, and delegated `scp` claim, with the configured tenant and scope. The configured scope must be a complete space-delimited scope token. The configured Admin has access without an approval record. Other identities require an approved request for their exact tenant and object IDs. Tenant membership, application roles, display addresses, and application-only tokens do not grant access. Missing or invalid configuration denies access; there is no production bypass or local login endpoint.
 
-Invalid or absent authentication returns 401; a valid token failing the single-user policy returns 403. No client secret is needed for API token validation. Keep tokens and secrets out of committed files and chat. The [HTTP request file](../Eklee.HomeMaintenance/Eklee.HomeMaintenance.http) reads its bearer token from the local environment.
+Invalid or absent authentication returns 401; a valid token failing the relevant policy returns 403. No client secret is needed for API token validation. Keep tokens and secrets out of committed files and chat. The [HTTP request file](../Eklee.HomeMaintenance/Eklee.HomeMaintenance.http) reads its bearer token from the local environment.
 
 Live Entra metadata discovery and a real delegated-token request have not yet been verified. In-process HTTP tests use test-only signing keys with real JWT validation; they do not change production authentication.
 
 ## Routes
 
-All maintenance routes require the shared policy. Identifiers are positive generated integers. Creates return 201 with a Location header; updates replace editable fields. Missing optional text is stored as null.
+Maintenance routes require Admin or approved-member access. Access request routes require a valid delegated token; listing and decisions additionally require the configured Admin. Identifiers are positive generated integers. Maintenance creates return 201 with a Location header; updates replace editable fields. Missing optional text is stored as null.
 
 | Method | Path | Contract |
 |--------|------|----------|
 | GET | `/api/health` | Anonymous readiness; 200 healthy or 503 unavailable |
+| GET | `/api/access/me` | Own `{ role, status }`; refreshes status without creating a request |
+| POST | `/api/access/requests` | Submit own request; repeated pending submissions return the existing status |
+| GET | `/api/access/requests` | Admin list; `status=Pending`, `Approved`, or `Declined`, plus `page` and `pageSize` |
+| POST | `/api/access/requests/{id}/approve` | Admin approves a pending or declined request; 204 on success |
+| POST | `/api/access/requests/{id}/decline` | Admin declines a pending request; 204 on success |
+| POST | `/api/access/requests/{id}/revoke` | Admin revokes approved access; 204 on success |
 | POST | `/api/activities` | Create `{ name, description?, schedule?, equipmentId? }` |
 | GET | `/api/activities` | List; `page`, `pageSize`, `includeArchived=false` |
 | GET | `/api/activities/{id}` | Retrieve active or archived activity |
@@ -77,6 +83,8 @@ Edits, deletions, and reassignments affect the next due date on the next read. U
 
 New entries and reassignment require an existing active activity. An entry retaining its archived activity remains editable and deletable. There is no activity deletion or restoration endpoint.
 
+Access request identity comes only from validated token claims. Optional name and email or preferred username are display metadata and may be absent. A declined request cannot be resubmitted, but the Admin can approve it later. A revoked user may submit a new pending request. Access is checked on every protected request, so revocation applies to existing tokens. All approved users share the same records.
+
 Lists return `{ items, page, pageSize, totalCount }`. Defaults are page 1 and page size 20; the maximum page size is 100. Invalid bounds and offset overflow are rejected. Activities sort by identifier ascending; history sorts by maintenance date descending, then identifier descending. Date filters are inclusive; reversed ranges are rejected. Empty pages and activity filters with no matches are valid.
 
 ## Error Contract
@@ -89,7 +97,7 @@ Errors return `{ error: { code, message, details } }`. Details are null unless s
 | 401 | `UNAUTHORIZED` | Missing or invalid authentication |
 | 403 | `FORBIDDEN` | Authenticated caller not permitted by the policy |
 | 404 | `NOT_FOUND` | Missing record or route |
-| 409 | `CONFLICT` | Archived activity where an active activity is required |
+| 409 | `CONFLICT` | Archived activity or an invalid access request transition |
 | 422 | `VALIDATION_ERROR` | Semantic body validation failure |
 | 500 | `INTERNAL_ERROR` | Unexpected failure |
 | 503 | `SERVICE_UNAVAILABLE` | Essential persistence unavailable |
@@ -106,7 +114,9 @@ Create a new, later timestamped folder for each change. Keep existing scripts un
 
 Use a fresh SQLite database for this migration baseline. Databases created before equipment was folded into the initial migration are not upgraded in place. Stop the application and remove the old database before restarting, or point `ConnectionStrings__HomeMaintenance` at a new database path. Startup creates the schema automatically.
 
-Each operation opens and disposes a connection with foreign keys enabled and a two-second lock timeout. Write transactions keep activity-reference checks and changes atomic; list transactions keep counts and items consistent. The Microsoft.Data.Sqlite async API does not make SQLite's underlying I/O asynchronous; this local single-user design does not assume database-server concurrency.
+For databases already on the `20261203000000` baseline, the `20261204000000` migration adds an empty access-request table without changing existing records. Back up the database before upgrading. The configured Admin retains access without an entry; no other user is automatically approved. Rolling back the access migration deletes requests and approvals.
+
+Each operation opens and disposes a connection with foreign keys enabled and a two-second lock timeout. Write transactions keep activity-reference checks and changes atomic; list transactions keep counts and items consistent. The Microsoft.Data.Sqlite async API does not make SQLite's underlying I/O asynchronous; this local SQLite design does not assume database-server concurrency.
 
 ## Validation And Scope
 

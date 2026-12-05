@@ -32,6 +32,6 @@ export function NotFound() {
   return <Stack spacing={2}>
     <Typography variant="h1">Page not found</Typography>
     <Alert severity="warning">The address or record identifier is not valid.</Alert>
-    <BackLink to="/">Back to activities</BackLink>
+    <BackLink to="/activities">Back to activities</BackLink>
   </Stack>;
 }

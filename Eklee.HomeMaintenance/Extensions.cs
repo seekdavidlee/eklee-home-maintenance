@@ -36,6 +36,7 @@ public static class Extensions
         services.AddScoped<IActivityService, ActivityService>();
         services.AddScoped<EquipmentService>();
         services.AddScoped<IMaintenanceEntryService, MaintenanceEntryService>();
+        services.AddScoped<AccessRequestService>();
         services.Configure<EntraOptions>(configuration.GetSection(EntraOptions.SectionName));
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
         services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme).Configure<IOptions<EntraOptions>>((options, configured) =>
@@ -88,12 +89,18 @@ public static class Extensions
                 }
             };
         });
-        services.AddSingleton<IAuthorizationHandler, SingleUserAuthorizationHandler>();
+        services.AddScoped<IAuthorizationHandler, SingleUserAuthorizationHandler>();
+        services.AddSingleton<IAuthorizationHandler, DelegatedIdentityAuthorizationHandler>();
+        services.AddSingleton<IAuthorizationHandler, AdminAuthorizationHandler>();
         services.AddAuthorization(options =>
         {
             var policy = new AuthorizationPolicyBuilder(JwtBearerDefaults.AuthenticationScheme)
                 .RequireAuthenticatedUser().AddRequirements(new SingleUserRequirement()).Build();
             options.AddPolicy(SingleUserRequirement.PolicyName, policy);
+            options.AddPolicy(DelegatedIdentityRequirement.PolicyName, new AuthorizationPolicyBuilder(JwtBearerDefaults.AuthenticationScheme)
+                .RequireAuthenticatedUser().AddRequirements(new DelegatedIdentityRequirement()).Build());
+            options.AddPolicy(AdminRequirement.PolicyName, new AuthorizationPolicyBuilder(JwtBearerDefaults.AuthenticationScheme)
+                .RequireAuthenticatedUser().AddRequirements(new AdminRequirement()).Build());
             options.FallbackPolicy = policy;
         });
         return services;

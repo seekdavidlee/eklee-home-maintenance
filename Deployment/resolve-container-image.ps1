@@ -24,12 +24,12 @@ function Read-ReleaseVersion {
         return $ExplicitVersion
     }
     $headers = @{ Accept = 'application/vnd.github+json'; 'User-Agent' = 'eklee-home-maintenance-setup'; 'X-GitHub-Api-Version' = '2022-11-28' }
-    try { $releases = @(Invoke-RestMethod -Uri "https://api.github.com/repos/$Repository/releases?per_page=100" -Headers $headers) }
+    try { $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repository/releases?per_page=100" -Headers $headers }
     catch {
         try {
             $releaseJson = & gh api "repos/$Repository/releases?per_page=100" 2>$null
             if ($LASTEXITCODE -ne 0 -or -not $releaseJson) { throw 'GitHub CLI release request failed.' }
-            $releases = @(($releaseJson -join "`n") | ConvertFrom-Json)
+            $releases = ($releaseJson -join "`n") | ConvertFrom-Json -NoEnumerate
         } catch { throw 'Could not retrieve GitHub Releases. Check connectivity, API rate limits, and GitHub CLI authentication and repository access.' }
     }
     $versions = @($releases | Where-Object { -not $_.draft -and -not $_.prerelease -and $_.tag_name -match '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$' } | Select-Object -First 5 | ForEach-Object tag_name)

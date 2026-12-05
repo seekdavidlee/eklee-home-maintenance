@@ -60,8 +60,12 @@ Register a single-tenant Entra SPA with the loopback redirect URI and delegated
 permission for the existing API scope. Grant the required user/admin consent.
 The API's tenant, audience, allowed user object ID, and delegated scope must
 also be correctly configured as described in [API authorization](api.md#entra-authorization).
-Tenant membership alone does not grant access. No registration or local login
-endpoint is implemented.
+Tenant membership alone does not grant access. Requesters, including existing
+guests, must be able to sign in and obtain a delegated API token issued by the
+configured tenant. Grant consent as required by tenant policy. If assignment is
+required on either Entra enterprise application, an administrator must assign
+the requester there before sign-in or token acquisition can succeed. The app
+does not invite users, perform directory lookups, or request Microsoft Graph permissions.
 
 MSAL initialization and redirect handling finish before rendering the React
 tree. The app then uses `MsalProvider` and `AuthenticatedTemplate` with the
@@ -103,21 +107,35 @@ development server or its proxy publicly.
 
 | Route | Behavior |
 |-------|----------|
-| `/` | Paginated activities with equipment names, next due dates, create/edit dialogs, and archive controls |
+| `/` | Upcoming maintenance dashboard with completion and history actions |
+| `/activities` | Paginated activities with equipment names, next due dates, create/edit dialogs, and archive controls |
 | `/activities/:id` | Next due date, completion logging, schedule and equipment editing, and archive controls |
 | `/equipment` | Paginated inventory with links to view and edit equipment |
 | `/equipment/new` | Add equipment |
 | `/equipment/:id` | View and edit saved equipment |
+| `/users` | Admin-only review of pending, approved, and declined access requests |
 
-The create dialog opens automatically on the first successful load when no
-active activities are found. Every activity created or edited in the UI has a
-repeat interval and first due date.
+An unapproved user can select **Request access** and then **Refresh status**.
+Pending and declined users cannot access maintenance records. A declined user
+cannot submit again; the Admin can approve the original request from **Declined**.
+Once approved, refresh enters the app without another sign-in. The Admin can
+revoke an approved user from **Users**; a revoked user can request access again.
+The configured Admin is not listed as an approval and cannot be revoked there.
 
-To record completed work, open an active activity and select **Log completion**
-next to **Next due**. Confirm or change the completion date, optionally add notes,
-and select **Save entry**. The next due date updates based on the latest recorded
-completion. Until the first completion, the first due date is used. Maintenance
-history is available through the API, not the UI.
+The dashboard lists active activities by next due date, soonest first. Activities
+with the same due date are ordered by identifier; unscheduled activities appear
+last, also ordered by identifier. The first 10 are shown initially, and **Show
+more** reveals five more at a time. When no active activities exist, the app
+opens Activities and its create dialog after a successful load. A failed load
+shows an error and retry action instead. Every activity created or edited in the
+UI has a repeat interval and first due date.
+
+To record completed work, select **Mark complete** on a dashboard tile, or use
+**Log completion** on an active activity. Confirm or change the completion date,
+optionally add notes, and select **Save entry**. The next due date updates based
+on the latest recorded completion. Until the first completion, the first due
+date is used. Dashboard tiles show the latest completion date when available.
+Select **View maintenance history** to open the activity's paginated history.
 
 When creating or editing an activity, leave **Equipment** set to **No equipment**,
 choose an existing item, or select **Add equipment**. Give the new item a name;
@@ -129,9 +147,11 @@ the previous selection. Save the activity to apply the link.
 
 Names are trimmed and limited to 200 characters, and descriptions to 2,000.
 Dates use native calendar inputs and `yyyy-MM-dd` strings without timezone
-conversion. Lists use server totals and ordering, page 1/page size 20 by default,
-and sizes 20/50/100. Successful writes refresh affected views. Reads are canceled
-on replacement or unmount, and stale results cannot overwrite newer state.
+conversion. The Activities and history lists use server totals and ordering,
+page 1/page size 20 by default, and sizes 20/50/100. The dashboard loads the
+activity catalog before sorting it and requests latest completion dates for
+visible tiles. Successful writes refresh affected views. Reads are canceled on
+replacement or unmount, and stale results cannot overwrite newer state.
 
 Forms retain values and safe field errors on recoverable failures. Pending
 writes disable duplicate submission and cancellation. Archive dialogs identify
@@ -139,17 +159,16 @@ the affected record, trap focus, and restore focus when closed. Errors cover
 malformed IDs, 400/422, missing records, archive conflicts, and 500/503 without
 rendering server internals. There are no production mocks or seeded records.
 
-## Verification And Blockers
+## Verification
 
 Colocated Vitest/React Testing Library tests isolate network and identity.
 They cover configuration and URL safety, MSAL ordering/coordination, token
-interception, separate access failures, portal gating, activity forms and routes,
+interception, access requests and Admin decisions, separate access failures, portal gating, activity forms and routes,
 empty and missing records, cancellation, stale responses, refresh, and confirmations.
 
-The required repository setup and runner were invoked unchanged. Both still
-target `Eklee.KeyVault.UI`: setup reports `Blocked` and the runner fails its path
-check. Adapting those root scripts is outside this frontend's ownership. Direct
-Vitest results are independent evidence, not a `Passed` result from that runner.
+The [frontend unit-test skill](../.github/skills/unit-test-frontend/SKILL.md)
+provides setup and focused test scripts for this UI. Setup reports whether the
+tooling is ready; only a passing runner result confirms test execution.
 
 The initial audit's ten moderate development-tool findings traced to minimatch
 advisory [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249).
@@ -158,10 +177,8 @@ vulnerabilities; compatibility is checked through lint/build/tests. No remote
 Dependabot alert closure or publication is claimed.
 
 Real access remains unverified until public SPA/tenant/scope values, registered
-redirects, delegated consent, API single-user configuration, HTTPS backend
+redirects, delegated consent, API Admin configuration, HTTPS backend
 availability, and Node certificate trust are supplied. Test identities do not
 verify live Entra. Desktop/mobile browser checks of authenticated navigation,
-forms, overflow, and refreshed writes remain for the preview-owning parent
-workflow. Existing backend tests are unchanged and were not run by this
-frontend-only task. No preview, handoff, branch, commit, or cloud action was
-performed.
+forms, overflow, and refreshed writes remain for a configured test tenant. Live
+delegated-token verification is an unverified follow-up, not a PR creation gate.

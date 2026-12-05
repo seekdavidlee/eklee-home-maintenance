@@ -49,6 +49,7 @@ function New-TestPullRequest {
     return @{
         number = 61; state = 'open'; html_url = 'https://github.com/owner/repo/pull/61'
         title = $SkillTestState.PrTitle; body = $SkillTestState.PrBody
+        milestone = $SkillTestState.PrMilestone
         head = @{ ref = 'feature/60'; sha = $SkillTestState.Head; repo = @{ full_name = 'owner/repo' } }
         base = @{ ref = 'release/1.2.0'; repo = @{ full_name = 'owner/repo' } }
     }
@@ -165,11 +166,23 @@ function gh {
                 $SkillTestState.Pending = $SkillTestState.AcceptRequest
                 return ''
             }
+            if ($args[1] -eq 'create') {
+                $Milestone = $SkillTestState.ResolutionIssues[60].milestone
+                Assert-Equal $args[[array]::IndexOf($args, '--milestone') + 1] $Milestone.title 'PR creation passes milestone title'
+                $SkillTestState.PrMilestone = $Milestone
+            }
             return 'https://github.com/owner/repo/pull/61'
         }
         'api' {
             $Endpoint = $args[-1]
             if ($SkillTestState.ApiFailure) { $global:LASTEXITCODE = 1; return 'API denied' }
+            if ($args[1] -eq '--method' -and $args[2] -eq 'PATCH' -and $args[3] -eq 'repos/owner/repo/issues/61') {
+                $Milestone = $SkillTestState.ResolutionIssues[60].milestone
+                Assert-Equal $args[-1] "milestone=$($Milestone.number)" 'PR reuse passes milestone number'
+                $SkillTestState.PrMilestone = $Milestone
+                $SkillTestState.GhWrites++
+                return '{}'
+            }
             if ($args[1] -eq 'graphql') {
                 Assert-Equal ($args -contains '--paginate' -and $args -contains '--slurp') $true 'paginated closing links'
                 Assert-Equal ($Endpoint -match 'closingIssuesReferences\(first: 100, after: \$endCursor\)') $true 'structured closing-link query'
@@ -327,6 +340,8 @@ if ($MyInvocation.InvocationName -ne '.') {
             dependencies = @{ axios = '1.19.0' }
             devDependencies = @{ vite = '7.3.7' }
         } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $Fixture 'Eklee.KeyVault.UI/package.json')
+        $null = [IO.Directory]::CreateDirectory((Join-Path $Fixture 'Eklee.HomeMaintenance.UI/src'))
+        Copy-Item -LiteralPath (Join-Path $Fixture 'Eklee.KeyVault.UI/package.json') -Destination (Join-Path $Fixture 'Eklee.HomeMaintenance.UI/package.json')
         Copy-Item -LiteralPath (Join-Path $RepoRoot 'Eklee.HomeMaintenance.Tests/Eklee.HomeMaintenance.Tests.csproj') -Destination (Join-Path $Fixture 'Eklee.HomeMaintenance.Tests/Eklee.HomeMaintenance.Tests.csproj')
 
         $TypeParameter = (Get-Command $BranchScript).Parameters['Type']
@@ -552,8 +567,13 @@ if ($MyInvocation.InvocationName -ne '.') {
         Assert-Equal ((& $SnapshotScript -RepoRoot $Fixture).Snapshot.Fingerprint -ne $Snapshot.Fingerprint) $true 'changed content invalidates review'
         Set-Content -LiteralPath (Join-Path $Fixture 'LICENSE') -Value 'fixture' -NoNewline
         $SkillTestState.Head = ('a' * 40)
+        $PrMilestone = @{ title = '1.2.0'; number = 12 }
+        $SkillTestState.ResolutionIssues = @{ 60 = @{ number = 60; milestone = $null } }
         $PrArguments = @{ Action = 'Create'; Base = 'release/1.2.0'; Title = 'Example'; BodyFile = (Join-Path $Fixture 'LICENSE'); ReviewedFingerprint = $Snapshot.Fingerprint; RepoRoot = $Fixture }
-        Assert-Equal (& $PrScript @PrArguments -WhatIf).Status 'Preview' 'PR creation preview'
+        Assert-Throws { & $PrScript @PrArguments -WhatIf } '*No matching PR milestone*'
+        $SkillTestState.ResolutionIssues[60].milestone = $PrMilestone
+        $PrPreview = & $PrScript @PrArguments -WhatIf
+        Assert-Equal $PrPreview.Status 'Preview' 'PR creation preview'
         Assert-Equal $SkillTestState.GhWrites 0 'PR preview has no write'
         $SkillTestState.CommitMessage = 'feat: no reference'
         Assert-Throws { & $PrScript @PrArguments -WhatIf } '*Commit*standalone*Refs #60*'
@@ -570,6 +590,9 @@ if ($MyInvocation.InvocationName -ne '.') {
         $SkillTestState.Published = $SkillTestState.Head
         $Existing = New-TestPullRequest
         $SkillTestState.SourcePrs = @($Existing)
+        Assert-Equal (& $PrScript @PrArguments -WhatIf).Status 'Preview' 'reuse without milestone previews assignment'
+        Assert-Equal $SkillTestState.GhWrites 0 'reuse preview has no write'
+        Assert-Equal (& $PrScript @PrArguments -Confirm:$false).Status 'Reused' 'reuse assigns and verifies missing milestone'
         Assert-Equal (& $PrScript @PrArguments -WhatIf).Status 'Reused' 'exact PR reuse'
         $SkillTestState.PrBody = 'stale description'
         Assert-Throws { & $PrScript @PrArguments -WhatIf } '*title/body differ*'
@@ -582,6 +605,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         $SkillTestState.SourcePrs = @((New-TestPullRequest), (New-TestPullRequest))
         Assert-Equal (& $PrScript @PrArguments -WhatIf).Status 'PullRequestSelectionRequired' 'multiple PRs'
         $SkillTestState.SourcePrs = @()
+        $SkillTestState.PrMilestone = $null
         Assert-Equal (& $PrScript @PrArguments -Confirm:$false).Status 'Created' 'mocked PR creation'
 
         if ($Scope -ne 'CommitReference') {
@@ -764,11 +788,11 @@ if ($MyInvocation.InvocationName -ne '.') {
         $SkillTestState.NativeFailure = $false
 
         Assert-Equal (& $FrontendScript -TestFiles src/example.test.ts -RepoRoot $Fixture).Status 'Blocked' 'missing frontend runner'
-        $PackageFile = Join-Path $Fixture 'Eklee.KeyVault.UI/package.json'
+        $PackageFile = Join-Path $Fixture 'Eklee.HomeMaintenance.UI/package.json'
         $OriginalPackage = Get-Content -LiteralPath $PackageFile -Raw
-        Set-Content -LiteralPath (Join-Path $Fixture 'Eklee.KeyVault.UI/vite.config.ts') -Value 'export default {}'
+        Set-Content -LiteralPath (Join-Path $Fixture 'Eklee.HomeMaintenance.UI/vite.config.ts') -Value 'export default {}'
         Assert-Equal (& $SetupScript -RepoRoot $Fixture).Status 'Blocked' 'setup requires configured approved source'
-        Set-Content -LiteralPath (Join-Path $Fixture 'Eklee.KeyVault.UI/.npmrc') -Value 'registry=https://approved.example/npm/'
+        Set-Content -LiteralPath (Join-Path $Fixture 'Eklee.HomeMaintenance.UI/.npmrc') -Value 'registry=https://approved.example/npm/'
         Assert-Equal (& $SetupScript -RepoRoot $Fixture -WhatIf).Status 'Preview' 'setup preview'
         Assert-Equal $SkillTestState.NpmInstalls 0 'preview never resolves or installs packages'
         Assert-Equal (Get-Content -LiteralPath $PackageFile -Raw) $OriginalPackage 'preview preserves manifest'
@@ -783,9 +807,9 @@ if ($MyInvocation.InvocationName -ne '.') {
         Assert-Equal (& $SetupScript -RepoRoot $Fixture).Status 'Blocked' 'foreign lock downloads block installation'
         Assert-Equal $SkillTestState.NpmCi 0 'foreign tarballs never downloaded'
         Assert-Equal (Get-Content -LiteralPath $PackageFile -Raw) $OriginalPackage 'blocked resolution restores manifest'
-        Assert-Equal (Test-Path -LiteralPath (Join-Path $Fixture 'Eklee.KeyVault.UI/package-lock.json')) $false 'blocked resolution restores missing lock'
+        Assert-Equal (Test-Path -LiteralPath (Join-Path $Fixture 'Eklee.HomeMaintenance.UI/package-lock.json')) $false 'blocked resolution restores missing lock'
         $SkillTestState.LockRegistry = 'https://approved.example/npm/'
-        $LockFile = Join-Path $Fixture 'Eklee.KeyVault.UI/package-lock.json'
+        $LockFile = Join-Path $Fixture 'Eklee.HomeMaintenance.UI/package-lock.json'
         $ForeignLock = '{"lockfileVersion":3,"packages":{"node_modules/example":{"resolved":"https://unapproved.example/package.tgz","integrity":"sha512-fixture"}}}'
         Set-Content -LiteralPath $LockFile -Value $ForeignLock -NoNewline
         $InstallsBefore = $SkillTestState.NpmInstalls
@@ -818,7 +842,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         Assert-Equal ($Setup.Commands[1].Arguments -contains '--include=dev') $true 'production environment cannot omit test dependencies'
         Assert-Equal $SkillTestState.NpmCi 1 'one verified installation'
         Assert-Equal (Get-Content -LiteralPath $PackageFile -Raw | ConvertFrom-Json -AsHashtable).devDependencies.vite ($OriginalPackage | ConvertFrom-Json -AsHashtable).devDependencies.vite 'existing dependency version preserved'
-        $ConfigPath = Join-Path $Fixture 'Eklee.KeyVault.UI/vitest.config.mjs'
+        $ConfigPath = Join-Path $Fixture 'Eklee.HomeMaintenance.UI/vitest.config.mjs'
         $ConfigBefore = Get-Content -LiteralPath $ConfigPath -Raw
         Assert-Equal ($ConfigBefore -match "include: \['src/\*\*/\*\.test") $true 'configuration limits discovery to source unit tests'
         Assert-Equal (& $SetupScript -RepoRoot $Fixture).Status 'Ready' 'setup rerun is idempotent'
@@ -828,11 +852,11 @@ if ($MyInvocation.InvocationName -ne '.') {
         $UiPackage.scripts.test = 'vitest'
         $UiPackage.devDependencies.vitest = '4.1.6'
         $UiPackage | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $PackageFile
-        $null = [IO.Directory]::CreateDirectory((Join-Path $Fixture 'Eklee.KeyVault.UI/node_modules/vitest'))
-        Set-Content -LiteralPath (Join-Path $Fixture 'Eklee.KeyVault.UI/node_modules/vitest/package.json') -Value '{}'
-        Set-Content -LiteralPath (Join-Path $Fixture 'Eklee.KeyVault.UI/src/example.test.ts') -Value 'fixture'
+        $null = [IO.Directory]::CreateDirectory((Join-Path $Fixture 'Eklee.HomeMaintenance.UI/node_modules/vitest'))
+        Set-Content -LiteralPath (Join-Path $Fixture 'Eklee.HomeMaintenance.UI/node_modules/vitest/package.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $Fixture 'Eklee.HomeMaintenance.UI/src/example.test.ts') -Value 'fixture'
         Assert-Equal (& $FrontendScript -TestFiles src/example.test.ts -Build -Lint -RepoRoot $Fixture).Status 'Passed' 'frontend run/build/lint reports'
-        Set-Content -LiteralPath (Join-Path $Fixture 'Eklee.KeyVault.UI/src/second.test.ts') -Value 'fixture'
+        Set-Content -LiteralPath (Join-Path $Fixture 'Eklee.HomeMaintenance.UI/src/second.test.ts') -Value 'fixture'
         $RequestedTests = @('src/example.test.ts', 'src/second.test.ts')
         Assert-Equal (& $FrontendScript -TestFiles $RequestedTests -RepoRoot $Fixture).Status 'Passed' 'every requested file executes with normalized report paths'
         $SkillTestState.TestReportFiles = @('src/example.test.ts')
@@ -905,6 +929,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         Assert-Equal ($AgentBody -match 'This workflow does not create worker branches or worktrees') $true 'conversion does not authorize worktree fan-out'
         Assert-Equal ($AgentBody -match '(?s)Reviewers do not edit\s+source, publish, or delegate further') $true 'review delegation remains read-only and bounded'
         Assert-Equal ($ImplementationBody -match '(?s)## Documentation Reconciliation\s+After implementation is consolidated and before handing off to local review') $true 'implementation reconciles documentation before review'
+        Assert-Equal ($ImplementationBody -match '(?s)missing tooling or unexecuted required\s+checks block completion unless the user explicitly defers a specific check.*?each deferred check as an unverified follow-up rather than a blocker to\s+local review or PR creation.*?Never report deferred checks as passed') $true 'explicitly deferred checks remain visible without blocking review'
         Assert-Equal ($ImplementationBody -match '(?s)Update existing documentation first; create a new page only when.*?Verify links and examples.*?run applicable documentation checks') $true 'documentation updates reuse existing pages and require validation'
         Assert-Equal ($ImplementationBody -match '(?s)unresolved required documentation gaps block the handoff.*?When no updates are needed, return a justified no-update result') $true 'documentation handoff requires closure or justified no-update evidence'
         Assert-Equal ($ImplementationBody -match 'Include documentation changes in the complete proposed review snapshot') $true 'documentation participates in complete review scope'

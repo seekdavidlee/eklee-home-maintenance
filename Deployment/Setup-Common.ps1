@@ -130,20 +130,29 @@ function Set-SetupStorageAccess {
 
 function Connect-ToTarget {
     param([System.Collections.IDictionary]$Target)
+    Write-Host 'Checking Azure CLI sign-in...'
     $currentOutput = & az account show --output json 2>$null
     $account = if ($LASTEXITCODE -eq 0 -and $currentOutput) { ($currentOutput -join "`n") | ConvertFrom-Json -AsHashtable } else { $null }
     $reuseTenant = $null -ne $account -and $account.tenantId -eq $Target.tenantId
-    if (-not $reuseTenant) { $null = Invoke-SetupCommand az @('login', '--tenant', $Target.tenantId, '--output', 'none') }
+    if (-not $reuseTenant) {
+        Write-Host 'Signing in to Azure CLI. Complete the Azure sign-in prompt to continue.'
+        Invoke-SetupCommand az @('login', '--tenant', $Target.tenantId, '--output', 'none') -StreamOutput
+    }
+    Write-Host 'Selecting and verifying the Azure CLI subscription...'
     $null = Invoke-SetupCommand az @('account', 'set', '--subscription', $Target.subscriptionId)
     $account = Invoke-AzureJson @('account', 'show')
     if ($account.id -ne $Target.subscriptionId -or $account.tenantId -ne $Target.tenantId) { throw 'Active Azure CLI subscription/tenant does not match the selected target.' }
+    Write-Host 'Checking Azure Developer CLI (azd) sign-in...'
     $status = & azd auth login --check-status 2>$null
     $signedIn = $LASTEXITCODE -eq 0
     $accountLine = @($status | Where-Object { $_ -match '^Logged in to Azure as\s+(.+)$' } | Select-Object -First 1)
     $azdAccount = if ($accountLine.Count -eq 1) { ($accountLine[0] -replace '^Logged in to Azure as\s+', '').Trim() } else { '' }
     if ($reuseTenant -and $signedIn -and $account.user.name -and $azdAccount -eq $account.user.name) {
         Write-Host 'Reusing existing Azure CLI and azd authentication.'
-    } else { $null = Invoke-SetupCommand azd @('auth', 'login', '--tenant-id', $Target.tenantId) }
+    } else {
+        Write-Host 'Signing in to azd. Complete the Azure sign-in prompt to continue.'
+        Invoke-SetupCommand azd @('auth', 'login', '--tenant-id', $Target.tenantId) -StreamOutput
+    }
 }
 
 function Set-AzdEnvironment {
@@ -358,13 +367,15 @@ function Set-MaintainerIdentity {
 function Set-RunnerE2eEnvironment {
     param([string]$Repository)
     $uri = "repos/$Repository/environments/runner-e2e"
+    $allowed = @('main', 'release/*', 'feature/*', 'fix/*', 'doc/*', 'refactor/*')
+    $patterns = $allowed -join ', '
     $existing = Invoke-SetupCommand gh @('api', "repos/$Repository/environments", '--paginate',
         '--jq', '.environments[] | select(.name == "runner-e2e")')
     $environment = if ($existing) { ($existing -join "`n") | ConvertFrom-Json -AsHashtable }
     if (-not $environment -or -not $environment['deployment_branch_policy'] -or
         -not $environment['deployment_branch_policy']['custom_branch_policies']) {
         if ($environment -and @($environment['protection_rules'] | Where-Object { $_ -and $_['type'] -ne 'branch_policy' }).Count) {
-            throw 'Set runner-e2e to selected branches (main and release/*) in GitHub before rerunning setup, so its existing protection rules are preserved.'
+            throw "Set runner-e2e to selected branches ($patterns) in GitHub before rerunning setup, so its existing protection rules are preserved."
         }
         $null = Invoke-SetupCommand gh @('api', '--method', 'PUT', $uri, '--silent',
             '--field', 'deployment_branch_policy[protected_branches]=false',
@@ -372,10 +383,9 @@ function Set-RunnerE2eEnvironment {
     }
     $policies = @((Invoke-SetupCommand gh @('api', "$uri/deployment-branch-policies", '--paginate',
         '--jq', '.branch_policies[] | [.type, .name] | @tsv')) | Where-Object { $_ })
-    $allowed = @('main', 'release/*')
     $expected = @($allowed | ForEach-Object { "branch`t$_" })
     if (@($policies | Where-Object { $_ -cnotin $expected }).Count) {
-        throw 'GitHub runner-e2e has unexpected deployment policies. Allow only the main and release/* branch patterns before rerunning setup.'
+        throw "GitHub runner-e2e has unexpected deployment policies. Allow only these branch patterns before rerunning setup: $patterns."
     }
     foreach ($branch in $allowed) {
         if ("branch`t$branch" -cnotin $policies) {

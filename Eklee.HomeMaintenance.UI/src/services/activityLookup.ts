@@ -2,11 +2,11 @@ import axios from 'axios';
 import type { Activity } from '../types';
 import type { Api } from './api';
 
-export async function loadAllActivities(api: Api, signal: AbortSignal): Promise<Activity[]> {
+export async function loadAllActivities(api: Api, signal: AbortSignal, includeArchived = true): Promise<Activity[]> {
   const records = new Map<number, Activity>();
   for (let page = 1; page <= 10000; page++) {
     signal.throwIfAborted();
-    const result = await api.listActivities({ page, pageSize: 100, includeArchived: true }, signal);
+    const result = await api.listActivities({ page, pageSize: 100, includeArchived }, signal);
     if (result.page !== page || result.pageSize !== 100 || !Number.isSafeInteger(result.totalCount) || result.totalCount < 0) {
       throw new Error('Invalid activity pagination response.');
     }

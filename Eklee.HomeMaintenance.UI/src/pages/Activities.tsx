@@ -9,7 +9,7 @@ import HistoryOutlined from '@mui/icons-material/HistoryOutlined';
 import Close from '@mui/icons-material/Close';
 import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
 import type { Activity } from '../types';
-import { useSession } from '../auth/context';
+import { usePrivateDialogOpen } from '../auth/accessContext';
 import { useRuntime } from '../services/Runtime';
 import { useResource } from '../services/useResource';
 import { correctedPage, localToday } from '../services/validation';
@@ -20,8 +20,8 @@ import { CompletionDialog } from '../components/EntryForm';
 import { Pagination } from '../components/Pagination';
 import { Empty, Failure, Loading } from '../components/States';
 
-function MaintenanceHistoryDialog({ activity, close }: { activity: Activity; close: () => void }) {
-  const { status } = useSession();
+export function MaintenanceHistoryDialog({ activity, close }: { activity: Activity; close: () => void }) {
+  const open = usePrivateDialogOpen();
   const { api, revision } = useRuntime();
   const [query, setQuery] = useState({ activityId: activity.id, page: 1, pageSize: 20 });
   const resource = useResource(`activity-history:${JSON.stringify(query)}:${revision}`, async signal => {
@@ -29,7 +29,7 @@ function MaintenanceHistoryDialog({ activity, close }: { activity: Activity; clo
     const page = correctedPage(query.page, query.pageSize, result.totalCount);
     return page === query.page ? result : api.listEntries({ ...query, page }, signal);
   });
-  return <Dialog open={status === 'ready'} keepMounted fullWidth maxWidth="md" onClose={close} aria-labelledby="maintenance-history-title">
+  return <Dialog open={open} keepMounted fullWidth maxWidth="md" onClose={close} aria-labelledby="maintenance-history-title">
     <DialogTitle id="maintenance-history-title" sx={{ overflowWrap: 'anywhere' }}>Maintenance history for {activity.name}</DialogTitle>
     <DialogContent>
       {resource.loading && <Loading label="Loading maintenance history" />}
@@ -64,7 +64,7 @@ export function Activities() {
   const initialLoadHandled = useRef(Boolean(restored));
   const closeEditor = () => {
     setEditing(null);
-    if (restored) void navigate('/', { replace: true, state: null });
+    if (restored) void navigate('/activities', { replace: true, state: null });
   };
   const resource = useResource(`activities:${JSON.stringify(query)}:${revision}`, async signal => {
     const result = await api.listActivities(query, signal);

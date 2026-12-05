@@ -6,6 +6,10 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
 
+concurrency:
+  group: home-maintenance-cicd-${{ github.event_name }}-${{ github.ref }}
+  queue: max
+
 permissions:
   contents: read
 
@@ -69,7 +73,7 @@ jobs:
 
   test-runner-e2e:
     name: Test Maintenance UI in Chromium
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: runner-e2e
@@ -163,7 +167,7 @@ jobs:
       !cancelled() && github.event_name == 'push' &&
       needs.test-dotnet.result == 'success' && needs.test-npm.result == 'success' &&
       needs.test-automation.result == 'success' &&
-      (needs.test-runner-e2e.result == 'success' || needs.test-runner-e2e.result == 'skipped')
+      needs.test-runner-e2e.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -227,7 +231,7 @@ jobs:
       id-token: write
     concurrency:
       group: home-maintenance-${{ github.ref_name == 'main' && 'dev' || startsWith(github.ref_name, 'release/') && 'release' || 'branch' }}-deployment
-      cancel-in-progress: false
+      queue: max
     timeout-minutes: 20
     steps:
       - name: Checkout repository

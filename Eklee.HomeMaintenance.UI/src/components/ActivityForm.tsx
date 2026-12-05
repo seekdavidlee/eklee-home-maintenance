@@ -12,7 +12,7 @@ import { useMutation } from '../services/useMutation';
 import { useResource } from '../services/useResource';
 import { ApiError } from '../services/errors';
 import { Failure } from './States';
-import { useSession } from '../auth/context';
+import { usePrivateDialogOpen } from '../auth/accessContext';
 
 export function ActivityForm({ activity, saved, cancel, busyChanged, query }: {
   activity?: Activity;
@@ -112,8 +112,8 @@ export function ActivityForm({ activity, saved, cancel, busyChanged, query }: {
 
 export function ActivityDialog({ activity, close, saved, query }: { activity?: Activity; close: () => void; saved: (activity: Activity) => void; query?: ActivityQuery }) {
   const [busy, setBusy] = useState(false);
-  const { status } = useSession();
-  return <Dialog open={status === 'ready'} keepMounted fullWidth maxWidth="sm" onClose={() => { if (!busy) close(); }} aria-labelledby="activity-dialog-title">
+  const open = usePrivateDialogOpen();
+  return <Dialog open={open} keepMounted fullWidth maxWidth="sm" onClose={() => { if (!busy) close(); }} aria-labelledby="activity-dialog-title">
     <DialogTitle id="activity-dialog-title">{activity ? 'Edit activity' : 'Create activity'}</DialogTitle>
     <DialogContent sx={{ pt: '12px !important' }}>
       <ActivityForm activity={activity} saved={saved} cancel={close} busyChanged={setBusy} query={query} />

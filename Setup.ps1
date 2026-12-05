@@ -297,7 +297,9 @@ function Invoke-ConsumerSetup {
         }
         Save-TargetCatalog -Path $Path -Targets $targets
         Connect-ToTarget -Target $target
+        Write-Host "Preparing azd environment '$($target.environmentName)'..."
         Set-AzdEnvironment -Target $target -RepositoryPath $RepositoryPath
+        Write-Host 'Looking up published application releases...'
         . "$RepositoryPath/Deployment/resolve-container-image.ps1"
         $target['containerImage'] = Resolve-ContainerImage -Path $RepositoryPath
         Assert-SetupTarget $target consumer
