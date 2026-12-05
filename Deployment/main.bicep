@@ -38,6 +38,9 @@ param spaClientId string
 @description('Only this Entra user object ID can access the API.')
 param allowedUserObjectId string
 
+@description('Base64-encoded existing custom-domain bindings for each Container App.')
+param customDomainBindings string = 'e30='
+
 @description('Optional custom subdomain.')
 param customDomainName string = ''
 
@@ -80,6 +83,7 @@ module application './resources.bicep' = {
     apiClientId: apiClientId
     spaClientId: spaClientId
     allowedUserObjectId: allowedUserObjectId
+    customDomainBindings: json(base64ToString(customDomainBindings))
     customDomainName: customDomainName
     maintainerTargets: setupPurpose == 'maintainer'
     releaseDomainName: releaseDomainName

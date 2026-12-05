@@ -24,6 +24,9 @@ param spaClientId string
 @description('Allowed user object ID.')
 param allowedUserObjectId string
 
+@description('Existing custom-domain bindings keyed by Container App name.')
+param customDomainBindings object = {}
+
 @description('Optional custom subdomain.')
 param customDomainName string = ''
 
@@ -203,6 +206,7 @@ resource containerApp 'Microsoft.App/containerApps@2025-07-01' = [for (target, i
         targetPort: 8080
         allowInsecure: false
         transport: 'auto'
+        customDomains: customDomainBindings[?'${target.prefix}-app'] ?? []
         traffic: [{ latestRevision: true, weight: 100 }]
       }
     }

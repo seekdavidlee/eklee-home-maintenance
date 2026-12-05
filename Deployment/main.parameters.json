@@ -13,6 +13,7 @@
     "apiClientId": { "value": "${API_CLIENT_ID}" },
     "spaClientId": { "value": "${SPA_CLIENT_ID}" },
     "allowedUserObjectId": { "value": "${ALLOWED_USER_OBJECT_ID}" },
+    "customDomainBindings": { "value": "${CUSTOM_DOMAIN_BINDINGS}" },
     "customDomainName": { "value": "${CUSTOM_DOMAIN_NAME}" },
     "releaseDomainName": { "value": "${CUSTOM_RELEASE_DOMAIN_NAME}" },
     "branchDomainName": { "value": "${CUSTOM_BRANCH_DOMAIN_NAME}" },

@@ -228,11 +228,14 @@ a process interruption can still leave a job marked `Running`.
 ## Custom Domain
 
 Custom subdomains use an Azure Container Apps managed certificate and CNAME
-validation. Setup does not create public DNS records. For a new binding, it
-displays the TXT and CNAME records after provisioning and waits for you to press
-Enter. Add the records at your DNS provider and allow time for public DNS
-propagation before continuing. An unattended run stops with the record values
-instead of waiting for input; rerun interactively to complete the binding.
+validation. Setup does not create public DNS records. After provisioning, it
+skips domain repair when the custom domain returns a healthy API response over
+HTTPS with a valid certificate. Otherwise, it checks the Azure binding and
+attempts to add a missing hostname. If that fails, check the Azure error and
+the displayed TXT and CNAME records, correct the issue, and press Enter to retry.
+Add missing records at your DNS provider and allow time for public DNS
+propagation. An unattended run stops with the record values instead of waiting
+for input. Rerun setup after correcting the issue.
 
 For an existing deployment, you can also get the values for the selected
 subscription and resource group:
@@ -267,9 +270,10 @@ azd env select <environment-name>
 ./Deployment/After-Provision.ps1
 ```
 
-Run this interactively to confirm DNS. It reuses the pending certificate and
+This reuses the pending certificate and
 completes hostname binding and Entra redirect registration without stopping the
-app or reprovisioning infrastructure. Do not delete an in-progress request or
+app or reprovisioning infrastructure. Run it interactively if hostname
+registration needs a retry. Do not delete an in-progress request or
 start overlapping setup runs to work around certificate issuance delays.
 Deployments interrupt service while the old SQLite writer stops.
 

@@ -112,10 +112,16 @@ Invoke-SetupGraph PATCH "https://graph.microsoft.com/v1.0/applications/$($spa.id
 $null = Invoke-SetupCommand azd @('env', 'set', 'API_CLIENT_ID', $api.appId)
 $null = Invoke-SetupCommand azd @('env', 'set', 'SPA_CLIENT_ID', $spa.appId)
 $null = Invoke-SetupCommand azd @('env', 'set', 'REVISION_SUFFIX', "r$([guid]::NewGuid().ToString('N').Substring(0, 20))")
+$apps = @()
+$appNames = @("$($target.prefix)-app")
+if ($target.purpose -eq 'maintainer') { $appNames += @("$($target.prefix)-release-app", "$($target.prefix)-branch-app") }
 if ($groupExists) {
     $apps = @(Invoke-AzureJson @('containerapp', 'list', '--resource-group', $target.resourceGroupName))
-    $appNames = @("$($target.prefix)-app")
-    if ($target.purpose -eq 'maintainer') { $appNames += @("$($target.prefix)-release-app", "$($target.prefix)-branch-app") }
+}
+$bindings = Get-SetupCustomDomainBindings -Apps $apps -AppNames $appNames
+$encodedBindings = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($bindings))
+$null = Invoke-SetupCommand azd @('env', 'set', 'CUSTOM_DOMAIN_BINDINGS', $encodedBindings)
+if ($groupExists) {
     foreach ($appName in $appNames) {
         $app = @($apps | Where-Object { $_.name -eq $appName })
         if ($app.Count -eq 1) {

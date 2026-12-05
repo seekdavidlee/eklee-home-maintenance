@@ -34,6 +34,65 @@ function ConvertTo-SetupCustomDomain {
     return $hostname
 }
 
+function Test-SetupCustomDomainHealth {
+    param([string]$Domain)
+    try {
+        $response = Invoke-WebRequest -Uri "https://$Domain/api/health" -TimeoutSec 5 -MaximumRedirection 0 -ErrorAction Stop
+        if ($response.StatusCode -ne 200) { return $false }
+        $health = $response.Content | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+        return $health['status'] -ceq 'healthy' -and $health['services']['sqlite'] -ceq 'healthy'
+    } catch {
+        return $false
+    }
+}
+
+function Get-SetupCustomDomainBindings {
+    param([object[]]$Apps, [string[]]$AppNames)
+    $bindings = @{}
+    foreach ($appName in $AppNames) {
+        $matches = @($Apps | Where-Object { $_.name -eq $appName })
+        if ($matches.Count -gt 1) { throw "Multiple Container Apps named '$appName' were returned." }
+        $domains = @()
+        if ($matches.Count -eq 1) {
+            foreach ($domain in @($matches[0].properties.configuration.ingress['customDomains'])) {
+                if ($null -eq $domain) { continue }
+                $binding = @{ name = $domain.name; bindingType = $domain.bindingType }
+                if ($domain['certificateId']) { $binding.certificateId = $domain.certificateId }
+                $domains += $binding
+            }
+        }
+        $bindings[$appName] = $domains
+    }
+    return $bindings | ConvertTo-Json -Depth 10 -Compress
+}
+
+function Confirm-SetupCustomDomainDns {
+    param([string]$Domain, [System.Collections.IDictionary]$App)
+    $verificationId = [string]$App.properties['customDomainVerificationId']
+    $fqdn = [string]$App.properties.configuration.ingress['fqdn']
+    if ([string]::IsNullOrWhiteSpace($verificationId) -or [string]::IsNullOrWhiteSpace($fqdn)) {
+        throw 'Azure did not return the DNS verification ID or Container App hostname.'
+    }
+    Write-Host "Azure could not add '$Domain'. Check the error above and verify these public DNS records:"
+    Write-Host "  TXT   asuid.$Domain  $verificationId"
+    Write-Host "  CNAME $Domain  $fqdn"
+    if ($env:CI -eq 'true' -or [Console]::IsInputRedirected) {
+        throw 'Hostname registration failed. Verify DNS and Azure permissions, then rerun setup interactively.'
+    }
+    $null = Read-Host 'After correcting the issue, press Enter to retry'
+}
+
+function Add-SetupCustomDomain {
+    param([string]$Domain, [string[]]$Arguments, [System.Collections.IDictionary]$App)
+    $addArguments = @('containerapp', 'hostname', 'add') + $Arguments + @('--hostname', $Domain, '--output', 'none')
+    try {
+        $null = Invoke-SetupCommand az $addArguments
+    } catch {
+        Confirm-SetupCustomDomainDns -Domain $Domain -App $App
+        $null = Invoke-SetupCommand az $addArguments
+    }
+}
+
 function Assert-SetupTarget {
     param([System.Collections.IDictionary]$Target, [string]$Purpose, [switch]$AllowMissingImage)
     foreach ($property in @('purpose', 'tenantId', 'subscriptionId', 'environmentName', 'location', 'prefix',
@@ -200,6 +259,18 @@ function Set-AzdEnvironment {
 function Stop-SetupRevisions {
     param([string]$ContainerAppName, [string]$ResourceGroupName, [string]$SubscriptionId)
     $arguments = @('--name', $ContainerAppName, '--resource-group', $ResourceGroupName, '--subscription', $SubscriptionId)
+    $deadline = (Get-Date).AddMinutes(5)
+    while ($true) {
+        $app = Invoke-AzureJson (@('containerapp', 'show') + $arguments)
+        $provisioningState = [string]$app.properties['provisioningState']
+        if ($provisioningState -in @('Succeeded', 'Failed', 'Canceled')) { break }
+        $remaining = ($deadline - (Get-Date)).TotalSeconds
+        if ($remaining -le 0) {
+            throw "Container app '$ContainerAppName' is still provisioning after waiting 5 minutes (state: '$provisioningState'). Rerun setup when it is ready; no revisions were stopped."
+        }
+        Write-Host "Waiting for '$ContainerAppName' provisioning state '$provisioningState' (up to $([math]::Ceiling($remaining)) seconds remaining)..."
+        Start-Sleep -Seconds ([math]::Min(10, $remaining))
+    }
     $revisions = @(Invoke-AzureJson (@('containerapp', 'revision', 'list') + $arguments))
     foreach ($revision in $revisions) {
         if ($revision.properties.active) {
@@ -207,19 +278,20 @@ function Stop-SetupRevisions {
                 '--resource-group', $ResourceGroupName, '--subscription', $SubscriptionId, '--output', 'none')
         }
     }
-    $deadline = (Get-Date).AddMinutes(5)
     while ($true) {
         $replicaCount = 0
         foreach ($revision in $revisions) {
             $replicas = @(Invoke-AzureJson (@('containerapp', 'replica', 'list', '--revision', $revision.name) + $arguments))
             $replicaCount += $replicas.Count
         }
-        if ($replicaCount -eq 0) { return }
+        $app = Invoke-AzureJson (@('containerapp', 'show') + $arguments)
+        $provisioningState = [string]$app.properties['provisioningState']
+        if ($replicaCount -eq 0 -and $provisioningState -in @('Succeeded', 'Failed', 'Canceled')) { return }
         $remaining = ($deadline - (Get-Date)).TotalSeconds
         if ($remaining -le 0) {
-            throw 'Old replicas are still shutting down after waiting 5 minutes. Rerun setup after they stop; no new revision was started.'
+            throw "Container app '$ContainerAppName' is not ready after waiting 5 minutes (replicas: $replicaCount; provisioning state: '$provisioningState'). Rerun setup when it is ready; no new revision was started."
         }
-        Write-Host "Waiting for $replicaCount old replica(s) to stop (up to $([math]::Ceiling($remaining)) seconds remaining)..."
+        Write-Host "Waiting for '$ContainerAppName' (old replicas: $replicaCount; provisioning state: '$provisioningState'; up to $([math]::Ceiling($remaining)) seconds remaining)..."
         Start-Sleep -Seconds ([math]::Min(10, $remaining))
     }
 }
