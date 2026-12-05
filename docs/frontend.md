@@ -107,7 +107,8 @@ development server or its proxy publicly.
 
 | Route | Behavior |
 |-------|----------|
-| `/` | Paginated activities with equipment names, next due dates, create/edit dialogs, and archive controls |
+| `/` | Upcoming maintenance dashboard with completion and history actions |
+| `/activities` | Paginated activities with equipment names, next due dates, create/edit dialogs, and archive controls |
 | `/activities/:id` | Next due date, completion logging, schedule and equipment editing, and archive controls |
 | `/equipment` | Paginated inventory with links to view and edit equipment |
 | `/equipment/new` | Add equipment |
@@ -121,15 +122,20 @@ Once approved, refresh enters the app without another sign-in. The Admin can
 revoke an approved user from **Users**; a revoked user can request access again.
 The configured Admin is not listed as an approval and cannot be revoked there.
 
-The create dialog opens automatically on the first successful load when no
-active activities are found. Every activity created or edited in the UI has a
-repeat interval and first due date.
+The dashboard lists active activities by next due date, soonest first. Activities
+with the same due date are ordered by identifier; unscheduled activities appear
+last, also ordered by identifier. The first 10 are shown initially, and **Show
+more** reveals five more at a time. When no active activities exist, the app
+opens Activities and its create dialog after a successful load. A failed load
+shows an error and retry action instead. Every activity created or edited in the
+UI has a repeat interval and first due date.
 
-To record completed work, open an active activity and select **Log completion**
-next to **Next due**. Confirm or change the completion date, optionally add notes,
-and select **Save entry**. The next due date updates based on the latest recorded
-completion. Until the first completion, the first due date is used. Maintenance
-history is available through the API, not the UI.
+To record completed work, select **Mark complete** on a dashboard tile, or use
+**Log completion** on an active activity. Confirm or change the completion date,
+optionally add notes, and select **Save entry**. The next due date updates based
+on the latest recorded completion. Until the first completion, the first due
+date is used. Dashboard tiles show the latest completion date when available.
+Select **View maintenance history** to open the activity's paginated history.
 
 When creating or editing an activity, leave **Equipment** set to **No equipment**,
 choose an existing item, or select **Add equipment**. Give the new item a name;
@@ -141,9 +147,11 @@ the previous selection. Save the activity to apply the link.
 
 Names are trimmed and limited to 200 characters, and descriptions to 2,000.
 Dates use native calendar inputs and `yyyy-MM-dd` strings without timezone
-conversion. Lists use server totals and ordering, page 1/page size 20 by default,
-and sizes 20/50/100. Successful writes refresh affected views. Reads are canceled
-on replacement or unmount, and stale results cannot overwrite newer state.
+conversion. The Activities and history lists use server totals and ordering,
+page 1/page size 20 by default, and sizes 20/50/100. The dashboard loads the
+activity catalog before sorting it and requests latest completion dates for
+visible tiles. Successful writes refresh affected views. Reads are canceled on
+replacement or unmount, and stale results cannot overwrite newer state.
 
 Forms retain values and safe field errors on recoverable failures. Pending
 writes disable duplicate submission and cancellation. Archive dialogs identify

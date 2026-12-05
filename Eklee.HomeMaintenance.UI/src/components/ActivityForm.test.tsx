@@ -97,7 +97,7 @@ describe('shared activity form', () => {
     const api = testApi();
     api.listEquipment.mockResolvedValue([{ id: 2, name: 'Existing furnace' }]);
     api.createEquipment.mockResolvedValue({ id: 5, name: 'Water heater' });
-    render(<TestProviders api={api}><AppRoutes /></TestProviders>);
+    render(<TestProviders api={api} path="/activities"><AppRoutes /></TestProviders>);
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Create activity' }));
     await screen.findByRole('option', { name: 'Existing furnace' });

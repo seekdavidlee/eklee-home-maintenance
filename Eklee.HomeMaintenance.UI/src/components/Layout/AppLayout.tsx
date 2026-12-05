@@ -1,5 +1,6 @@
 import { AppBar, Box, Button, Container, IconButton, Stack, Toolbar, Tooltip, Typography } from '@mui/material';
 import HomeOutlined from '@mui/icons-material/HomeOutlined';
+import ChecklistOutlined from '@mui/icons-material/ChecklistOutlined';
 import Logout from '@mui/icons-material/Logout';
 import BuildOutlined from '@mui/icons-material/BuildOutlined';
 import PeopleAltOutlined from '@mui/icons-material/PeopleAltOutlined';
@@ -18,8 +19,9 @@ export function AppLayout() {
         <Tooltip title="Sign out"><IconButton aria-label="Sign out" disabled={interacting} onClick={() => { void session.interact(true); }}><Logout /></IconButton></Tooltip>
       </Toolbar>
     </AppBar>
-    <Stack component="nav" aria-label="Main navigation" direction="row" spacing={1} sx={{ px: { xs: 2, sm: 3 }, py: 1, borderBottom: 1, borderColor: 'divider' }}>
-      <Button component={NavLink} to="/" end startIcon={<HomeOutlined />} sx={{ '&.active': { bgcolor: 'action.selected' } }}>Activities</Button>
+    <Stack component="nav" aria-label="Main navigation" direction="row" spacing={1} sx={{ px: { xs: 2, sm: 3 }, py: 1, borderBottom: 1, borderColor: 'divider', flexWrap: 'wrap' }}>
+      <Button component={NavLink} to="/" end startIcon={<HomeOutlined />} sx={{ '&.active': { bgcolor: 'action.selected' } }}>Dashboard</Button>
+      <Button component={NavLink} to="/activities" startIcon={<ChecklistOutlined />} sx={{ '&.active': { bgcolor: 'action.selected' } }}>Activities</Button>
       <Button component={NavLink} to="/equipment" startIcon={<BuildOutlined />} sx={{ '&.active': { bgcolor: 'action.selected' } }}>Equipment</Button>
       {access?.role === 'Admin' && <Button component={NavLink} to="/users" startIcon={<PeopleAltOutlined />} sx={{ '&.active': { bgcolor: 'action.selected' } }}>Users</Button>}
     </Stack>

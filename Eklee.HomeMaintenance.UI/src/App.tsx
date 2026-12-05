@@ -14,6 +14,7 @@ import { RuntimeContext } from './services/Runtime';
 import { AppLayout } from './components/Layout/AppLayout';
 import { NotFound } from './components/States';
 import { Activities } from './pages/Activities';
+import { Dashboard } from './pages/Dashboard';
 import { ActivityDetails } from './pages/ActivityDetails';
 import { EditEquipment, EquipmentList, NewEquipment } from './pages/Equipment';
 import { Users } from './pages/Users';
@@ -47,7 +48,8 @@ export function AppRoutes() {
   const access = useAccess();
   return <Routes>
     <Route element={<AppLayout />}>
-      <Route index element={<Activities />} />
+      <Route index element={<Dashboard />} />
+      <Route path="activities" element={<Activities />} />
       <Route path="activities/:id" element={<ActivityDetails />} />
       <Route path="equipment" element={<EquipmentList />} />
       <Route path="equipment/new" element={<NewEquipment />} />

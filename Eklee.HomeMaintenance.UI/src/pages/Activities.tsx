@@ -20,7 +20,7 @@ import { CompletionDialog } from '../components/EntryForm';
 import { Pagination } from '../components/Pagination';
 import { Empty, Failure, Loading } from '../components/States';
 
-function MaintenanceHistoryDialog({ activity, close }: { activity: Activity; close: () => void }) {
+export function MaintenanceHistoryDialog({ activity, close }: { activity: Activity; close: () => void }) {
   const open = usePrivateDialogOpen();
   const { api, revision } = useRuntime();
   const [query, setQuery] = useState({ activityId: activity.id, page: 1, pageSize: 20 });
@@ -64,7 +64,7 @@ export function Activities() {
   const initialLoadHandled = useRef(Boolean(restored));
   const closeEditor = () => {
     setEditing(null);
-    if (restored) void navigate('/', { replace: true, state: null });
+    if (restored) void navigate('/activities', { replace: true, state: null });
   };
   const resource = useResource(`activities:${JSON.stringify(query)}:${revision}`, async signal => {
     const result = await api.listActivities(query, signal);
