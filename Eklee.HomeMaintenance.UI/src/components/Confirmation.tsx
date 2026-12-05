@@ -2,7 +2,7 @@ import { Button, Dialog, DialogActions, DialogContent, DialogContentText, Dialog
 import type { ReactNode } from 'react';
 import { useMutation } from '../services/useMutation';
 import { Failure } from './States';
-import { useSession } from '../auth/context';
+import { usePrivateDialogOpen } from '../auth/accessContext';
 
 export function Confirmation({ title, children, label, icon, write, done, close }: {
   title: string;
@@ -14,8 +14,8 @@ export function Confirmation({ title, children, label, icon, write, done, close 
   close: () => void;
 }) {
   const mutation = useMutation();
-  const { status } = useSession();
-  return <Dialog open={status === 'ready'} keepMounted fullWidth maxWidth="sm" onClose={() => { if (!mutation.pending) close(); }} aria-labelledby="confirmation-title" aria-describedby="confirmation-description">
+  const open = usePrivateDialogOpen();
+  return <Dialog open={open} keepMounted fullWidth maxWidth="sm" onClose={() => { if (!mutation.pending) close(); }} aria-labelledby="confirmation-title" aria-describedby="confirmation-description">
     <DialogTitle id="confirmation-title">{title}</DialogTitle>
     <DialogContent>
       <DialogContentText id="confirmation-description">{children}</DialogContentText>

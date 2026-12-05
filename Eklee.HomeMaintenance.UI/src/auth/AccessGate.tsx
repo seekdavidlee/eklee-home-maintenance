@@ -6,7 +6,7 @@ import Logout from '@mui/icons-material/Logout';
 import type { Api } from '../services/api';
 import type { AccessStatus } from '../types';
 import { useSession } from './context';
-import { AccessContext } from './accessContext';
+import { AccessContext, AccessVisibilityContext } from './accessContext';
 
 export function AccessGate({ api, children }: { api: Api; children: ReactNode }) {
   const { session, status, interacting } = useSession();
@@ -47,9 +47,12 @@ export function AccessGate({ api, children }: { api: Api; children: ReactNode })
   }
 
   const canEnter = access?.role === 'Admin' || access?.role === 'Member';
+  const visible = verified && status === 'ready';
   return <>
-    {canEnter && <Box hidden={!verified || status !== 'ready'} inert={!verified || status !== 'ready'}>
-      <AccessContext.Provider value={access}>{children}</AccessContext.Provider>
+    {canEnter && <Box hidden={!visible} inert={!visible}>
+      <AccessVisibilityContext.Provider value={visible}>
+        <AccessContext.Provider value={access}>{children}</AccessContext.Provider>
+      </AccessVisibilityContext.Provider>
     </Box>}
     {(!canEnter || !verified) && <Box component="main" sx={{ width: '100%', maxWidth: 760, mx: 'auto', p: { xs: 2, sm: 3 } }}>
     <Stack spacing={2} sx={{ alignItems: 'flex-start' }}>

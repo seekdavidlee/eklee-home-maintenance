@@ -367,13 +367,15 @@ function Set-MaintainerIdentity {
 function Set-RunnerE2eEnvironment {
     param([string]$Repository)
     $uri = "repos/$Repository/environments/runner-e2e"
+    $allowed = @('main', 'release/*', 'feature/*', 'fix/*', 'doc/*', 'refactor/*')
+    $patterns = $allowed -join ', '
     $existing = Invoke-SetupCommand gh @('api', "repos/$Repository/environments", '--paginate',
         '--jq', '.environments[] | select(.name == "runner-e2e")')
     $environment = if ($existing) { ($existing -join "`n") | ConvertFrom-Json -AsHashtable }
     if (-not $environment -or -not $environment['deployment_branch_policy'] -or
         -not $environment['deployment_branch_policy']['custom_branch_policies']) {
         if ($environment -and @($environment['protection_rules'] | Where-Object { $_ -and $_['type'] -ne 'branch_policy' }).Count) {
-            throw 'Set runner-e2e to selected branches (main and release/*) in GitHub before rerunning setup, so its existing protection rules are preserved.'
+            throw "Set runner-e2e to selected branches ($patterns) in GitHub before rerunning setup, so its existing protection rules are preserved."
         }
         $null = Invoke-SetupCommand gh @('api', '--method', 'PUT', $uri, '--silent',
             '--field', 'deployment_branch_policy[protected_branches]=false',
@@ -381,10 +383,9 @@ function Set-RunnerE2eEnvironment {
     }
     $policies = @((Invoke-SetupCommand gh @('api', "$uri/deployment-branch-policies", '--paginate',
         '--jq', '.branch_policies[] | [.type, .name] | @tsv')) | Where-Object { $_ })
-    $allowed = @('main', 'release/*')
     $expected = @($allowed | ForEach-Object { "branch`t$_" })
     if (@($policies | Where-Object { $_ -cnotin $expected }).Count) {
-        throw 'GitHub runner-e2e has unexpected deployment policies. Allow only the main and release/* branch patterns before rerunning setup.'
+        throw "GitHub runner-e2e has unexpected deployment policies. Allow only these branch patterns before rerunning setup: $patterns."
     }
     foreach ($branch in $allowed) {
         if ("branch`t$branch" -cnotin $policies) {

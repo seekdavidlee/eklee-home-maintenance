@@ -260,6 +260,7 @@ $e2eClientPrincipal = [guid]::NewGuid().ToString()
 $e2eApiPrincipal = [guid]::NewGuid().ToString()
 $e2eRole = @{ id = [guid]::NewGuid().ToString(); value = 'E2E.Tester'; isEnabled = $true; allowedMemberTypes = @('Application') }
 $e2eSubject = 'repo:example@123/home@456:environment:runner-e2e'
+$e2eBranches = @('main', 'release/*', 'feature/*', 'fix/*', 'doc/*', 'refactor/*')
 
 function Invoke-SetupCommand {
     param([string]$Command, [string[]]$Arguments)
@@ -277,7 +278,8 @@ function Invoke-SetupCommand {
         'repos/example/home/environments/runner-e2e/deployment-branch-policies' {
             if ($script:scenario -in @('fresh', 'unrestricted')) { return }
             if ($script:scenario -eq 'unexpected-policy') { return "tag`tmain" }
-            return "branch`tmain", "branch`trelease/*"
+            if ($script:scenario -eq 'legacy-policy') { return "branch`tmain", "branch`trelease/*" }
+            return $e2eBranches | ForEach-Object { "branch`t$_" }
         }
         { $_ -in @('--method', 'set') } { return }
     }
@@ -334,7 +336,7 @@ function Invoke-SetupGraph {
     if ($script:scenario -eq 'grant-denied' -and $Uri.EndsWith('/appRoleAssignedTo')) { throw 'Entra consent denied' }
 }
 
-foreach ($scenario in @('fresh', 'existing', 'unrestricted', 'unexpected-policy', 'foreign', 'wrong-tenant', 'grant-denied')) {
+foreach ($scenario in @('fresh', 'existing', 'legacy-policy', 'unrestricted', 'unexpected-policy', 'foreign', 'wrong-tenant', 'grant-denied')) {
     $azureCalls = [System.Collections.Generic.List[object]]::new()
     $githubCalls = [System.Collections.Generic.List[object]]::new()
     $graphCalls = [System.Collections.Generic.List[object]]::new()
@@ -363,11 +365,19 @@ foreach ($scenario in @('fresh', 'existing', 'unrestricted', 'unexpected-policy'
             }
         }
     }
+    $branchWrites = @($githubCalls | Where-Object { $_[2] -eq 'POST' })
+    $expectedBranches = @(switch ($scenario) {
+        { $_ -in @('fresh', 'unrestricted') } { $e2eBranches }
+        'legacy-policy' { $e2eBranches | Where-Object { $_ -notin @('main', 'release/*') } }
+    })
+    $actualBranches = @($branchWrites | ForEach-Object {
+        if ('type=branch' -cnotin $_) { throw 'E2E setup attempted to add a non-branch policy.' }
+        ($_ | Where-Object { $_ -clike 'name=*' }).Substring(5)
+    })
+    if ((($actualBranches | Sort-Object) -join ',') -cne (($expectedBranches | Sort-Object) -join ',')) {
+        throw "Unexpected E2E branch policy writes for ${scenario}: $actualBranches"
+    }
     if ($scenario -in @('fresh', 'unrestricted')) {
-        $branchWrites = @($githubCalls | Where-Object { $_[2] -eq 'POST' })
-        if ($branchWrites.Count -ne 2 -or 'name=main' -notin $branchWrites[0] -or 'name=release/*' -notin $branchWrites[1]) {
-            throw 'E2E setup did not restrict the environment to main and release branches.'
-        }
         if ($graphCalls.Count -ne 4 -or $graphCalls[0].body.subject -ne $e2eSubject -or
             $graphCalls[1].body.api.requestedAccessTokenVersion -ne 2 -or $graphCalls[1].body.appRoles[0].value -ne 'E2E.Tester' -or
             -not $graphCalls[2].body.appRoleAssignmentRequired -or

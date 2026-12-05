@@ -326,13 +326,17 @@ Sign in to `az` as a user in the maintainer tenant who can create app registrati
 and grant application permissions. Sign in to `gh` with repository admin access.
 Setup creates or reuses the E2E API and CI client, grants the `E2E.Tester` app role,
 and configures GitHub OIDC and the four `E2E_*` environment variables. It restricts
-`runner-e2e` to `main` and `release/*`; protect those branches with GitHub branch rules.
-If an existing environment has conflicting rules, setup stops rather than replacing
-them. Use `-WhatIf` to preview without making changes.
+`runner-e2e` to `main`, `release/*`, `feature/*`, `fix/*`, `doc/*`, and
+`refactor/*`. Use GitHub branch rules to limit writes to trusted contributors:
+workflow code on these branches can use the dedicated `E2E.Tester` identity,
+which has no Azure resource permissions. Setup adds missing patterns, including
+when upgrading the previous `main` and `release/*` policy. It stops on unexpected
+branch or tag rules rather than replacing them. Use `-WhatIf` to preview changes.
 
-The suite runs automatically on pushes to `main` and `release/*` and must pass
-before publishing the runtime image for those branches. Pull requests and other
-pushes do not get E2E credentials.
+The suite runs automatically on pushes to allowed branches and must pass before
+the workflow publishes the runtime image or deploys. Pull requests skip this
+suite. Pushes outside the allowed patterns cannot use the `runner-e2e`
+environment and cannot publish or deploy through this workflow.
 
 The E2E image is built as `runner-e2e` and is never published. The Playwright
 runner attaches the access token only to requests to the loopback API, while

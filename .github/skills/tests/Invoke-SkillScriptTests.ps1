@@ -49,6 +49,7 @@ function New-TestPullRequest {
     return @{
         number = 61; state = 'open'; html_url = 'https://github.com/owner/repo/pull/61'
         title = $SkillTestState.PrTitle; body = $SkillTestState.PrBody
+        milestone = $SkillTestState.PrMilestone
         head = @{ ref = 'feature/60'; sha = $SkillTestState.Head; repo = @{ full_name = 'owner/repo' } }
         base = @{ ref = 'release/1.2.0'; repo = @{ full_name = 'owner/repo' } }
     }
@@ -165,11 +166,23 @@ function gh {
                 $SkillTestState.Pending = $SkillTestState.AcceptRequest
                 return ''
             }
+            if ($args[1] -eq 'create') {
+                $Milestone = $SkillTestState.ResolutionIssues[60].milestone
+                Assert-Equal $args[[array]::IndexOf($args, '--milestone') + 1] $Milestone.title 'PR creation passes milestone title'
+                $SkillTestState.PrMilestone = $Milestone
+            }
             return 'https://github.com/owner/repo/pull/61'
         }
         'api' {
             $Endpoint = $args[-1]
             if ($SkillTestState.ApiFailure) { $global:LASTEXITCODE = 1; return 'API denied' }
+            if ($args[1] -eq '--method' -and $args[2] -eq 'PATCH' -and $args[3] -eq 'repos/owner/repo/issues/61') {
+                $Milestone = $SkillTestState.ResolutionIssues[60].milestone
+                Assert-Equal $args[-1] "milestone=$($Milestone.number)" 'PR reuse passes milestone number'
+                $SkillTestState.PrMilestone = $Milestone
+                $SkillTestState.GhWrites++
+                return '{}'
+            }
             if ($args[1] -eq 'graphql') {
                 Assert-Equal ($args -contains '--paginate' -and $args -contains '--slurp') $true 'paginated closing links'
                 Assert-Equal ($Endpoint -match 'closingIssuesReferences\(first: 100, after: \$endCursor\)') $true 'structured closing-link query'
@@ -554,8 +567,13 @@ if ($MyInvocation.InvocationName -ne '.') {
         Assert-Equal ((& $SnapshotScript -RepoRoot $Fixture).Snapshot.Fingerprint -ne $Snapshot.Fingerprint) $true 'changed content invalidates review'
         Set-Content -LiteralPath (Join-Path $Fixture 'LICENSE') -Value 'fixture' -NoNewline
         $SkillTestState.Head = ('a' * 40)
+        $PrMilestone = @{ title = '1.2.0'; number = 12 }
+        $SkillTestState.ResolutionIssues = @{ 60 = @{ number = 60; milestone = $null } }
         $PrArguments = @{ Action = 'Create'; Base = 'release/1.2.0'; Title = 'Example'; BodyFile = (Join-Path $Fixture 'LICENSE'); ReviewedFingerprint = $Snapshot.Fingerprint; RepoRoot = $Fixture }
-        Assert-Equal (& $PrScript @PrArguments -WhatIf).Status 'Preview' 'PR creation preview'
+        Assert-Throws { & $PrScript @PrArguments -WhatIf } '*No matching PR milestone*'
+        $SkillTestState.ResolutionIssues[60].milestone = $PrMilestone
+        $PrPreview = & $PrScript @PrArguments -WhatIf
+        Assert-Equal $PrPreview.Status 'Preview' 'PR creation preview'
         Assert-Equal $SkillTestState.GhWrites 0 'PR preview has no write'
         $SkillTestState.CommitMessage = 'feat: no reference'
         Assert-Throws { & $PrScript @PrArguments -WhatIf } '*Commit*standalone*Refs #60*'
@@ -572,6 +590,9 @@ if ($MyInvocation.InvocationName -ne '.') {
         $SkillTestState.Published = $SkillTestState.Head
         $Existing = New-TestPullRequest
         $SkillTestState.SourcePrs = @($Existing)
+        Assert-Equal (& $PrScript @PrArguments -WhatIf).Status 'Preview' 'reuse without milestone previews assignment'
+        Assert-Equal $SkillTestState.GhWrites 0 'reuse preview has no write'
+        Assert-Equal (& $PrScript @PrArguments -Confirm:$false).Status 'Reused' 'reuse assigns and verifies missing milestone'
         Assert-Equal (& $PrScript @PrArguments -WhatIf).Status 'Reused' 'exact PR reuse'
         $SkillTestState.PrBody = 'stale description'
         Assert-Throws { & $PrScript @PrArguments -WhatIf } '*title/body differ*'
@@ -584,6 +605,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         $SkillTestState.SourcePrs = @((New-TestPullRequest), (New-TestPullRequest))
         Assert-Equal (& $PrScript @PrArguments -WhatIf).Status 'PullRequestSelectionRequired' 'multiple PRs'
         $SkillTestState.SourcePrs = @()
+        $SkillTestState.PrMilestone = $null
         Assert-Equal (& $PrScript @PrArguments -Confirm:$false).Status 'Created' 'mocked PR creation'
 
         if ($Scope -ne 'CommitReference') {

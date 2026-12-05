@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { vi } from 'vitest';
 import type { Session } from '../auth/session';
 import { SessionContext } from '../auth/context';
+import { AccessVisibilityContext } from '../auth/accessContext';
 import { RuntimeContext } from '../services/Runtime';
 import type { Api } from '../services/api';
 import { ActivityLookup } from '../services/activityLookup';
@@ -46,7 +47,9 @@ export function TestProviders({ api, path = '/', children }: { api: Api; path?: 
   });
   return <ThemeProvider theme={theme}><SessionContext.Provider value={session}>
     <RuntimeContext.Provider value={{ api, lookup, revision, changed: (activities = false) => { if (activities) lookup.invalidate(); setRevision(value => value + 1); } }}>
-      <MemoryRouter initialEntries={[path]}>{children}</MemoryRouter>
+      <AccessVisibilityContext.Provider value={true}>
+        <MemoryRouter initialEntries={[path]}>{children}</MemoryRouter>
+      </AccessVisibilityContext.Provider>
     </RuntimeContext.Provider>
   </SessionContext.Provider></ThemeProvider>;
 }
