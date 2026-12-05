@@ -8,7 +8,9 @@ user-invocable: true
 ## Goal
 
 Prepare a release branch and matching milestone using
-[New-Release.ps1](scripts/New-Release.ps1).
+[New-Release.ps1](scripts/New-Release.ps1). The script commits the release
+version to the frontend package and lockfile before pushing the branch. npm
+must be installed; package lifecycle scripts are not run.
 
 ## Inputs
 
@@ -28,8 +30,8 @@ $Preview = & ./.github/skills/create-release/scripts/New-Release.ps1 @Arguments 
 ```
 
 Show the resolved version, branch, milestone, target commit, and planned
-mutations. An explicit request to create the release authorizes the live run
-without an additional approval round:
+mutations, including the version commit. An explicit request to create the
+release authorizes the live run without an additional approval round:
 
 ```powershell
 $Arguments.Version = $Preview.Version
