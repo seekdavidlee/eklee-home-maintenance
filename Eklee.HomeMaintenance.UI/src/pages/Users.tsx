@@ -35,7 +35,7 @@ export function Users() {
   }
 
   return <Stack spacing={2.5}>
-    <Typography variant="h1">Users</Typography>
+    <Typography variant="h2">Users</Typography>
     <Tabs value={status} onChange={(_event, value: RequestStatus) => { setStatus(value); setQuery(previous => ({ ...previous, page: 1 })); }} aria-label="Access request status">
       <Tab value="Pending" label="Pending" /><Tab value="Approved" label="Approved" /><Tab value="Declined" label="Declined" />
     </Tabs>

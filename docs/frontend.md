@@ -113,7 +113,7 @@ development server or its proxy publicly.
 | `/equipment` | Paginated inventory with links to view and edit equipment |
 | `/equipment/new` | Add equipment |
 | `/equipment/:id` | View and edit saved equipment |
-| `/users` | Admin-only review of pending, approved, and declined access requests |
+| `/settings/users` | Admin-only review of pending, approved, and declined access requests (`/users` redirects here) |
 | `/settings/jobs` | Admin-only execution history and manual runs when email reminders are enabled |
 | `/settings/smtp` | Admin-only SMTP configuration when email reminders are enabled |
 
@@ -121,11 +121,12 @@ An unapproved user can select **Request access** and then **Refresh status**.
 Pending and declined users cannot access maintenance records. A declined user
 cannot submit again; the Admin can approve the original request from **Declined**.
 Once approved, refresh enters the app without another sign-in. The Admin can
-revoke an approved user from **Users**; a revoked user can request access again.
+revoke an approved user from **Settings** > **Users**; a revoked user can request access again.
 The configured Admin is not listed as an approval and cannot be revoked there.
 
-For an opted-in deployment, open **Settings** as the Admin. It opens **Jobs**
-by default. **Trigger now** runs the same handlers as the scheduler and refreshes
+The Admin can open **Settings** even when reminders are disabled. It opens
+**Users** by default, or **Jobs** when reminders are enabled. **Trigger now**
+runs the same handlers as the scheduler and refreshes
 history, including skipped and failed executions. Select **SMTP settings** to
 configure SMTP or replace its secret. Add up to five recipient email addresses
 individually, and remove addresses using the delete button. **SMTP server port** defaults to `587` and accepts whole

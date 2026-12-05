@@ -11,27 +11,47 @@ describe('application routes', () => {
   it('only exposes Users navigation and route to the Admin', async () => {
     const api = testApi();
     api.getAccess.mockResolvedValue({ role: 'Member', status: 'Approved' });
-    render(<TestProviders api={api} path="/users"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
+    render(<TestProviders api={api} path="/settings/users"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
     expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeVisible();
     expect(screen.queryByRole('link', { name: 'Users' })).not.toBeInTheDocument();
     expect(api.listAccessRequests).not.toHaveBeenCalled();
   });
-  it('shows the Users route and navigation to the Admin', async () => {
+  it('redirects the old Users route to the Settings section for the Admin', async () => {
     const api = testApi();
     render(<TestProviders api={api} path="/users"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
     expect(await screen.findByRole('heading', { name: 'Users' })).toBeVisible();
-    expect(screen.getByRole('link', { name: 'Users' })).toBeVisible();
+    expect(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('link', { name: 'Users', current: 'page' })).toHaveAttribute('href', '/settings/users');
+    expect(within(screen.getByRole('navigation', { name: 'Main navigation' })).queryByRole('link', { name: 'Users' })).not.toBeInTheDocument();
     expect(api.listAccessRequests).toHaveBeenCalled();
   });
-  it.each([['Member', true], ['Admin', false]] as const)('hides Settings from %s when access or feature is missing', async (role, enabled) => {
+  it.each([['Member', true], ['Admin', false]] as const)('restricts reminder settings for %s when access or feature is missing', async (role, enabled) => {
     const api = testApi();
     api.getAccess.mockResolvedValue({ role, status: role === 'Member' ? 'Approved' : null });
     api.getReminderStatus.mockResolvedValue({ enabled, smtpConfigured: false });
     render(<TestProviders api={api} path="/settings/smtp"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
     expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeVisible();
-    expect(screen.queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument();
+    if (role === 'Member') expect(screen.queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument();
+    else expect(screen.getByRole('link', { name: 'Settings' })).toBeVisible();
     expect(api.listJobs).not.toHaveBeenCalled();
     expect(api.getSmtp).not.toHaveBeenCalled();
+  });
+  it('opens Users in Settings when reminders are disabled', async () => {
+    const api = testApi();
+    api.getReminderStatus.mockResolvedValue({ enabled: false, smtpConfigured: false });
+    render(<TestProviders api={api} path="/settings"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
+    expect(await screen.findByRole('heading', { name: 'Users' })).toBeVisible();
+    const sections = within(screen.getByRole('navigation', { name: 'Settings sections' }));
+    expect(sections.getByRole('link', { name: 'Users', current: 'page' })).toBeVisible();
+    expect(sections.queryByRole('link', { name: 'Jobs' })).not.toBeInTheDocument();
+    expect(sections.queryByRole('link', { name: 'SMTP settings' })).not.toBeInTheDocument();
+    expect(api.listAccessRequests).toHaveBeenCalled();
+  });
+  it('keeps Users accessible when reminder status fails', async () => {
+    const api = testApi();
+    api.getReminderStatus.mockRejectedValue(new ApiError(503, 'Unavailable'));
+    render(<TestProviders api={api} path="/settings/users"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
+    expect(await screen.findByRole('heading', { name: 'Users' })).toBeVisible();
+    expect(api.listAccessRequests).toHaveBeenCalled();
   });
   it('refreshes Jobs history after a manual run and never prefills the SMTP secret', async () => {
     const api = testApi();
@@ -53,6 +73,11 @@ describe('application routes', () => {
     await user.click(screen.getByRole('button', { name: 'Trigger now' }));
     expect(await screen.findByRole('cell', { name: 'Skipped' })).toBeVisible();
     expect(api.triggerJobs).toHaveBeenCalledTimes(1);
+    await user.click(sections.getByRole('link', { name: 'Users' }));
+    expect(await screen.findByRole('heading', { name: 'Users' })).toBeVisible();
+    expect(sections.getByRole('link', { name: 'Users', current: 'page' })).toBeVisible();
+    await user.click(sections.getByRole('link', { name: 'Jobs' }));
+    expect(await screen.findByRole('cell', { name: 'Skipped' })).toBeVisible();
     await user.click(sections.getByRole('link', { name: 'SMTP settings' }));
     expect(sections.getByRole('link', { name: 'SMTP settings', current: 'page' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Trigger now' })).not.toBeInTheDocument();

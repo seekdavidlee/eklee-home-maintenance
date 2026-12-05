@@ -1,14 +1,16 @@
 import { Box, List, ListItemButton, ListItemIcon, ListItemText, Stack, Typography } from '@mui/material';
 import MailOutlined from '@mui/icons-material/MailOutlined';
 import ScheduleOutlined from '@mui/icons-material/ScheduleOutlined';
+import PeopleAltOutlined from '@mui/icons-material/PeopleAltOutlined';
 import { NavLink, Outlet } from 'react-router-dom';
 
-const sections = [
+const reminderSections = [
   { path: 'jobs', label: 'Jobs', icon: ScheduleOutlined },
   { path: 'smtp', label: 'SMTP settings', icon: MailOutlined },
 ];
 
-export function Settings() {
+export function Settings({ showReminders }: { showReminders: boolean }) {
+  const sections = [{ path: 'users', label: 'Users', icon: PeopleAltOutlined }, ...(showReminders ? reminderSections : [])];
   return <Stack spacing={2}>
     <Typography variant="h1">Settings</Typography>
     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: '180px minmax(0, 1fr)' }, gap: { xs: 2, sm: 3 } }}>

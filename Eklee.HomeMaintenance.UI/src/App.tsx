@@ -53,22 +53,23 @@ export function AppRoutes() {
   const feature = useResource(`reminder-status:${revision}`, api.getReminderStatus, true);
   const admin = access?.role === 'Admin';
   const jobsEnabled = !feature.error && feature.data?.enabled === true;
-  const settings = !admin ? <NotFound /> : feature.error ? <Failure error={feature.error} retry={feature.retry} /> : jobsEnabled
-    ? <Settings /> : feature.loading ? <Loading label="Loading settings" /> : <NotFound />;
+  const reminderSettings = (content: React.ReactNode) => feature.error ? <Failure error={feature.error} retry={feature.retry} /> : jobsEnabled
+    ? content : feature.loading ? <Loading label="Loading settings" /> : <NotFound />;
   return <Routes>
-    <Route element={<AppLayout showSettings={admin && jobsEnabled} />}>
+    <Route element={<AppLayout showSettings={admin} />}>
       <Route index element={<Dashboard />} />
       <Route path="activities" element={<Activities />} />
       <Route path="activities/:id" element={<ActivityDetails showReminders={jobsEnabled && feature.data?.smtpConfigured === true} />} />
       <Route path="equipment" element={<EquipmentList />} />
       <Route path="equipment/new" element={<NewEquipment />} />
       <Route path="equipment/:id" element={<EditEquipment />} />
-      <Route path="users" element={access?.role === 'Admin' ? <Users /> : <NotFound />} />
+      <Route path="users" element={<Navigate to="/settings/users" replace />} />
       <Route path="jobs" element={<Navigate to="/settings/jobs" replace />} />
-      <Route path="settings" element={settings}>
-        <Route index element={<Navigate to="jobs" replace />} />
-        <Route path="jobs" element={<Jobs />} />
-        <Route path="smtp" element={<SmtpSettingsPanel />} />
+      <Route path="settings" element={admin ? <Settings showReminders={jobsEnabled} /> : <NotFound />}>
+        <Route index element={feature.loading ? <Loading label="Loading settings" /> : <Navigate to={jobsEnabled ? 'jobs' : 'users'} replace />} />
+        <Route path="users" element={<Users />} />
+        <Route path="jobs" element={reminderSettings(<Jobs />)} />
+        <Route path="smtp" element={reminderSettings(<SmtpSettingsPanel />)} />
       </Route>
       <Route path="*" element={<NotFound />} />
     </Route>
