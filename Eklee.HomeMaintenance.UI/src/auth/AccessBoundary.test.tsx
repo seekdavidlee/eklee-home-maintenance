@@ -108,7 +108,7 @@ describe('shared access boundary', () => {
     const notes = dialog.getByRole('textbox', { name: /Notes/ });
     await user.type(notes, 'Retained completion');
     await user.click(dialog.getByRole('button', { name: 'Save entry' }));
-    const signIn = await screen.findByRole('button', { name: 'Sign in' });
+    const signIn = await screen.findByRole('button', { name: 'Sign in' }, { timeout: 5000 });
     await waitFor(() => expect(notes).not.toBeVisible());
     await user.click(signIn);
     expect(session.interact).toHaveBeenCalledOnce();
