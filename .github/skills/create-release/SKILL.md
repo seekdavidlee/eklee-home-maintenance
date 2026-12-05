@@ -18,11 +18,16 @@ must be installed; package lifecycle scripts are not run.
 * `RepoRoot`: optional checkout path.
 * `Force`: explicit opt-in to include all current uncommitted changes in an
   automatic release commit. Confirm that scope with the user before using it.
+* `ReuseMilestone`: explicit opt-in to reuse one existing matching milestone.
+  Confirm its name, state, and URL with the user before using it. Reuse leaves
+  its state and issue associations unchanged, including if it is closed.
 
 ## Invocation And Approval
 
 Run from the repository root. Preview first, including `-Force` only when
-approved:
+approved. If the preview reports an existing milestone, show its name, state,
+and URL and ask the user to approve reuse. Only after approval, add
+`$Arguments.ReuseMilestone = $true` and rerun the preview:
 
 ```powershell
 $Arguments = @{ Version = 'minor' }
@@ -30,7 +35,8 @@ $Preview = & ./.github/skills/create-release/scripts/New-Release.ps1 @Arguments 
 ```
 
 Show the resolved version, branch, milestone, target commit, and planned
-mutations, including the version commit. An explicit request to create the
+mutations, including whether the milestone is created or reused and the version
+commit. An explicit request to create the
 release authorizes the live run without an additional approval round:
 
 ```powershell

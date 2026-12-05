@@ -18,8 +18,9 @@
     The preflight requires local main to be reachable from origin/main, a clean
     working tree unless -Force is supplied, npm, and a local main checkout whenever
     -Force is used. It also requires no matching local or remote release branch,
-    no matching GitHub milestone, and an authenticated GitHub CLI account with
-    repository write access. A live run creates the milestone and release
+    no matching GitHub milestone unless -ReuseMilestone is supplied, and an
+    authenticated GitHub CLI account with repository write access. A live run
+    creates or reuses the milestone and creates the release
     branch, commits the version, pushes the branch, and checks out the new release branch. It does
     not create tags or clean up state after a later mutation fails.
 
@@ -35,6 +36,10 @@
     on local main and include them in the release branch. All other preflight
     safeguards still apply.
 
+.PARAMETER ReuseMilestone
+    Allows reuse of one existing matching milestone without modifying it. Its
+    current state and issue associations are preserved.
+
 .PARAMETER RepoRoot
     The repository root. Defaults to the repository root inferred from this
     script's location.
@@ -42,7 +47,7 @@
 .OUTPUTS
     PSCustomObject containing the resolved version, previous version, release
     branch, milestone state, target commit, mutation states, local-change
-    handling, and the WhatIf and Force flags.
+    handling, and the WhatIf, Force, and ReuseMilestone flags.
 
 .NOTES
     -WhatIf performs all read-only preflight checks and reports planned
@@ -67,6 +72,9 @@ param(
 
     [Parameter()]
     [switch]$Force,
+
+    [Parameter()]
+    [switch]$ReuseMilestone,
 
     [Parameter()]
     [ValidateNotNullOrEmpty()]
@@ -514,6 +522,9 @@ function Invoke-ReleasePreparation {
         [Parameter()]
         [switch]$Force,
 
+        [Parameter()]
+        [switch]$ReuseMilestone,
+
         [Parameter(Mandatory = $true)]
         [ValidateNotNullOrEmpty()]
         [string]$RepoRoot
@@ -592,9 +603,13 @@ function Invoke-ReleasePreparation {
         Assert-GitHubRepositoryWriteAccess -Repository $repository
 
         $matchingMilestones = @(Get-GitHubMilestones -Repository $repository | Where-Object { $_.title -ceq $releaseVersion })
-        if ($matchingMilestones.Count -gt 0) {
+        if ($matchingMilestones.Count -gt 1) {
+            throw "Multiple GitHub milestones match '$releaseVersion'. Resolve the ambiguity before preparing this release."
+        }
+        if ($matchingMilestones.Count -eq 1 -and -not $ReuseMilestone) {
             $milestoneStates = ($matchingMilestones | ForEach-Object { $_.state }) -join ', '
-            throw "GitHub milestone '$releaseVersion' already exists ($milestoneStates). Resolve the existing milestone before preparing this release. No release branch was created or pushed."
+            $milestoneUrl = $matchingMilestones[0].html_url
+            throw "GitHub milestone '$releaseVersion' already exists ($milestoneStates): $milestoneUrl. Approve reuse and specify -ReuseMilestone to proceed. No release branch was created or pushed."
         }
 
         $milestoneCreated = $false
@@ -727,6 +742,7 @@ function Invoke-ReleasePreparation {
             MilestoneState = $milestoneState
             MilestoneExists = ($matchingMilestones.Count -gt 0) -or $milestoneCreated
             MilestoneCreated = $milestoneCreated
+            MilestoneReused = ($matchingMilestones.Count -eq 1)
             TargetCommit = $targetCommit
             BranchCreated = $branchCreated
             LocalChangesDetected = $localChangesDetected
@@ -737,6 +753,7 @@ function Invoke-ReleasePreparation {
             BranchCheckedOut = $branchCheckedOut
             WhatIf = [bool]$WhatIfPreference
             Force = [bool]$Force
+            ReuseMilestone = [bool]$ReuseMilestone
         }
     }
     finally {
@@ -750,7 +767,7 @@ function Invoke-ReleasePreparation {
 
 if ($MyInvocation.InvocationName -ne '.') {
     try {
-        Invoke-ReleasePreparation -Version $Version -Force:$Force -RepoRoot $RepoRoot -WhatIf:$WhatIfPreference
+        Invoke-ReleasePreparation -Version $Version -Force:$Force -ReuseMilestone:$ReuseMilestone -RepoRoot $RepoRoot -WhatIf:$WhatIfPreference
     }
     catch {
         Write-Error -ErrorAction Continue "Release preparation failed: $($_.Exception.Message)"
