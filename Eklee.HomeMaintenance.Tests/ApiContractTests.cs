@@ -230,8 +230,8 @@ public sealed class ApiContractTests
         using var client = factory.CreateClient();
         await using var connection = await factory.Storage.OpenAsync();
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT COUNT(*) FROM SchemaMigrations;";
-        Assert.Equal(2, Convert.ToInt32(await command.ExecuteScalarAsync()));
+        command.CommandText = "SELECT MAX(Version) FROM SchemaMigrations;";
+        Assert.Equal("20261205000000", await command.ExecuteScalarAsync());
     }
 
     [Fact]
@@ -259,7 +259,7 @@ public sealed class ApiContractTests
     }
 
     [Fact]
-    public async Task DevelopmentOpenApiContainsAccessAndMaintenanceOperations()
+    public async Task DevelopmentOpenApiContainsAccessMaintenanceAndJobsOperations()
     {
         using var factory = new ApiFactory();
         using var client = factory.CreateClient();
@@ -267,12 +267,18 @@ public sealed class ApiContractTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var methods = new[] { "get", "post", "put", "delete" };
-        var count = json.RootElement.GetProperty("paths").EnumerateObject()
+        var paths = json.RootElement.GetProperty("paths");
+        var count = paths.EnumerateObject()
             .Sum(path => path.Value.EnumerateObject().Count(operation => methods.Contains(operation.Name)));
-        Assert.Equal(21, count);
-        Assert.True(json.RootElement.GetProperty("paths").TryGetProperty("/api/access/requests/{id}/approve", out _));
-        Assert.True(json.RootElement.GetProperty("paths").TryGetProperty("/api/access/requests/{id}/decline", out _));
-        Assert.True(json.RootElement.GetProperty("paths").TryGetProperty("/api/access/requests/{id}/revoke", out _));
+        Assert.Equal(32, count);
+        Assert.True(paths.TryGetProperty("/api/access/requests/{id}/approve", out _));
+        Assert.True(paths.TryGetProperty("/api/access/requests/{id}/decline", out _));
+        Assert.True(paths.TryGetProperty("/api/access/requests/{id}/revoke", out _));
+        Assert.True(paths.TryGetProperty("/api/activities/{activityId}/reminders/{id}", out _));
+        Assert.True(paths.TryGetProperty("/api/reminders/smtp", out _));
+        Assert.True(paths.TryGetProperty("/api/jobs/executions", out _));
+        Assert.True(paths.TryGetProperty("/api/jobs/trigger", out _));
+        Assert.True(paths.TryGetProperty("/api/jobs/scheduled", out _));
     }
 
     [Fact]

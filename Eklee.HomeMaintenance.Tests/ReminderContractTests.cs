@@ -1,0 +1,109 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using Eklee.HomeMaintenance.Models;
+using Eklee.HomeMaintenance.Services;
+
+namespace Eklee.HomeMaintenance.Tests;
+
+public sealed class ReminderContractTests
+{
+    private const string SmtpPath = "/api/reminders/smtp";
+    private static readonly SmtpSettingsRequest Smtp = new("smtp-user", "send@example.test", "receive@example.test", "test-only-secret");
+    private static readonly ActivityReminderRequest Reminder = new(0, 9, "America/New_York");
+
+    [Fact]
+    public async Task FeatureIsDisabledByDefaultAndSmtpIsAdminOnly()
+    {
+        using var disabled = new ApiFactory();
+        using var disabledAdmin = disabled.AuthorizedClient();
+        Assert.Equal(new ReminderFeatureStatus(false, false), await disabledAdmin.GetFromJsonAsync<ReminderFeatureStatus>("/api/reminders/status"));
+        Assert.Equal(HttpStatusCode.NotFound, (await disabledAdmin.PutAsJsonAsync(SmtpPath, Smtp)).StatusCode);
+
+        using var factory = EnabledFactory();
+        using var anonymous = factory.CreateClient();
+        var memberId = Guid.NewGuid().ToString();
+        using var member = factory.AuthorizedClient(factory.Token([new("tid", ApiFactory.Tenant), new("oid", memberId), new("scp", ApiFactory.Scope)]));
+        using var admin = factory.AuthorizedClient();
+        await member.PostAsync("/api/access/requests", null);
+        var request = Assert.Single((await admin.GetFromJsonAsync<PagedResult<AccessRequest>>("/api/access/requests"))!.Items);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/access/requests/{request.Id}/approve", null)).StatusCode);
+        Assert.Equal(new ReminderFeatureStatus(true, false), await member.GetFromJsonAsync<ReminderFeatureStatus>("/api/reminders/status"));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(SmtpPath)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync(SmtpPath)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await member.PutAsJsonAsync(SmtpPath, Smtp)).StatusCode);
+    }
+
+    [Fact]
+    public async Task SmtpUpdatesOmitTheSecretAndAllowRotation()
+    {
+        using var factory = EnabledFactory();
+        using var client = factory.AuthorizedClient();
+        Assert.Equal(HttpStatusCode.NoContent, (await client.GetAsync(SmtpPath)).StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await client.PutAsJsonAsync(SmtpPath, Smtp with { Secret = null })).StatusCode);
+        var configured = await client.PutAsJsonAsync(SmtpPath, Smtp);
+        Assert.Equal(HttpStatusCode.OK, configured.StatusCode);
+        Assert.DoesNotContain("secret", await configured.Content.ReadAsStringAsync(), StringComparison.OrdinalIgnoreCase);
+        var saved = await ReadCiphertextAsync(factory);
+        Assert.DoesNotContain(Smtp.Secret!, System.Text.Encoding.UTF8.GetString(saved));
+        Assert.Equal(new ReminderFeatureStatus(true, true), await client.GetFromJsonAsync<ReminderFeatureStatus>("/api/reminders/status"));
+
+        var edit = await client.PutAsJsonAsync(SmtpPath, Smtp with { Recipient = "new@example.test", Secret = null });
+        Assert.Equal(HttpStatusCode.OK, edit.StatusCode);
+        var preserved = await ReadCiphertextAsync(factory);
+        Assert.Equal<byte>(saved, preserved);
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync(SmtpPath,
+            Smtp with { Recipient = "new@example.test", Secret = "replacement-test-value" })).StatusCode);
+        var replacement = await ReadCiphertextAsync(factory);
+        Assert.False(Enumerable.SequenceEqual(saved, replacement));
+        var read = await client.GetStringAsync(SmtpPath);
+        Assert.Contains("new@example.test", read);
+        Assert.DoesNotContain("secret", read, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("replacement-test-value", read);
+    }
+
+    [Fact]
+    public async Task RemindersRequireSmtpAndSupportAtMostFivePerActivity()
+    {
+        using var factory = EnabledFactory();
+        using var client = factory.AuthorizedClient();
+        var activity = await factory.Storage.Activities.CreateAsync(new("Test activity", null));
+        var path = $"/api/activities/{activity.Id}/reminders";
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(path, Reminder)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync(SmtpPath, Smtp)).StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await client.PostAsJsonAsync(path, Reminder with { LocalHour = 24 })).StatusCode);
+        for (var index = 0; index < 5; index++)
+        {
+            Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync(path, Reminder with { DaysBefore = index })).StatusCode);
+        }
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await client.PostAsJsonAsync(path, Reminder)).StatusCode);
+        var reminders = (await client.GetFromJsonAsync<ActivityReminder[]>(path))!;
+        Assert.Equal(5, reminders.Length);
+        var editPath = $"{path}/{reminders[0].Id}";
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync(editPath, Reminder with { LocalHour = 17 })).StatusCode);
+        Assert.Equal(17, (await client.GetFromJsonAsync<ActivityReminder>(editPath))!.LocalHour);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync(editPath)).StatusCode);
+        Assert.Equal(4, (await client.GetFromJsonAsync<ActivityReminder[]>(path))!.Length);
+
+        await using var connection = await factory.Storage.OpenAsync();
+        using var corrupt = SqliteDatabase.Command(connection, null, "UPDATE ReminderSmtp SET ProtectedSecret = X'00';");
+        await corrupt.ExecuteNonQueryAsync();
+        Assert.Equal(new ReminderFeatureStatus(true, false), await client.GetFromJsonAsync<ReminderFeatureStatus>("/api/reminders/status"));
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PutAsJsonAsync($"{path}/{reminders[1].Id}", Reminder)).StatusCode);
+        Assert.Equal(4, (await client.GetFromJsonAsync<ActivityReminder[]>(path))!.Length);
+    }
+
+    private static ApiFactory EnabledFactory() => new(overrides: new()
+    {
+        ["EmailReminders:Enabled"] = "true",
+        ["EmailReminders:EncryptionKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+    });
+
+    private static async Task<byte[]> ReadCiphertextAsync(ApiFactory factory)
+    {
+        await using var connection = await factory.Storage.OpenAsync();
+        using var command = SqliteDatabase.Command(connection, null, "SELECT ProtectedSecret FROM ReminderSmtp;");
+        return Assert.IsType<byte[]>(await command.ExecuteScalarAsync());
+    }
+}

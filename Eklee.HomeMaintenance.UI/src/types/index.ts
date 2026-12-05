@@ -1,3 +1,17 @@
+export type ReminderFeatureStatus = { enabled: boolean; smtpConfigured: boolean };
+export type SmtpSettings = { username: string; sender: string; recipient: string };
+export type SmtpSettingsRequest = SmtpSettings & { secret?: string };
+export type ActivityReminderRequest = { daysBefore: number; localHour: number; timeZone: string };
+export type ActivityReminder = ActivityReminderRequest & { id: number };
+export type JobExecution = {
+  id: number;
+  name: string;
+  trigger: 'Manual' | 'Scheduled';
+  startedAt: string;
+  finishedAt: string | null;
+  status: 'Running' | 'Succeeded' | 'Failed' | 'Skipped';
+  outcome: string | null;
+};
 export interface Activity {
   id: number;
   name: string;

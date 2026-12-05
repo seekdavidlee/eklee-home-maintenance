@@ -9,11 +9,14 @@
     without provisioning infrastructure or changing Entra registrations.
 .PARAMETER ProfilePath
     Consumer target catalog stored under the current user's home directory.
+.PARAMETER EnableEmailReminders
+    Provision hourly reminder dispatch without requesting SMTP credentials.
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [ValidateNotNullOrEmpty()]
-    [string]$ProfilePath = (Join-Path $HOME '.eklee-home-maintenance/setup.json')
+    [string]$ProfilePath = (Join-Path $HOME '.eklee-home-maintenance/setup.json'),
+    [switch]$EnableEmailReminders
 )
 
 $ErrorActionPreference = 'Stop'
@@ -269,13 +272,16 @@ function Invoke-VersionOnlyUpdate {
 
 function Invoke-ConsumerSetup {
     [CmdletBinding(SupportsShouldProcess)]
-    param([string]$Path, [string]$RepositoryPath)
+    param([string]$Path, [string]$RepositoryPath, [switch]$EnableEmailReminders)
     $mode = Read-SetupMode
     if ($mode -eq 'Quit') { Write-Host 'Cancelled.'; return }
     foreach ($command in @('az', 'azd', 'git')) { Get-Command $command -ErrorAction Stop | Out-Null }
     Push-Location $RepositoryPath
     try {
-        if ($mode -eq 'VersionOnly') { Invoke-VersionOnlyUpdate -RepositoryPath $RepositoryPath -WhatIf:$WhatIfPreference; return }
+        if ($mode -eq 'VersionOnly') {
+            if ($EnableEmailReminders) { throw 'EnableEmailReminders requires full setup.' }
+            Invoke-VersionOnlyUpdate -RepositoryPath $RepositoryPath -WhatIf:$WhatIfPreference; return
+        }
         $targets = @(Get-TargetCatalog -Path $Path)
         if ($targets.Count -eq 0) {
             Write-Host 'No targets found. Add your tenant and subscription targets.'
@@ -306,6 +312,8 @@ function Invoke-ConsumerSetup {
         Save-TargetCatalog -Path $Path -Targets $targets
         if (-not (Confirm-TargetDeployment $target)) { Write-Host 'Cancelled.'; return }
         if ($PSCmdlet.ShouldProcess($target.environmentName, 'Run azd up')) {
+            $flag = if ($EnableEmailReminders) { 'true' } else { 'false' }
+            $null = Invoke-SetupCommand azd @('env', 'set', 'ENABLE_EMAIL_REMINDERS', $flag)
             Invoke-ConsumerPreProvision -RepositoryPath $RepositoryPath
             & azd up
             if ($LASTEXITCODE -ne 0) { throw "azd failed (exit $LASTEXITCODE). Setup stopped." }
@@ -316,6 +324,6 @@ function Invoke-ConsumerSetup {
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
-    try { Invoke-ConsumerSetup -Path $ProfilePath -RepositoryPath $PSScriptRoot -WhatIf:$WhatIfPreference }
+    try { Invoke-ConsumerSetup -Path $ProfilePath -RepositoryPath $PSScriptRoot -EnableEmailReminders:$EnableEmailReminders -WhatIf:$WhatIfPreference }
     catch { Write-Error "Setup failed: $($_.Exception.Message)"; exit 1 }
 }

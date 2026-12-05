@@ -26,10 +26,11 @@ FROM backend-source AS backend-e2e
 RUN dotnet publish Eklee.HomeMaintenance/Eklee.HomeMaintenance.csproj -c Release --no-restore -p:DefineConstants=RUNNER_E2E -o /out
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-alpine AS runtime-base
-RUN apk add --no-cache nginx jq sqlite util-linux bash
+RUN apk add --no-cache nginx jq sqlite util-linux bash curl tzdata
 WORKDIR /app
 COPY Deployment/nginx.conf /etc/nginx/nginx.conf
 COPY Deployment/container-entrypoint.sh /app/container-entrypoint.sh
+COPY Deployment/invoke-scheduled-jobs.sh /app/invoke-scheduled-jobs.sh
 RUN chmod +x /app/container-entrypoint.sh && mkdir /srv/www && chown app:app /srv/www
 ENV ASPNETCORE_URLS=http://127.0.0.1:8081 ASPNETCORE_ENVIRONMENT=Production
 USER app

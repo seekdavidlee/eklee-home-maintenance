@@ -1,0 +1,154 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Net.Mail;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using Eklee.HomeMaintenance.Models;
+using Eklee.HomeMaintenance.Services;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Eklee.HomeMaintenance.Tests;
+
+public sealed class JobsContractTests
+{
+    private const string Scheduled = "/api/jobs/scheduled";
+    private const string Manual = "/api/jobs/trigger";
+    private const string History = "/api/jobs/executions";
+    private const string Scheduler = "78399be3-5c64-4604-9b53-e029506275a6";
+
+    [Fact]
+    public async Task SchedulerAndAdminUseSeparatePoliciesAndShareSkippedHistory()
+    {
+        var mailer = new RecordingMailer();
+        using var factory = Factory(mailer, new Clock());
+        using var admin = factory.AuthorizedClient();
+        using var scheduler = factory.AuthorizedClient(factory.Token(SchedulerClaims()));
+        using var invalid = factory.AuthorizedClient(factory.Token(SchedulerClaims("Other.Role")));
+        using var delegatedScheduler = factory.AuthorizedClient(factory.Token([.. SchedulerClaims(), new("scp", ApiFactory.Scope)]));
+        using var anonymous = factory.CreateClient();
+        using var member = factory.AuthorizedClient(factory.Token([new("tid", ApiFactory.Tenant),
+            new("oid", Guid.NewGuid().ToString()), new("scp", ApiFactory.Scope)]));
+        await member.PostAsync("/api/access/requests", null);
+        var request = Assert.Single((await admin.GetFromJsonAsync<PagedResult<AccessRequest>>("/api/access/requests"))!.Items);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/access/requests/{request.Id}/approve", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PostAsync(Scheduled, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await admin.PostAsync(Scheduled, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await invalid.PostAsync(Scheduled, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await delegatedScheduler.PostAsync(Scheduled, null)).StatusCode);
+        foreach (var denied in new[] { scheduler, member })
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, (await denied.GetAsync(History)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await denied.PostAsync(Manual, null)).StatusCode);
+        }
+        Assert.Equal(HttpStatusCode.Forbidden, (await scheduler.GetAsync("/api/activities")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await scheduler.GetAsync("/api/reminders/smtp")).StatusCode);
+        Assert.Equal("Scheduled", (await RunAsync(scheduler, Scheduled)).Trigger);
+        Assert.Equal("Manual", (await RunAsync(admin, Manual)).Trigger);
+        var page = (await admin.GetFromJsonAsync<PagedResult<JobExecution>>(History + "?pageSize=1"))!;
+        Assert.Equal(2, page.TotalCount);
+        Assert.Equal("Manual", Assert.Single(page.Items).Trigger);
+        Assert.Equal("Skipped", Assert.Single(page.Items).Status);
+        Assert.Empty(mailer.Bodies);
+    }
+
+    [Fact]
+    public async Task OverlappingTriggersClaimOneDeliveryAndEscapeActivityName()
+    {
+        var mailer = new RecordingMailer { Pause = true };
+        using var factory = Factory(mailer, new Clock());
+        using var admin = factory.AuthorizedClient();
+        using var scheduler = factory.AuthorizedClient(factory.Token(SchedulerClaims()));
+        await ConfigureDueReminderAsync(factory, admin);
+        var started = RunAsync(admin, Manual);
+        try
+        {
+            await mailer.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal("Skipped", (await RunAsync(scheduler, Scheduled)).Status);
+        }
+        finally
+        {
+            mailer.Release.TrySetResult();
+        }
+        Assert.Equal("Succeeded", (await started).Status);
+        var html = Assert.Single(mailer.Bodies);
+        Assert.Contains("&lt;inspect&gt;", html);
+        Assert.Contains("2026-12-05", html);
+        Assert.Equal("Skipped", (await RunAsync(admin, Manual)).Status);
+    }
+
+    [Fact]
+    public async Task TransientRejectionsRetryInTheNextHourAndHistoryIsSanitized()
+    {
+        var clock = new Clock();
+        var mailer = new RecordingMailer { Error = new SmtpException(SmtpStatusCode.MailboxBusy, "private provider response") };
+        using var factory = Factory(mailer, clock);
+        using var client = factory.AuthorizedClient();
+        await ConfigureDueReminderAsync(factory, client);
+        Assert.Equal("Failed", (await RunAsync(client, Manual)).Status);
+        Assert.DoesNotContain("private provider response", await client.GetStringAsync(History));
+        Assert.Equal("Skipped", (await RunAsync(client, Manual)).Status);
+        mailer.Error = null;
+        clock.Now = clock.Now.AddHours(1);
+        Assert.Equal("Succeeded", (await RunAsync(client, Manual)).Status);
+        Assert.Equal(2, mailer.Bodies.Count);
+    }
+
+    private static Claim[] SchedulerClaims(string role = "Jobs.Invoke") =>
+        [new("tid", ApiFactory.Tenant), new("oid", Scheduler), new("roles", role)];
+
+    private static ApiFactory Factory(RecordingMailer mailer, Clock clock) => new(customize: services =>
+    {
+        services.AddSingleton<IReminderMailer>(mailer);
+        services.AddSingleton<TimeProvider>(clock);
+    }, overrides: new()
+    {
+        ["EmailReminders:Enabled"] = "true",
+        ["EmailReminders:EncryptionKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
+        ["EmailReminders:SchedulerObjectId"] = Scheduler
+    });
+
+    private static async Task ConfigureDueReminderAsync(ApiFactory factory, HttpClient admin)
+    {
+        var activity = await factory.Storage.Activities.CreateAsync(new("<inspect>", null, new(1, "months", "2026-12-05")));
+        Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync("/api/reminders/smtp",
+            new SmtpSettingsRequest("smtp-user", "send@example.test", "receive@example.test", "fake-password"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await admin.PostAsJsonAsync($"/api/activities/{activity.Id}/reminders",
+            new ActivityReminderRequest(0, 9, "America/New_York"))).StatusCode);
+    }
+
+    private static async Task<JobExecution> RunAsync(HttpClient client, string path)
+    {
+        using var response = await client.PostAsync(path, null);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return Assert.Single((await response.Content.ReadFromJsonAsync<JobExecution[]>())!);
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 12, 5, 14, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class RecordingMailer : IReminderMailer
+    {
+        public List<string> Bodies { get; } = [];
+        public bool Pause { get; init; }
+        public SmtpException? Error { get; set; }
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task SendAsync(string username, string secret, string sender, string recipient, string html, CancellationToken cancellationToken)
+        {
+            Bodies.Add(html);
+            Entered.TrySetResult();
+            if (Pause)
+            {
+                await Release.Task.WaitAsync(cancellationToken);
+            }
+            if (Error is not null)
+            {
+                throw Error;
+            }
+        }
+    }
+}

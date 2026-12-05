@@ -38,6 +38,9 @@ param spaClientId string
 @description('Only this Entra user object ID can access the API.')
 param allowedUserObjectId string
 
+@description('Base64-encoded existing custom-domain bindings for each Container App.')
+param customDomainBindings string = 'e30='
+
 @description('Optional custom subdomain.')
 param customDomainName string = ''
 
@@ -46,6 +49,18 @@ param releaseDomainName string = ''
 
 @description('Branch custom subdomain for maintainer setup.')
 param branchDomainName string = ''
+
+@description('Enable hourly email reminder dispatch for a consumer environment.')
+param emailReminders string = 'false'
+
+@description('Existing Key Vault used to retain the SMTP encryption key.')
+param reminderVaultName string = ''
+
+@description('Existing release Key Vault used to retain its SMTP encryption key.')
+param releaseReminderVaultName string = ''
+
+@description('Existing branch Key Vault used to retain its SMTP encryption key.')
+param branchReminderVaultName string = ''
 
 resource resourceGroup 'Microsoft.Resources/resourceGroups@2025-04-01' = {
   name: resourceGroupName
@@ -68,10 +83,15 @@ module application './resources.bicep' = {
     apiClientId: apiClientId
     spaClientId: spaClientId
     allowedUserObjectId: allowedUserObjectId
+    customDomainBindings: json(base64ToString(customDomainBindings))
     customDomainName: customDomainName
     maintainerTargets: setupPurpose == 'maintainer'
     releaseDomainName: releaseDomainName
     branchDomainName: branchDomainName
+    emailReminders: setupPurpose == 'maintainer' || emailReminders == 'true'
+    reminderVaultName: reminderVaultName
+    releaseReminderVaultName: releaseReminderVaultName
+    branchReminderVaultName: branchReminderVaultName
   }
 }
 
@@ -82,3 +102,9 @@ output RELEASE_CONTAINER_APP_NAME string = application.outputs.releaseContainerA
 output RELEASE_APP_URL string = application.outputs.releaseAppUrl
 output BRANCH_CONTAINER_APP_NAME string = application.outputs.branchContainerAppName
 output BRANCH_APP_URL string = application.outputs.branchAppUrl
+output REMINDER_SCHEDULER_OBJECT_ID string = application.outputs.schedulerObjectId
+output REMINDER_JOB_NAME string = application.outputs.reminderJobName
+output RELEASE_REMINDER_SCHEDULER_OBJECT_ID string = application.outputs.releaseSchedulerObjectId
+output BRANCH_REMINDER_SCHEDULER_OBJECT_ID string = application.outputs.branchSchedulerObjectId
+output RELEASE_REMINDER_JOB_NAME string = application.outputs.releaseReminderJobName
+output BRANCH_REMINDER_JOB_NAME string = application.outputs.branchReminderJobName

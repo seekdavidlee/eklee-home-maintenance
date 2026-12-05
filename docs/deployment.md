@@ -13,10 +13,9 @@ maintainer environment. Full setup uses [azure.yaml](../azure.yaml) and `azd up`
 consumer version-only updates skip infrastructure provisioning.
 The consumer entry point is `Setup.ps1`, not `Setip.ps1`.
 
-Unlike the reference, every environment has one Container App and its own file
-share. There are no Key Vault resources, test-role bypasses,
-three-target deployments, or hosted E2E provisioning. The configured object ID
-remains the sole app Admin, and other users require approval.
+Consumer environments have one Container App and its own file share. The
+default consumer setup needs no Key Vault or scheduled jobs. The configured
+object ID remains the sole app Admin, and other users require approval.
 
 ## Prerequisites
 
@@ -135,14 +134,108 @@ Use a new resource group; setup refuses groups without matching ownership tags.
 Do not change an existing environment's tenant, resource group, prefix, or
 registration name to repurpose it.
 
+## Email Reminders
+
+Run full consumer setup with the opt-in flag and select an image that includes
+email reminders. Setup never asks for an SMTP username or secret.
+
+```powershell
+./Setup.ps1 -EnableEmailReminders
+```
+
+Opt-in creates an hourly Azure Container Apps Job (`0 * * * *` in UTC), a
+scheduler managed identity, and a separate API identity with read access to the
+SMTP encryption key in a dedicated Key Vault. Setup also adds the application-only
+`Jobs.Invoke` role to the API registration and assigns it to the scheduler only.
+The person running setup needs permission to manage the API registration, grant
+application role assignments in Microsoft Entra, manage the Azure resources, and
+list and set secrets in the dedicated vault. Managed identity role changes can
+take time to propagate. Do not manually replace the vault key if you need to
+retain access to stored SMTP credentials. Back up and recover the database and
+its corresponding vault key together.
+
+Omit the flag for a new deployment with no reminder resources. On an existing
+consumer environment, full setup without the flag removes the scheduler and
+disables the API and UI feature. It preserves the database, Key Vault, and
+identities for re-enabling. A version-only update leaves the selected mode and
+scheduler image unchanged; use full setup to change either.
+
+Full [maintainer setup](../Deployment/Setup-Maintainer.ps1) enables reminders by
+default for main/dev, release, and branch. Each app has its own hourly job,
+scheduler identity, encryption vault, and SMTP settings. Each job calls only
+its matching app. Rerun full maintainer setup with an image that includes the
+scheduler launcher to add these resources to an existing environment. The
+`-E2eOnly` mode and image-only CI updates do not provision or update schedulers.
+
+### Configure SMTP
+
+Use [Azure Communication Services SMTP](https://learn.microsoft.com/azure/communication-services/quickstarts/email/send-email-smtp/smtp-authentication).
+Set up an email communication resource with a verified sender and an SMTP
+username backed by an application credential. Keep this credential separate
+from the maintenance API and scheduler identities. The app connects only to
+`smtp.azurecomm.net:587` and requires STARTTLS. The provider resource is not
+created by setup. The deployed app must be able to reach that host on TCP 587.
+
+Sign in as the maintenance Admin. Open **Jobs**, enter the provider SMTP username,
+sender, recipient, and secret, then save. The configured recipient gets all
+reminders, independent of who created the activity. To rotate the secret, create
+a replacement with the provider, save it from **Jobs**, confirm delivery, and
+then revoke the old provider credential. Leaving the secret blank preserves it.
+
+### Deployment Smoke Check
+
+Use an approved test environment and a published image that contains this feature.
+
+For maintainer setup, run `./Deployment/Test-ReminderDeployment.ps1` to verify
+all three app-to-job mappings. After the jobs run, add `-RequireSchedulerSuccess`
+and check the **Jobs** page on each app. Before SMTP is configured, each page
+should show its own scheduled execution skipped with `SMTP is not configured.`.
+
+For consumer setup:
+
+1. Run full setup without the flag. Run `./Deployment/Test-ReminderDeployment.ps1`
+  and verify there is no Jobs link for the Admin.
+2. Run full setup with the flag on a fresh test database. Before configuring SMTP,
+  wait for the next hourly run, then run
+  `./Deployment/Test-ReminderDeployment.ps1 -RequireSchedulerSuccess`.
+  Check **Jobs** for a `Scheduled` execution with `Skipped` and the outcome
+  `SMTP is not configured.`. Check that **Trigger now** records a `Manual` skip.
+3. Save provider credentials and a test recipient on **Jobs**. Create a scheduled
+  activity with a due date today in the chosen zone. Save an offset-`0` reminder
+  for the current local hour and select **Trigger now**. Verify that a single HTML
+  email arrives. Rerun during the same hour to check for no duplicate delivery.
+4. Save a non-secret setting with the secret field blank. Then rotate the provider
+  secret and verify with a separate due reminder. The UI must not prefill the secret;
+  API responses and Jobs history must not contain it.
+
+### Delivery Troubleshooting
+
+Start with **Jobs**. An SMTP configuration skip means that saved credentials
+are missing or cannot be decrypted. A delivery failure means the API attempted
+delivery. Check the provider credential, verified sender, and outbound TCP 587.
+API logs contain a reminder identifier and safe SMTP status code when available,
+not provider messages, credentials, addresses, or email content.
+
+Delivery is best effort, not exactly once. SQLite claims each reminder and due
+date before sending, including when manual and scheduled triggers overlap. An
+explicit temporary SMTP rejection is eligible for one attempt per hour over the
+next two hours. A timeout, connection loss, or API restart after claiming may
+leave delivery uncertain, so the API does not automatically resend in those
+cases. If the API does not run during the initial send hour, it does not replay
+that missed send. The dispatcher cancels runs after three and a half minutes;
+a process interruption can still leave a job marked `Running`.
+
 ## Custom Domain
 
 Custom subdomains use an Azure Container Apps managed certificate and CNAME
-validation. Setup does not create public DNS records. For a new binding, it
-displays the TXT and CNAME records after provisioning and waits for you to press
-Enter. Add the records at your DNS provider and allow time for public DNS
-propagation before continuing. An unattended run stops with the record values
-instead of waiting for input; rerun interactively to complete the binding.
+validation. Setup does not create public DNS records. After provisioning, it
+skips domain repair when the custom domain returns a healthy API response over
+HTTPS with a valid certificate. Otherwise, it checks the Azure binding and
+attempts to add a missing hostname. If that fails, check the Azure error and
+the displayed TXT and CNAME records, correct the issue, and press Enter to retry.
+Add missing records at your DNS provider and allow time for public DNS
+propagation. An unattended run stops with the record values instead of waiting
+for input. Rerun setup after correcting the issue.
 
 For an existing deployment, you can also get the values for the selected
 subscription and resource group:
@@ -177,9 +270,10 @@ azd env select <environment-name>
 ./Deployment/After-Provision.ps1
 ```
 
-Run this interactively to confirm DNS. It reuses the pending certificate and
+This reuses the pending certificate and
 completes hostname binding and Entra redirect registration without stopping the
-app or reprovisioning infrastructure. Do not delete an in-progress request or
+app or reprovisioning infrastructure. Run it interactively if hostname
+registration needs a retry. Do not delete an in-progress request or
 start overlapping setup runs to work around certificate issuance delays.
 Deployments interrupt service while the old SQLite writer stops.
 
