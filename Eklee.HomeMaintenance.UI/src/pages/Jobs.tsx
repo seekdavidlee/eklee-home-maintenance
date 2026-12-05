@@ -72,8 +72,10 @@ function SmtpForm({ saved }: { saved: SmtpSettings | null }) {
   const [secret, setSecret] = useState('');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<'saved' | 'failed' | null>(null);
+  const tooManyRecipients = settings.recipient.split(',').length > 5;
 
   async function save() {
+    if (tooManyRecipients) return;
     setBusy(true);
     setStatus(null);
     try {
@@ -95,7 +97,9 @@ function SmtpForm({ saved }: { saved: SmtpSettings | null }) {
     {status === 'failed' && <Alert severity="error">SMTP settings could not be saved.</Alert>}
     <TextField required label="SMTP username" autoComplete="off" value={settings.username} disabled={busy} onChange={event => setSettings({ ...settings, username: event.target.value })} />
     <TextField required type="email" label="Sender email" value={settings.sender} disabled={busy} onChange={event => setSettings({ ...settings, sender: event.target.value })} />
-    <TextField required type="email" label="Recipient email" value={settings.recipient} disabled={busy} onChange={event => setSettings({ ...settings, recipient: event.target.value })} />
+    <TextField required type="email" label="Recipient emails" slotProps={{ htmlInput: { multiple: true } }}
+      helperText={tooManyRecipients ? 'Enter no more than five email addresses.' : 'Up to five addresses, separated by commas.'}
+      error={tooManyRecipients} value={settings.recipient} disabled={busy} onChange={event => setSettings({ ...settings, recipient: event.target.value })} />
     <TextField required={!configured} type="password" label={configured ? 'Replacement secret (optional)' : 'SMTP secret'} autoComplete="new-password" value={secret} disabled={busy} onChange={event => setSecret(event.target.value)} />
     <Button type="submit" startIcon={<SaveOutlined />} variant="outlined" loading={busy} sx={{ alignSelf: 'flex-start' }}>Save SMTP settings</Button>
   </Stack>;

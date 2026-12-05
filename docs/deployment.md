@@ -177,8 +177,8 @@ from the maintenance API and scheduler identities. The app connects only to
 created by setup. The deployed app must be able to reach that host on TCP 587.
 
 Sign in as the maintenance Admin. Open **Settings > SMTP settings**, enter the
-provider SMTP username, sender, recipient, and secret, then save. The configured
-recipient gets all reminders, independent of who created the activity. To rotate
+provider SMTP username, sender, up to five comma-separated recipients, and secret,
+then save. All configured recipients get reminders, independent of who created the activity. To rotate
 the secret, create a replacement with the provider, save it from **SMTP settings**,
 confirm delivery, and then revoke the old provider credential. Leaving the secret
 blank preserves it.

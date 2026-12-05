@@ -71,6 +71,24 @@ describe('application routes', () => {
     render(<TestProviders api={api} path="/jobs"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
     expect(await screen.findByRole('link', { name: 'Jobs', current: 'page' })).toHaveAttribute('href', '/settings/jobs');
   });
+  it('accepts up to five SMTP recipients and blocks a sixth', async () => {
+    const api = testApi();
+    const user = userEvent.setup();
+    const smtp = { username: 'operator', sender: 'sender@example.test', recipient: 'one@example.test' };
+    api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
+    api.getSmtp.mockResolvedValue(smtp);
+    api.saveSmtp.mockResolvedValue(smtp);
+    render(<TestProviders api={api} path="/settings/smtp"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
+    const recipients = await screen.findByLabelText(/Recipient emails/);
+    const five = 'one@example.test, two@example.test, three@example.test, four@example.test, five@example.test';
+    fireEvent.change(recipients, { target: { value: `${five}, six@example.test` } });
+    expect(screen.getByText('Enter no more than five email addresses.')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Save SMTP settings' }));
+    expect(api.saveSmtp).not.toHaveBeenCalled();
+    fireEvent.change(recipients, { target: { value: five } });
+    await user.click(screen.getByRole('button', { name: 'Save SMTP settings' }));
+    expect(api.saveSmtp).toHaveBeenCalledWith({ ...smtp, recipient: five.replaceAll(', ', ',') });
+  });
   it.each([false, true])('gates reminder controls on SMTP readiness (%s)', async smtpConfigured => {
     const api = testApi();
     const user = userEvent.setup();

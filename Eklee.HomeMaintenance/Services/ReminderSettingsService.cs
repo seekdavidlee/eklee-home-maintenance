@@ -39,17 +39,20 @@ public sealed class ReminderSettingsService(SqliteDatabase database, IConfigurat
     {
         RequireEnabled();
         var username = request.Username?.Trim();
+        var recipients = request.Recipient?.Split(',', StringSplitOptions.TrimEntries);
         if (string.IsNullOrEmpty(username) || username.Length > 256 || username.Any(char.IsControl)
-            || !IsAddress(request.Sender) || !IsAddress(request.Recipient)
+            || !IsAddress(request.Sender) || request.Recipient is null || request.Recipient.Any(char.IsControl)
+            || recipients is not { Length: >= 1 and <= 5 }
+            || recipients.Any(recipient => !IsAddress(recipient))
             || (request.Secret is not null && (string.IsNullOrWhiteSpace(request.Secret) || request.Secret.Length > 4096)))
         {
-            throw Invalid("Provide a valid SMTP username, sender, recipient, and secret when replacing it.");
+            throw Invalid("Provide a valid SMTP username, sender, one to five recipients, and secret when replacing it.");
         }
         if (GetKey() is not { } key)
         {
             throw new ApiException(503, ErrorCode.SERVICE_UNAVAILABLE, "SMTP secret storage is unavailable.");
         }
-        var settings = new SmtpSettings(username, request.Sender!, request.Recipient!);
+        var settings = new SmtpSettings(username, request.Sender!, string.Join(", ", recipients));
         return database.ExecuteAsync(async connection =>
         {
             using var transaction = connection.BeginTransaction(deferred: false);

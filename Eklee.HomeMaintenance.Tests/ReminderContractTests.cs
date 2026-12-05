@@ -4,6 +4,8 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using Eklee.HomeMaintenance.Models;
 using Eklee.HomeMaintenance.Services;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Eklee.HomeMaintenance.Tests;
 
@@ -105,5 +107,67 @@ public sealed class ReminderContractTests
         await using var connection = await factory.Storage.OpenAsync();
         using var command = SqliteDatabase.Command(connection, null, "SELECT ProtectedSecret FROM ReminderSmtp;");
         return Assert.IsType<byte[]>(await command.ExecuteScalarAsync());
+    }
+}
+
+public sealed class ReminderRecipientTests : IDisposable
+{
+    private readonly SqliteFixture fixture = new();
+    private readonly ReminderSettingsService settings;
+
+    public ReminderRecipientTests()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["EmailReminders:Enabled"] = "true",
+            ["EmailReminders:EncryptionKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+        }).Build();
+        settings = new ReminderSettingsService(fixture.Database, configuration);
+    }
+
+    [Fact]
+    public async Task FiveRecipientsPersistAndReachTheReminderMailer()
+    {
+        const string input = "one@example.test, two@example.test,three@example.test, four@example.test,five@example.test";
+        const string expected = "one@example.test, two@example.test, three@example.test, four@example.test, five@example.test";
+        var saved = await settings.SaveSmtpAsync(new("user", "sender@example.test", input, "secret"), default);
+        Assert.Equal(expected, saved.Recipient);
+        Assert.Equal(saved, await settings.GetSmtpAsync(default));
+        using var message = new System.Net.Mail.MailMessage("sender@example.test", saved.Recipient);
+        Assert.Equal(5, message.To.Count);
+
+        var activity = await fixture.Activities.CreateAsync(new("Inspection", null, new(1, "months", "2026-12-05")));
+        await settings.SaveAsync(activity.Id, null, new(0, 9, "America/New_York"), default);
+        var mailer = new RecordingMailer();
+        var job = new EmailReminderJob(fixture.Database, settings, mailer, NullLogger<EmailReminderJob>.Instance);
+        var outcome = await job.RunAsync(new DateTimeOffset(2026, 12, 5, 14, 0, 0, TimeSpan.Zero), default);
+        Assert.Equal("Succeeded", outcome.Status);
+        Assert.Equal(expected, mailer.Recipient);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("one@example.test,")]
+    [InlineData("one@example.test,,two@example.test")]
+    [InlineData("one@example.test,invalid")]
+    [InlineData("one@example.test,\ntwo@example.test")]
+    [InlineData("one@example.test,two@example.test,three@example.test,four@example.test,five@example.test,six@example.test")]
+    public async Task InvalidRecipientListsAreRejected(string? recipients)
+    {
+        await SqliteFixture.ErrorAsync(422, () => settings.SaveSmtpAsync(new("user", "sender@example.test", recipients, "secret"), default));
+    }
+
+    public void Dispose() => fixture.Dispose();
+
+    private sealed class RecordingMailer : IReminderMailer
+    {
+        public string? Recipient { get; private set; }
+
+        public Task SendAsync(string username, string secret, string sender, string recipient, string html, CancellationToken cancellationToken)
+        {
+            Recipient = recipient;
+            return Task.CompletedTask;
+        }
     }
 }

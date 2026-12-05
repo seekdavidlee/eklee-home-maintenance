@@ -112,13 +112,15 @@ supplies the key from [Key Vault](deployment.md#email-reminders).
 Feature operations return 404 to authorized callers while disabled, except for
 status. Direct reminder creation or updates return 409 when SMTP is unconfigured
 or the activity is archived. Existing reminders are preserved. Invalid fields or
-a sixth reminder return 422. `daysBefore` is a nonnegative integer of calendar
+a sixth reminder return 422. SMTP `recipient` is a comma-separated string of one
+to five valid email addresses; invalid or excess recipients return 422.
+`daysBefore` is a nonnegative integer of calendar
 days: `0` is the due date and `1` the previous day. `localHour` is an integer from
 `0` to `23`. The supported IANA zones are `America/New_York`, `America/Chicago`,
 and `America/Los_Angeles`.
 
-Delivery uses each active activity's computed `nextDueDate` and the single
-recipient in SMTP settings. Unscheduled activities or missing credentials skip
+Delivery uses each active activity's computed `nextDueDate` and all configured
+recipients in SMTP settings. Unscheduled activities or missing credentials skip
 delivery. A nonexistent local hour at spring-forward is skipped; a repeated
 hour at fall-back uses its earlier occurrence. A job checks the current UTC hour.
 An explicit transient SMTP rejection can be retried once per hour during the
