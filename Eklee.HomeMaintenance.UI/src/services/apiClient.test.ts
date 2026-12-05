@@ -32,6 +32,16 @@ describe('authenticated live client', () => {
     expect(axios.getUri(request)).toBe(`/api${url}`);
     expect(request.headers.get('Authorization')).toBe('Bearer test-access-token');
   });
+  it.each(['/access/me', '/access/requests', '/access/requests/1/approve', '/access/requests/1/decline', '/access/requests/1/revoke'])('authenticates access path %s', async url => {
+    const { client, adapter } = setup();
+    await client.get(url);
+    expect(adapter.mock.calls[0]![0].headers.get('Authorization')).toBe('Bearer test-access-token');
+  });
+  it.each(['/access/requests/1', '/access/requests/1/other', '/access/requests/../activities'])('blocks unsupported access path %s', async url => {
+    const { client, token } = setup();
+    await expect(client.get(url)).rejects.toThrow();
+    expect(token).not.toHaveBeenCalled();
+  });
   it.each(['/equipment/export', '/equipment/1/archive'])('blocks unsupported equipment path %s', async url => {
     const { client, token, adapter } = setup();
     await expect(client.get(url)).rejects.toThrow();

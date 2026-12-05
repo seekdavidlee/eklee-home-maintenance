@@ -77,7 +77,7 @@ function Assert-SetupLock {
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
-    $UiRoot = Join-Path $RepoRoot 'Eklee.KeyVault.UI'
+    $UiRoot = Join-Path $RepoRoot 'Eklee.HomeMaintenance.UI'
     if (-not (Test-Path -LiteralPath (Join-Path $UiRoot 'package.json'))) {
         return [pscustomobject]@{ Status = 'Blocked'; Reason = 'UI package.json is missing.' }
     }

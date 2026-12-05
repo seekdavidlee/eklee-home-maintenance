@@ -29,6 +29,22 @@ Create or reuse one PR using
   explicitly from the issue handoff. The script infers it from
   `feature`, `fix`, `doc`, or `refactor` issue branches when omitted and rejects
   conflicts. Non-issue workflows without an associated issue may omit it.
+* `MilestoneNumber`: optional repository milestone number for non-issue work.
+  For issue work, the linked issue's milestone is required and cannot be overridden.
+
+## Milestone Gate
+
+Every PR must have a verified milestone. For issue work, inherit the linked
+issue's milestone; if it is missing, stop and resolve the issue assignment before
+retrying. For non-issue work, use the exact open milestone matching the version
+in the source `release/*` branch, or the target `release/*` branch otherwise.
+When no unique match exists, ask for a repository milestone number. Do not
+create or reopen milestones automatically.
+
+Preview and `-WhatIf` perform no GitHub writes. Include the resolved milestone
+in the PR-write approval request. Create assigns it to a new PR or fills a missing
+milestone on a verified existing PR. A different existing milestone blocks reuse;
+do not replace it automatically.
 
 ## Issue Commit References
 
@@ -96,7 +112,9 @@ Only with PR-write approval, run the same inputs with `-Action Create
 verified branch pair. `Created` or `Reused` additionally returns `PullRequest`
 (number and `html_url`) and published `Head`; hand these to
 [remote review](../request-github-code-review/SKILL.md).
-Preview/Create also return the resolved `IssueNumber` (`0` when no issue applies).
+Preview/Create also return the resolved `IssueNumber` (`0` when no issue applies)
+and `Milestone` (including its number and title). `Created` or `Reused` requires
+verification that the PR has that milestone.
 
 `PullRequestSelectionRequired` requires a user decision about the returned
 PRs. Errors block publication. Changed content/routing requires fresh affected

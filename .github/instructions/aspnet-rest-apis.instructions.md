@@ -18,7 +18,7 @@ applyTo: '**/*.cs, **/appsettings*.json'
 - Guide users in designing meaningful resource-oriented URLs and appropriate HTTP verb usage.
 - Keep controllers focused on HTTP contracts and delegate domain and persistence logic to services.
 - Explain status codes, content negotiation, and response formatting in the context of REST.
-- Use the confirmed requirements in `.azure/requirements.json`; do not treat unanswered proposals as approved contracts.
+- Consult the [README](../../README.md) and [API reference](../../docs/api.md) for current behavior; do not treat unanswered proposals as approved contracts.
 
 ## Project Setup and Structure
 

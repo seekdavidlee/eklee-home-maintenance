@@ -67,6 +67,16 @@ export interface PagedResult<T> {
 }
 
 export interface PageQuery { page: number; pageSize: number }
+export type RequestStatus = 'Pending' | 'Approved' | 'Declined' | 'Revoked';
+export interface AccessStatus { role: 'Admin' | 'Member' | 'None'; status: RequestStatus | null }
+export interface AccessRequest {
+  id: number;
+  tenantId: string;
+  objectId: string;
+  displayName: string | null;
+  displayAddress: string | null;
+  status: RequestStatus;
+}
 export interface ActivityQuery extends PageQuery { includeArchived: boolean }
 export interface EntryQuery extends PageQuery {
   activityId?: number;

@@ -60,8 +60,12 @@ Register a single-tenant Entra SPA with the loopback redirect URI and delegated
 permission for the existing API scope. Grant the required user/admin consent.
 The API's tenant, audience, allowed user object ID, and delegated scope must
 also be correctly configured as described in [API authorization](api.md#entra-authorization).
-Tenant membership alone does not grant access. No registration or local login
-endpoint is implemented.
+Tenant membership alone does not grant access. Requesters, including existing
+guests, must be able to sign in and obtain a delegated API token issued by the
+configured tenant. Grant consent as required by tenant policy. If assignment is
+required on either Entra enterprise application, an administrator must assign
+the requester there before sign-in or token acquisition can succeed. The app
+does not invite users, perform directory lookups, or request Microsoft Graph permissions.
 
 MSAL initialization and redirect handling finish before rendering the React
 tree. The app then uses `MsalProvider` and `AuthenticatedTemplate` with the
@@ -108,6 +112,14 @@ development server or its proxy publicly.
 | `/equipment` | Paginated inventory with links to view and edit equipment |
 | `/equipment/new` | Add equipment |
 | `/equipment/:id` | View and edit saved equipment |
+| `/users` | Admin-only review of pending, approved, and declined access requests |
+
+An unapproved user can select **Request access** and then **Refresh status**.
+Pending and declined users cannot access maintenance records. A declined user
+cannot submit again; the Admin can approve the original request from **Declined**.
+Once approved, refresh enters the app without another sign-in. The Admin can
+revoke an approved user from **Users**; a revoked user can request access again.
+The configured Admin is not listed as an approval and cannot be revoked there.
 
 The create dialog opens automatically on the first successful load when no
 active activities are found. Every activity created or edited in the UI has a
@@ -139,17 +151,16 @@ the affected record, trap focus, and restore focus when closed. Errors cover
 malformed IDs, 400/422, missing records, archive conflicts, and 500/503 without
 rendering server internals. There are no production mocks or seeded records.
 
-## Verification And Blockers
+## Verification
 
 Colocated Vitest/React Testing Library tests isolate network and identity.
 They cover configuration and URL safety, MSAL ordering/coordination, token
-interception, separate access failures, portal gating, activity forms and routes,
+interception, access requests and Admin decisions, separate access failures, portal gating, activity forms and routes,
 empty and missing records, cancellation, stale responses, refresh, and confirmations.
 
-The required repository setup and runner were invoked unchanged. Both still
-target `Eklee.KeyVault.UI`: setup reports `Blocked` and the runner fails its path
-check. Adapting those root scripts is outside this frontend's ownership. Direct
-Vitest results are independent evidence, not a `Passed` result from that runner.
+The [frontend unit-test skill](../.github/skills/unit-test-frontend/SKILL.md)
+provides setup and focused test scripts for this UI. Setup reports whether the
+tooling is ready; only a passing runner result confirms test execution.
 
 The initial audit's ten moderate development-tool findings traced to minimatch
 advisory [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249).
@@ -158,10 +169,8 @@ vulnerabilities; compatibility is checked through lint/build/tests. No remote
 Dependabot alert closure or publication is claimed.
 
 Real access remains unverified until public SPA/tenant/scope values, registered
-redirects, delegated consent, API single-user configuration, HTTPS backend
+redirects, delegated consent, API Admin configuration, HTTPS backend
 availability, and Node certificate trust are supplied. Test identities do not
 verify live Entra. Desktop/mobile browser checks of authenticated navigation,
-forms, overflow, and refreshed writes remain for the preview-owning parent
-workflow. Existing backend tests are unchanged and were not run by this
-frontend-only task. No preview, handoff, branch, commit, or cloud action was
-performed.
+forms, overflow, and refreshed writes remain for a configured test tenant. Live
+delegated-token verification is an unverified follow-up, not a PR creation gate.

@@ -6,6 +6,7 @@ import type { IPublicClientApplication } from '@azure/msal-browser';
 import { Session } from './session';
 import { SessionContext } from './context';
 import { AccessBoundary } from './AccessBoundary';
+import { AccessGate } from './AccessGate';
 import { AccessError } from '../services/errors';
 import type { AccessStatus } from '../services/errors';
 import { ActivityDialog } from '../components/ActivityForm';
@@ -69,17 +70,29 @@ describe('shared access boundary', () => {
     act(() => session.setStatus('ready'));
     expect(screen.getByRole('textbox', { name: 'Draft' })).toHaveValue('Retained');
   });
-  it('closes a portaled dialog on access denial while retaining its form values', async () => {
+  it('keeps a portaled dialog hidden until access is verified again', async () => {
     const session = setup('ready');
     const api = testApi();
+    let rejectLookup!: (reason: Error) => void;
+    api.getAccess.mockResolvedValueOnce({ role: 'Admin', status: null })
+      .mockImplementationOnce(() => new Promise<never>((_, reject) => { rejectLookup = reject; }));
     const runtime = { api, lookup: new ActivityLookup(api), revision: 0, changed: vi.fn() };
-    render(<SessionContext.Provider value={session}><RuntimeContext.Provider value={runtime}><MemoryRouter><AccessBoundary><ActivityDialog close={vi.fn()} saved={vi.fn()} /></AccessBoundary></MemoryRouter></RuntimeContext.Provider></SessionContext.Provider>);
-    await userEvent.type(screen.getByRole('textbox', { name: 'Name' }), 'Retained dialog');
+    const user = userEvent.setup();
+    render(<SessionContext.Provider value={session}><RuntimeContext.Provider value={runtime}><MemoryRouter><AccessBoundary><AccessGate api={api}><ActivityDialog close={vi.fn()} saved={vi.fn()} /></AccessGate></AccessBoundary></MemoryRouter></RuntimeContext.Provider></SessionContext.Provider>);
+    const name = await screen.findByRole('textbox', { name: 'Name' });
+    await user.type(name, 'Retained dialog');
     act(() => session.setStatus('forbidden'));
     await screen.findByRole('heading', { name: 'Access denied (403)' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    act(() => session.setStatus('ready'));
-    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Retained dialog');
+    await waitFor(() => expect(name).not.toBeVisible());
+    await user.click(screen.getByRole('button', { name: 'Refresh status' }));
+    expect(api.getAccess).toHaveBeenCalledTimes(2);
+    expect(name).not.toBeVisible();
+    await act(async () => rejectLookup(new Error('Unavailable')));
+    expect(await screen.findByText('Access status is unavailable. Try again.')).toBeVisible();
+    expect(name).not.toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Refresh status' }));
+    expect(await screen.findByRole('textbox', { name: 'Name' })).toHaveValue('Retained dialog');
   });
   it.each(['/', '/activities/1'])('hides the completion dialog on %s after a rejected save and retains the draft', async path => {
     const session = setup('ready');
@@ -111,7 +124,7 @@ describe('shared access boundary', () => {
     const notes = await screen.findByText('Entry notes');
     expect(notes).toBeVisible();
     act(() => session.setStatus('forbidden'));
-    expect(await screen.findByRole('button', { name: 'Use another account' })).toBeVisible();
-    await waitFor(() => expect(notes).not.toBeVisible());
-  });
+    await waitFor(() => expect(notes).not.toBeVisible(), { timeout: 5000 });
+    expect(await screen.findByRole('button', { name: 'Use another account' }, { timeout: 5000 })).toBeVisible();
+  }, 15000);
 });

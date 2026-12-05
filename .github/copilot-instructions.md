@@ -6,7 +6,7 @@ description: Repository scope and confirmed development constraints for Eklee.Ho
 ## Project Context
 
 - This repository is `eklee-home-maintenance`; its API project is `Eklee.HomeMaintenance` and its approved React frontend is `Eklee.HomeMaintenance.UI`.
-- Read `.azure/requirements.json` before implementation. Its recorded decisions establish the current scope; unanswered proposals still need confirmation.
+- Read the [README](../README.md) and relevant [API](../docs/api.md) or [frontend](../docs/frontend.md) guidance before implementation. Treat them as descriptions of current behavior; unapproved scope changes still need confirmation.
 - The API, backend tests, and React frontend exist. Verify actual paths and contracts instead of assuming copied guidance describes implemented code.
 - Track generic user-defined home maintenance activities and dated entries. Do not hardcode activity types or add automatic seed data.
 

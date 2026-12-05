@@ -30,7 +30,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../../_shared/RepositoryTools.ps1')
 
 if ($MyInvocation.InvocationName -ne '.') {
-    $UiRoot = Join-Path $RepoRoot 'Eklee.KeyVault.UI'
+    $UiRoot = Join-Path $RepoRoot 'Eklee.HomeMaintenance.UI'
     Push-Location $UiRoot
     $ReportFile = Join-Path ([IO.Path]::GetTempPath()) "frontend-tests-$([guid]::NewGuid().ToString('N')).json"
     try {
