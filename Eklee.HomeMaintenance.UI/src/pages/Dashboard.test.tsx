@@ -44,6 +44,24 @@ describe('upcoming maintenance dashboard', () => {
     expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
   });
 
+  it('preserves loaded completion dates and only fetches newly revealed tiles', async () => {
+    const api = testApi();
+    const records = Array.from({ length: 12 }, (_, index) => ({ ...activity, id: index + 1,
+      name: `Task ${index + 1}`, nextDueDate: '2027-01-01' }));
+    api.listActivities.mockResolvedValue({ items: records, page: 1, pageSize: 100, totalCount: records.length });
+    api.listEntries.mockImplementation(async query => query.activityId && query.activityId > 10
+      ? new Promise<never>(() => {})
+      : { ...query, items: [entry], totalCount: 1 });
+    render(<TestProviders api={api}><AppRoutes /></TestProviders>);
+    expect(await screen.findAllByText('2026-11-08')).toHaveLength(10);
+    await userEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(screen.getAllByText('2026-11-08')).toHaveLength(10);
+    await waitFor(() => expect(api.listEntries).toHaveBeenCalledTimes(12));
+    for (let activityId = 1; activityId <= 12; activityId++) {
+      expect(api.listEntries.mock.calls.filter(([query]) => query.activityId === activityId)).toHaveLength(1);
+    }
+  });
+
   it('redirects an empty successful load to Activities and opens creation', async () => {
     const api = testApi();
     api.listActivities.mockImplementation(async query => ({ ...query, items: [], totalCount: 0 }));
