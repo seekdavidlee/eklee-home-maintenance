@@ -28,7 +28,8 @@ See the [frontend guide](docs/frontend.md#workflows) for the UI workflows and th
 [API reference](docs/api.md#routes) for endpoints and validation rules.
 
 Consumer deployments can opt in to [email reminders and scheduled jobs](docs/deployment.md#email-reminders).
-Reminders use each activity's next due date. The Admin configures SMTP after deployment.
+Full maintainer setup enables them by default for main, release, and branch.
+Reminders use each activity's next due date. The Admin configures SMTP per app after deployment.
 
 ## Build Status
 

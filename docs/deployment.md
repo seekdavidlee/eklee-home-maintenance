@@ -160,6 +160,13 @@ disables the API and UI feature. It preserves the database, Key Vault, and
 identities for re-enabling. A version-only update leaves the selected mode and
 scheduler image unchanged; use full setup to change either.
 
+Full [maintainer setup](../Deployment/Setup-Maintainer.ps1) enables reminders by
+default for main/dev, release, and branch. Each app has its own hourly job,
+scheduler identity, encryption vault, and SMTP settings. Each job calls only
+its matching app. Rerun full maintainer setup with an image that includes the
+scheduler launcher to add these resources to an existing environment. The
+`-E2eOnly` mode and image-only CI updates do not provision or update schedulers.
+
 ### Configure SMTP
 
 Use [Azure Communication Services SMTP](https://learn.microsoft.com/azure/communication-services/quickstarts/email/send-email-smtp/smtp-authentication).
@@ -178,6 +185,13 @@ then revoke the old provider credential. Leaving the secret blank preserves it.
 ### Deployment Smoke Check
 
 Use an approved test environment and a published image that contains this feature.
+
+For maintainer setup, run `./Deployment/Test-ReminderDeployment.ps1` to verify
+all three app-to-job mappings. After the jobs run, add `-RequireSchedulerSuccess`
+and check the **Jobs** page on each app. Before SMTP is configured, each page
+should show its own scheduled execution skipped with `SMTP is not configured.`.
+
+For consumer setup:
 
 1. Run full setup without the flag. Run `./Deployment/Test-ReminderDeployment.ps1`
   and verify there is no Jobs link for the Admin.

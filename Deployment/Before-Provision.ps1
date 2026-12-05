@@ -2,7 +2,8 @@
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/Setup-Common.ps1"
 $environment = Get-SetupEnvironment
-$remindersEnabled = $environment['SETUP_PURPOSE'] -eq 'consumer' -and $environment['ENABLE_EMAIL_REMINDERS'] -ceq 'true'
+$maintainer = $environment['SETUP_PURPOSE'] -eq 'maintainer'
+$remindersEnabled = $maintainer -or $environment['ENABLE_EMAIL_REMINDERS'] -ceq 'true'
 $target = @{
     purpose = $environment.SETUP_PURPOSE
     tenantId = $environment.AZURE_TENANT_ID
@@ -42,6 +43,8 @@ if ($groupExists) {
     }
 }
 $vaultName = ''
+$releaseVaultName = ''
+$branchVaultName = ''
 if ($remindersEnabled) {
     if (-not $groupExists) {
         $null = Invoke-SetupCommand az @('group', 'create', '--name', $target.resourceGroupName,
@@ -49,6 +52,10 @@ if ($remindersEnabled) {
             "azd-env-name=$($target.environmentName)", "setup-purpose=$($target.purpose)", 'application=eklee-home-maintenance', '--output', 'none')
     }
     $vaultName = Initialize-ReminderVault -Target $target
+    if ($maintainer) {
+        $releaseVaultName = Initialize-ReminderVault -Target $target -Slot release
+        $branchVaultName = Initialize-ReminderVault -Target $target -Slot branch
+    }
 } elseif ($target.purpose -eq 'consumer' -and $groupExists) {
     $jobName = "$($target.prefix)-reminder-scheduler"
     $jobs = @(Invoke-AzureJson @('containerapp', 'job', 'list', '--resource-group', $target.resourceGroupName))
@@ -59,6 +66,8 @@ if ($remindersEnabled) {
 }
 $null = Invoke-SetupCommand azd @('env', 'set', 'ENABLE_EMAIL_REMINDERS', $(if ($remindersEnabled) { 'true' } else { 'false' }))
 $null = Invoke-SetupCommand azd @('env', 'set', 'REMINDER_VAULT_NAME', $vaultName)
+$null = Invoke-SetupCommand azd @('env', 'set', 'RELEASE_REMINDER_VAULT_NAME', $releaseVaultName)
+$null = Invoke-SetupCommand azd @('env', 'set', 'BRANCH_REMINDER_VAULT_NAME', $branchVaultName)
 $api = Get-SetupApplication "$($target.appRegistrationName)-api"
 $spa = Get-SetupApplication "$($target.appRegistrationName)-spa"
 foreach ($application in @($api, $spa)) {

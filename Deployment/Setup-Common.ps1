@@ -490,9 +490,10 @@ function Set-MaintainerE2eIdentity {
 }
 
 function Initialize-ReminderVault {
-    param([System.Collections.IDictionary]$Target)
-    $digest = [System.Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(
-        "$($Target.subscriptionId)/$($Target.resourceGroupName)".ToLowerInvariant()))
+    param([System.Collections.IDictionary]$Target, [ValidateSet('main', 'release', 'branch')][string]$Slot = 'main')
+    $vaultScope = "$($Target.subscriptionId)/$($Target.resourceGroupName)"
+    if ($Slot -ne 'main') { $vaultScope += "/$Slot" }
+    $digest = [System.Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($vaultScope.ToLowerInvariant()))
     $name = 'hmrem' + [Convert]::ToHexString($digest).Substring(0, 18).ToLowerInvariant()
     $tags = @("azd-env-name=$($Target.environmentName)", 'application=eklee-home-maintenance', 'purpose=reminder-key')
     $vaults = @(Invoke-AzureJson @('keyvault', 'list', '--resource-group', $Target.resourceGroupName))
@@ -540,25 +541,39 @@ function Get-ReminderSchedulerRole {
 
 function Grant-ReminderSchedulerRole {
     param([System.Collections.IDictionary]$Environment)
-    $scheduler = [guid]$Environment['REMINDER_SCHEDULER_OBJECT_ID']
-    if ($scheduler -eq [guid]::Empty) { throw 'Provisioning did not return a scheduler identity.' }
+    $keys = @('REMINDER_SCHEDULER_OBJECT_ID')
+    if ($Environment['SETUP_PURPOSE'] -eq 'maintainer') {
+        $keys += @('RELEASE_REMINDER_SCHEDULER_OBJECT_ID', 'BRANCH_REMINDER_SCHEDULER_OBJECT_ID')
+    }
+    $schedulers = @(foreach ($key in $keys) {
+        $identifier = [guid]::Empty
+        if (-not [guid]::TryParse($Environment[$key], [ref]$identifier) -or $identifier -eq [guid]::Empty) {
+            throw "Provisioning did not return a valid scheduler identity for $key."
+        }
+        $identifier
+    })
+    if (@($schedulers | Select-Object -Unique).Count -ne $keys.Count) {
+        throw 'Each scheduler must have a distinct managed identity.'
+    }
     $api = Invoke-AzureJson @('ad', 'app', 'show', '--id', $Environment.API_CLIENT_ID)
     $role = Get-ReminderSchedulerRole -Api $api
     $apiPrincipal = Get-SetupServicePrincipal $api.appId
     $graph = 'https://graph.microsoft.com/v1.0'
-    $assignments = @()
-    $next = "$graph/servicePrincipals/$scheduler/appRoleAssignments"
-    while ($next) {
-        $page = Invoke-AzureJson @('rest', '--method', 'GET', '--url', $next)
-        $assignments += @($page['value'] | Where-Object { $_ })
-        $next = $page['@odata.nextLink']
-    }
-    if (@($assignments | Where-Object { $_.resourceId -ne $apiPrincipal.id -or $_.appRoleId -ne $role.id }).Count) {
-        throw 'The scheduler managed identity has unexpected Entra app role assignments.'
-    }
-    if (-not $assignments.Count) {
-        Invoke-SetupGraph POST "$graph/servicePrincipals/$($apiPrincipal.id)/appRoleAssignedTo" @{
-            principalId = $scheduler.ToString(); resourceId = $apiPrincipal.id; appRoleId = $role.id
+    foreach ($scheduler in $schedulers) {
+        $assignments = @()
+        $next = "$graph/servicePrincipals/$scheduler/appRoleAssignments"
+        while ($next) {
+            $page = Invoke-AzureJson @('rest', '--method', 'GET', '--url', $next)
+            $assignments += @($page['value'] | Where-Object { $_ })
+            $next = $page['@odata.nextLink']
+        }
+        if (@($assignments | Where-Object { $_.resourceId -ne $apiPrincipal.id -or $_.appRoleId -ne $role.id }).Count) {
+            throw 'The scheduler managed identity has unexpected Entra app role assignments.'
+        }
+        if (-not $assignments.Count) {
+            Invoke-SetupGraph POST "$graph/servicePrincipals/$($apiPrincipal.id)/appRoleAssignedTo" @{
+                principalId = $scheduler.ToString(); resourceId = $apiPrincipal.id; appRoleId = $role.id
+            }
         }
     }
 }

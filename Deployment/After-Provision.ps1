@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/Setup-Common.ps1"
 $environment = Get-SetupEnvironment
-if ($environment['SETUP_PURPOSE'] -eq 'consumer' -and $environment['ENABLE_EMAIL_REMINDERS'] -ceq 'true') {
+if ($environment['SETUP_PURPOSE'] -eq 'maintainer' -or $environment['ENABLE_EMAIL_REMINDERS'] -ceq 'true') {
 	Grant-ReminderSchedulerRole -Environment $environment
 }
 $appUrl = [uri]$environment.APP_URL

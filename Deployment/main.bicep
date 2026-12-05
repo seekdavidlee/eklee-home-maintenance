@@ -53,6 +53,12 @@ param emailReminders string = 'false'
 @description('Existing Key Vault used to retain the SMTP encryption key.')
 param reminderVaultName string = ''
 
+@description('Existing release Key Vault used to retain its SMTP encryption key.')
+param releaseReminderVaultName string = ''
+
+@description('Existing branch Key Vault used to retain its SMTP encryption key.')
+param branchReminderVaultName string = ''
+
 resource resourceGroup 'Microsoft.Resources/resourceGroups@2025-04-01' = {
   name: resourceGroupName
   location: location
@@ -78,8 +84,10 @@ module application './resources.bicep' = {
     maintainerTargets: setupPurpose == 'maintainer'
     releaseDomainName: releaseDomainName
     branchDomainName: branchDomainName
-    emailReminders: setupPurpose == 'consumer' && emailReminders == 'true'
+    emailReminders: setupPurpose == 'maintainer' || emailReminders == 'true'
     reminderVaultName: reminderVaultName
+    releaseReminderVaultName: releaseReminderVaultName
+    branchReminderVaultName: branchReminderVaultName
   }
 }
 
@@ -92,3 +100,7 @@ output BRANCH_CONTAINER_APP_NAME string = application.outputs.branchContainerApp
 output BRANCH_APP_URL string = application.outputs.branchAppUrl
 output REMINDER_SCHEDULER_OBJECT_ID string = application.outputs.schedulerObjectId
 output REMINDER_JOB_NAME string = application.outputs.reminderJobName
+output RELEASE_REMINDER_SCHEDULER_OBJECT_ID string = application.outputs.releaseSchedulerObjectId
+output BRANCH_REMINDER_SCHEDULER_OBJECT_ID string = application.outputs.branchSchedulerObjectId
+output RELEASE_REMINDER_JOB_NAME string = application.outputs.releaseReminderJobName
+output BRANCH_REMINDER_JOB_NAME string = application.outputs.branchReminderJobName
