@@ -31,7 +31,7 @@ export function Jobs() {
 
   return <Stack spacing={2.5}>
     <Stack direction="row" sx={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
-      <Typography variant="h1">Jobs</Typography>
+      <Typography variant="h2">Jobs</Typography>
       <Button variant="contained" startIcon={<PlayArrowOutlined />} loading={busy} onClick={() => { void trigger(); }}>Trigger now</Button>
     </Stack>
     {failed && <Alert severity="error">The job run could not be confirmed.</Alert>}
@@ -51,11 +51,10 @@ export function Jobs() {
       </TableContainer> : <Empty title="No job executions" />}
       <Pagination data={result.data} pending={busy} change={(page, pageSize) => setQuery({ page, pageSize })} />
     </>}
-    <SmtpPanel />
   </Stack>;
 }
 
-function SmtpPanel() {
+export function SmtpSettingsPanel() {
   const { api } = useRuntime();
   const settings = useResource('smtp', api.getSmtp);
   return <Stack component="section" aria-label="SMTP settings" spacing={1.5}>

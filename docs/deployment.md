@@ -176,11 +176,12 @@ from the maintenance API and scheduler identities. The app connects only to
 `smtp.azurecomm.net:587` and requires STARTTLS. The provider resource is not
 created by setup. The deployed app must be able to reach that host on TCP 587.
 
-Sign in as the maintenance Admin. Open **Jobs**, enter the provider SMTP username,
-sender, recipient, and secret, then save. The configured recipient gets all
-reminders, independent of who created the activity. To rotate the secret, create
-a replacement with the provider, save it from **Jobs**, confirm delivery, and
-then revoke the old provider credential. Leaving the secret blank preserves it.
+Sign in as the maintenance Admin. Open **Settings > SMTP settings**, enter the
+provider SMTP username, sender, recipient, and secret, then save. The configured
+recipient gets all reminders, independent of who created the activity. To rotate
+the secret, create a replacement with the provider, save it from **SMTP settings**,
+confirm delivery, and then revoke the old provider credential. Leaving the secret
+blank preserves it.
 
 ### Deployment Smoke Check
 
@@ -188,21 +189,21 @@ Use an approved test environment and a published image that contains this featur
 
 For maintainer setup, run `./Deployment/Test-ReminderDeployment.ps1` to verify
 all three app-to-job mappings. After the jobs run, add `-RequireSchedulerSuccess`
-and check the **Jobs** page on each app. Before SMTP is configured, each page
+and check **Settings > Jobs** on each app. Before SMTP is configured, each page
 should show its own scheduled execution skipped with `SMTP is not configured.`.
 
 For consumer setup:
 
 1. Run full setup without the flag. Run `./Deployment/Test-ReminderDeployment.ps1`
-  and verify there is no Jobs link for the Admin.
+  and verify there is no **Settings** link for the Admin.
 2. Run full setup with the flag on a fresh test database. Before configuring SMTP,
   wait for the next hourly run, then run
   `./Deployment/Test-ReminderDeployment.ps1 -RequireSchedulerSuccess`.
-  Check **Jobs** for a `Scheduled` execution with `Skipped` and the outcome
+  Check **Settings > Jobs** for a `Scheduled` execution with `Skipped` and the outcome
   `SMTP is not configured.`. Check that **Trigger now** records a `Manual` skip.
-3. Save provider credentials and a test recipient on **Jobs**. Create a scheduled
+3. Save provider credentials and a test recipient in **Settings > SMTP settings**. Create a scheduled
   activity with a due date today in the chosen zone. Save an offset-`0` reminder
-  for the current local hour and select **Trigger now**. Verify that a single HTML
+  for the current local hour and select **Trigger now** under **Settings > Jobs**. Verify that a single HTML
   email arrives. Rerun during the same hour to check for no duplicate delivery.
 4. Save a non-secret setting with the secret field blank. Then rotate the provider
   secret and verify with a separate due reminder. The UI must not prefill the secret;
@@ -210,7 +211,7 @@ For consumer setup:
 
 ### Delivery Troubleshooting
 
-Start with **Jobs**. An SMTP configuration skip means that saved credentials
+Start with **Settings > Jobs**. An SMTP configuration skip means that saved credentials
 are missing or cannot be decrypted. A delivery failure means the API attempted
 delivery. Check the provider credential, verified sender, and outbound TCP 587.
 API logs contain a reminder identifier and safe SMTP status code when available,

@@ -4,12 +4,12 @@ import ChecklistOutlined from '@mui/icons-material/ChecklistOutlined';
 import Logout from '@mui/icons-material/Logout';
 import BuildOutlined from '@mui/icons-material/BuildOutlined';
 import PeopleAltOutlined from '@mui/icons-material/PeopleAltOutlined';
-import ScheduleOutlined from '@mui/icons-material/ScheduleOutlined';
+import SettingsOutlined from '@mui/icons-material/SettingsOutlined';
 import { NavLink, Outlet } from 'react-router-dom';
 import { useSession } from '../../auth/context';
 import { useAccess } from '../../auth/accessContext';
 
-export function AppLayout({ showJobs = false }: { showJobs?: boolean }) {
+export function AppLayout({ showSettings = false }: { showSettings?: boolean }) {
   const { session, interacting } = useSession();
   const access = useAccess();
   return <>
@@ -25,7 +25,7 @@ export function AppLayout({ showJobs = false }: { showJobs?: boolean }) {
       <Button component={NavLink} to="/activities" startIcon={<ChecklistOutlined />} sx={{ '&.active': { bgcolor: 'action.selected' } }}>Activities</Button>
       <Button component={NavLink} to="/equipment" startIcon={<BuildOutlined />} sx={{ '&.active': { bgcolor: 'action.selected' } }}>Equipment</Button>
       {access?.role === 'Admin' && <Button component={NavLink} to="/users" startIcon={<PeopleAltOutlined />} sx={{ '&.active': { bgcolor: 'action.selected' } }}>Users</Button>}
-      {showJobs && <Button component={NavLink} to="/jobs" startIcon={<ScheduleOutlined />} sx={{ '&.active': { bgcolor: 'action.selected' } }}>Jobs</Button>}
+      {showSettings && <Button component={NavLink} to="/settings" startIcon={<SettingsOutlined />} sx={{ '&.active': { bgcolor: 'action.selected' } }}>Settings</Button>}
     </Stack>
     <Container component="main" maxWidth="lg" sx={{ p: { xs: 2, sm: 3 }, minWidth: 0 }}>
       <Box sx={{ minWidth: 0 }}><Outlet /></Box>

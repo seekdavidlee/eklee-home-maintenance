@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { AuthenticatedTemplate, MsalProvider } from '@azure/msal-react';
-import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { CssBaseline, ThemeProvider } from '@mui/material';
 import type { Session } from './auth/session';
 import { SessionContext } from './auth/context';
@@ -19,7 +19,8 @@ import { Dashboard } from './pages/Dashboard';
 import { ActivityDetails } from './pages/ActivityDetails';
 import { EditEquipment, EquipmentList, NewEquipment } from './pages/Equipment';
 import { Users } from './pages/Users';
-import { Jobs } from './pages/Jobs';
+import { Jobs, SmtpSettingsPanel } from './pages/Jobs';
+import { Settings } from './pages/Settings';
 import { theme } from './theme';
 
 export function App({ session }: { session: Session }) {
@@ -52,10 +53,10 @@ export function AppRoutes() {
   const feature = useResource(`reminder-status:${revision}`, api.getReminderStatus, true);
   const admin = access?.role === 'Admin';
   const jobsEnabled = !feature.error && feature.data?.enabled === true;
-  const jobs = !admin ? <NotFound /> : feature.error ? <Failure error={feature.error} retry={feature.retry} /> : jobsEnabled
-    ? <Jobs /> : feature.loading ? <Loading label="Loading jobs" /> : <NotFound />;
+  const settings = !admin ? <NotFound /> : feature.error ? <Failure error={feature.error} retry={feature.retry} /> : jobsEnabled
+    ? <Settings /> : feature.loading ? <Loading label="Loading settings" /> : <NotFound />;
   return <Routes>
-    <Route element={<AppLayout showJobs={admin && jobsEnabled} />}>
+    <Route element={<AppLayout showSettings={admin && jobsEnabled} />}>
       <Route index element={<Dashboard />} />
       <Route path="activities" element={<Activities />} />
       <Route path="activities/:id" element={<ActivityDetails showReminders={jobsEnabled && feature.data?.smtpConfigured === true} />} />
@@ -63,7 +64,12 @@ export function AppRoutes() {
       <Route path="equipment/new" element={<NewEquipment />} />
       <Route path="equipment/:id" element={<EditEquipment />} />
       <Route path="users" element={access?.role === 'Admin' ? <Users /> : <NotFound />} />
-      <Route path="jobs" element={jobs} />
+      <Route path="jobs" element={<Navigate to="/settings/jobs" replace />} />
+      <Route path="settings" element={settings}>
+        <Route index element={<Navigate to="jobs" replace />} />
+        <Route path="jobs" element={<Jobs />} />
+        <Route path="smtp" element={<SmtpSettingsPanel />} />
+      </Route>
       <Route path="*" element={<NotFound />} />
     </Route>
   </Routes>;
