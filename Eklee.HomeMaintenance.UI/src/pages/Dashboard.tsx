@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { Box, Button, Card, CardActions, CardContent, IconButton, Link, Stack, Tooltip, Typography } from '@mui/material';
 import CheckOutlined from '@mui/icons-material/CheckOutlined';
+import EventOutlined from '@mui/icons-material/EventOutlined';
 import HistoryOutlined from '@mui/icons-material/HistoryOutlined';
+import TaskAltOutlined from '@mui/icons-material/TaskAltOutlined';
 import { Link as RouterLink, Navigate } from 'react-router-dom';
 import type { Activity } from '../types';
 import { useRuntime } from '../services/Runtime';
@@ -43,6 +45,12 @@ export function Dashboard() {
 
 function DashboardTile({ activity, log, view }: { activity: Activity; log: () => void; view: () => void }) {
   const { api, revision } = useRuntime();
+  const today = new Date();
+  const daysUntilDue = activity.nextDueDate === null ? null : Math.round(
+    (Date.parse(`${activity.nextDueDate}T00:00:00Z`) - Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())) / 86400000,
+  );
+  const dueDescription = daysUntilDue === null ? null : daysUntilDue === 0 ? '0 days, due today'
+    : `${Math.abs(daysUntilDue)} ${Math.abs(daysUntilDue) === 1 ? 'day' : 'days'} ${daysUntilDue > 0 ? 'left' : 'overdue'}`;
   const latest = useResource(`dashboard-completion:${activity.id}:${revision}`, async signal => {
     const entries = await api.listEntries({ activityId: activity.id, page: 1, pageSize: 1 }, signal);
     return entries.items[0]?.maintenanceDate ?? null;
@@ -51,8 +59,14 @@ function DashboardTile({ activity, log, view }: { activity: Activity; log: () =>
     <CardContent>
       <Stack spacing={1}>
         <Typography variant="h3" sx={{ overflowWrap: 'anywhere' }}><Link component={RouterLink} to={`/activities/${activity.id}`}>{activity.name}</Link></Typography>
-        <Typography>Next due: {activity.nextDueDate ? <time dateTime={activity.nextDueDate}>{activity.nextDueDate}</time> : 'Not scheduled'}</Typography>
-        {latest.data && <Typography>Last completed: <time dateTime={latest.data}>{latest.data}</time></Typography>}
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+          <Tooltip title="Next due"><Box component="span" role="img" tabIndex={0} aria-label="Next due" sx={{ display: 'flex' }}><EventOutlined fontSize="small" /></Box></Tooltip>
+          <Typography>{activity.nextDueDate ? <><time dateTime={activity.nextDueDate}>{activity.nextDueDate}</time> ({dueDescription})</> : 'Not scheduled'}</Typography>
+        </Stack>
+        {latest.data && <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+          <Tooltip title="Last completed"><Box component="span" role="img" tabIndex={0} aria-label="Last completed" sx={{ display: 'flex' }}><TaskAltOutlined fontSize="small" /></Box></Tooltip>
+          <Typography><time dateTime={latest.data}>{latest.data}</time></Typography>
+        </Stack>}
         {latest.error && <Failure error={latest.error} retry={latest.retry} />}
       </Stack>
     </CardContent>

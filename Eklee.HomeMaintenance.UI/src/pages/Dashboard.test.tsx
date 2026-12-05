@@ -6,6 +6,36 @@ import { ApiError } from '../services/errors';
 import { activity, entry, TestProviders, testApi } from '../test/helpers';
 
 describe('upcoming maintenance dashboard', () => {
+  it('shows date icons with tooltips and calendar-day counts', async () => {
+    const api = testApi();
+    const today = new Date();
+    const calendarDay = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+    const dateAtOffset = (days: number) => new Date(calendarDay + days * 86400000).toISOString().slice(0, 10);
+    const records = [
+      { ...activity, id: 1, name: 'Overdue', nextDueDate: dateAtOffset(-1) },
+      { ...activity, id: 2, name: 'Today', nextDueDate: dateAtOffset(0) },
+      { ...activity, id: 3, name: 'Future', nextDueDate: dateAtOffset(2) },
+      { ...activity, id: 4, name: 'Unscheduled', nextDueDate: null },
+    ];
+    api.listActivities.mockResolvedValue({ items: records, page: 1, pageSize: 100, totalCount: records.length });
+    api.listEntries.mockImplementation(async query => ({ ...query, items: [entry], totalCount: 1 }));
+    render(<TestProviders api={api}><AppRoutes /></TestProviders>);
+    expect(await screen.findByText(/1 day overdue/)).toBeVisible();
+    expect(screen.getByText(/0 days, due today/)).toBeVisible();
+    expect(screen.getByText(/2 days left/)).toBeVisible();
+    expect(screen.getByText('Not scheduled')).toBeVisible();
+    await screen.findAllByRole('img', { name: 'Last completed' });
+    const user = userEvent.setup();
+    const dueIcon = screen.getAllByRole('img', { name: 'Next due' })[0];
+    const completedIcon = screen.getAllByRole('img', { name: 'Last completed' })[0];
+    if (!dueIcon || !completedIcon) throw new Error('Date icons not found');
+    await user.hover(dueIcon);
+    expect(await screen.findByRole('tooltip', { name: 'Next due' })).toBeVisible();
+    await user.unhover(dueIcon);
+    await user.hover(completedIcon);
+    expect(await screen.findByRole('tooltip', { name: 'Last completed' })).toBeVisible();
+  });
+
   it('sorts all active activities across API pages and reveals five more without pagination', async () => {
     const api = testApi();
     const records = Array.from({ length: 102 }, (_, index) => ({
