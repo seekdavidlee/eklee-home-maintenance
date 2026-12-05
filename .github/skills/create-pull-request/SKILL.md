@@ -72,6 +72,15 @@ wrong reference blocks publication, including `-WhatIf`. Report the offending
 SHA and request separate approval before rewriting any existing history; do not
 automatically amend, rebase, or force-push. Resolve remains routing-only.
 
+## Release Version Gate
+
+For `release/MAJOR.MINOR.PATCH` targeting `main`, Preview and Create,
+including `-WhatIf`, check the published source commit. The UI package version
+and both lockfile version fields must exactly match the release branch version.
+Missing, invalid, or mismatched metadata blocks publication. Update and commit
+the version metadata, obtain fresh review, and publish before retrying. Resolve
+does not check versions or modify files.
+
 ## Invocation And Approval
 
 Run from the repository root:

@@ -62,6 +62,27 @@ function Get-SourcePullRequests {
     return @($Pages | ForEach-Object { $_ | ForEach-Object { $_ } })
 }
 
+function Assert-ReleaseApplicationVersion {
+    param([string]$Source, [string]$Base, [string]$Commit)
+
+    if (-not $Source.StartsWith('release/') -or $Base -cne 'main') { return }
+    $Version = $Source.Substring(8)
+    if ($Version -cnotmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') {
+        throw "Release branch '$Source' must contain a bare MAJOR.MINOR.PATCH version."
+    }
+    try {
+        $Package = (Invoke-SkillCommand git @('show', "${Commit}:Eklee.HomeMaintenance.UI/package.json")) | ConvertFrom-Json -AsHashtable
+        $Lock = (Invoke-SkillCommand git @('show', "${Commit}:Eklee.HomeMaintenance.UI/package-lock.json")) | ConvertFrom-Json -AsHashtable
+    }
+    catch { throw "Cannot read committed application version metadata at ${Commit}: $($_.Exception.Message)" }
+    if ($Package -isnot [System.Collections.IDictionary] -or $Lock -isnot [System.Collections.IDictionary] -or
+        $Lock.packages -isnot [System.Collections.IDictionary] -or
+        $Package.version -cne $Version -or $Lock.version -cne $Version -or
+        $Lock.packages[''].version -cne $Version) {
+        throw "Release '$Source' requires application package and lockfile versions to match '$Version' at $Commit. Update and commit the version metadata, then obtain fresh review and publish it."
+    }
+}
+
 if ($MyInvocation.InvocationName -ne '.') {
     Push-Location $RepoRoot
     try {
@@ -90,6 +111,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         if ($Context.Head -cne $Published) {
             throw 'Local HEAD is not the published source tip. Obtain named-branch push approval separately.'
         }
+        Assert-ReleaseApplicationVersion -Source $Context.Source -Base $Routing.Base -Commit $Published
         $ResolvedIssue = Get-SkillCommitIssue -Source $Context.Source -IssueNumber $IssueNumber
         if ($ResolvedIssue) {
             $Commits = @((Invoke-SkillCommand git @(

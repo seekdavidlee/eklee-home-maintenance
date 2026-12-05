@@ -101,7 +101,11 @@ function git {
             return 'complete diff fixture'
         }
         'rev-list' { return $SkillTestState.Head }
-        'show' { return $SkillTestState.CommitMessage }
+        'show' {
+            if ($args[1] -like '*:Eklee.HomeMaintenance.UI/package.json') { return $SkillTestState.PackageJson }
+            if ($args[1] -like '*:Eklee.HomeMaintenance.UI/package-lock.json') { return $SkillTestState.LockJson }
+            return $SkillTestState.CommitMessage
+        }
         'switch' {
             $SkillTestState.GitWrites++
             $SkillTestState.SwitchArguments = @($args)
@@ -316,6 +320,24 @@ if ($MyInvocation.InvocationName -ne '.') {
     }
     try {
         . (Join-Path $Scripts '_shared/RepositoryTools.ps1')
+        . $PrScript
+        $SkillTestState.PackageJson = '{"version":"1.2.0"}'
+        $SkillTestState.LockJson = '{"version":"1.2.0","packages":{"":{"version":"1.2.0"}}}'
+        Assert-ReleaseApplicationVersion -Source 'release/1.2.0' -Base 'main' -Commit $SkillTestState.Head
+        $script:Assertions++
+        Assert-Throws { Assert-ReleaseApplicationVersion -Source 'release/1.2.1' -Base 'main' -Commit $SkillTestState.Head } '*requires application package and lockfile versions*'
+        Assert-Throws { Assert-ReleaseApplicationVersion -Source 'release/v1.2.0' -Base 'main' -Commit $SkillTestState.Head } '*bare MAJOR.MINOR.PATCH*'
+        $SkillTestState.LockJson = '{"version":"1.2.1","packages":{"":{"version":"1.2.0"}}}'
+        Assert-Throws { Assert-ReleaseApplicationVersion -Source 'release/1.2.0' -Base 'main' -Commit $SkillTestState.Head } '*requires application package and lockfile versions*'
+        $SkillTestState.LockJson = '{"version":"1.2.0","packages":{"":{"version":"1.2.1"}}}'
+        Assert-Throws { Assert-ReleaseApplicationVersion -Source 'release/1.2.0' -Base 'main' -Commit $SkillTestState.Head } '*requires application package and lockfile versions*'
+        $SkillTestState.LockJson = '{"version":"1.2.0"}'
+        Assert-Throws { Assert-ReleaseApplicationVersion -Source 'release/1.2.0' -Base 'main' -Commit $SkillTestState.Head } '*requires application package and lockfile versions*'
+        $SkillTestState.LockJson = 'invalid json'
+        Assert-Throws { Assert-ReleaseApplicationVersion -Source 'release/1.2.0' -Base 'main' -Commit $SkillTestState.Head } '*Cannot read committed application version metadata*'
+        Assert-ReleaseApplicationVersion -Source 'feature/60' -Base 'main' -Commit $SkillTestState.Head
+        Assert-ReleaseApplicationVersion -Source 'release/1.2.0' -Base 'other' -Commit $SkillTestState.Head
+        $script:Assertions += 2
         foreach ($Type in @('feature', 'fix', 'doc', 'refactor')) {
             Assert-Equal (Get-SkillCommitIssue -Source "$Type/60-example") 60 "$Type resolves commit issue"
         }
