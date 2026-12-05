@@ -2,7 +2,7 @@ name: CI/CD
 
 on:
   push:
-    branches: ['**']
+    branches: [main, 'release/**']
   pull_request:
     types: [opened, synchronize, reopened]
 
@@ -69,11 +69,7 @@ jobs:
 
   test-runner-e2e:
     name: Test Maintenance UI in Chromium
-    if: >-
-      github.event_name == 'push' &&
-      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') ||
-      startsWith(github.ref, 'refs/heads/feature/') || startsWith(github.ref, 'refs/heads/fix/') ||
-      startsWith(github.ref, 'refs/heads/doc/') || startsWith(github.ref, 'refs/heads/refactor/'))
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: runner-e2e
