@@ -77,6 +77,31 @@ public sealed class JobsContractTests
     }
 
     [Fact]
+    public async Task ActivityArchivedAfterBatchReadDoesNotSendUnclaimedReminder()
+    {
+        var mailer = new RecordingMailer { Pause = true };
+        using var factory = Factory(mailer, new Clock());
+        using var admin = factory.AuthorizedClient();
+        var activity = await ConfigureDueReminderAsync(factory, admin);
+        Assert.Equal(HttpStatusCode.Created, (await admin.PostAsJsonAsync($"/api/activities/{activity.Id}/reminders",
+            new ActivityReminderRequest(0, 8, "America/Chicago"))).StatusCode);
+
+        var started = RunAsync(admin, Manual);
+        try
+        {
+            await mailer.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await factory.Storage.Activities.ArchiveAsync(activity.Id);
+        }
+        finally
+        {
+            mailer.Release.TrySetResult();
+        }
+
+        Assert.Equal("Succeeded", (await started).Status);
+        Assert.Single(mailer.Bodies);
+    }
+
+    [Fact]
     public async Task TransientRejectionsRetryInTheNextHourAndHistoryIsSanitized()
     {
         var clock = new Clock();
@@ -107,13 +132,14 @@ public sealed class JobsContractTests
         ["EmailReminders:SchedulerObjectId"] = Scheduler
     });
 
-    private static async Task ConfigureDueReminderAsync(ApiFactory factory, HttpClient admin)
+    private static async Task<Activity> ConfigureDueReminderAsync(ApiFactory factory, HttpClient admin)
     {
         var activity = await factory.Storage.Activities.CreateAsync(new("<inspect>", null, new(1, "months", "2026-12-05")));
         Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync("/api/reminders/smtp",
             new SmtpSettingsRequest("smtp-user", "send@example.test", "receive@example.test", "fake-password"))).StatusCode);
         Assert.Equal(HttpStatusCode.Created, (await admin.PostAsJsonAsync($"/api/activities/{activity.Id}/reminders",
             new ActivityReminderRequest(0, 9, "America/New_York"))).StatusCode);
+        return activity;
     }
 
     private static async Task<JobExecution> RunAsync(HttpClient client, string path)

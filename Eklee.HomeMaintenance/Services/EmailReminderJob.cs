@@ -101,6 +101,7 @@ public sealed class EmailReminderJob(SqliteDatabase database, ReminderSettingsSe
                 INSERT INTO ReminderDeliveries (ReminderId, DueDate, Attempt, AttemptHour, State)
                 SELECT $id, $date, 1, $hour, 'Claimed' FROM ActivityReminders
                 WHERE Id = $id AND DaysBefore = $days AND LocalHour = $localHour AND TimeZone = $zone
+                    AND EXISTS (SELECT 1 FROM Activities WHERE Id = ActivityReminders.ActivityId AND IsArchived = 0)
                     AND ($first OR EXISTS (SELECT 1 FROM ReminderDeliveries WHERE ReminderId = $id AND DueDate = $date))
                 ON CONFLICT (ReminderId, DueDate) DO UPDATE SET Attempt = Attempt + 1,
                     AttemptHour = excluded.AttemptHour, State = 'Claimed'
