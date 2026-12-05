@@ -67,20 +67,23 @@ export function SmtpSettingsPanel() {
 
 function SmtpForm({ saved }: { saved: SmtpSettings | null }) {
   const { api, changed } = useRuntime();
-  const [settings, setSettings] = useState(saved ?? { username: '', sender: '', recipient: '' });
+  const [settings, setSettings] = useState(saved ?? { username: '', sender: '', recipient: '', port: 587 });
+  const [port, setPort] = useState(String(saved?.port ?? 587));
   const [configured, setConfigured] = useState(saved !== null);
   const [secret, setSecret] = useState('');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<'saved' | 'failed' | null>(null);
   const tooManyRecipients = settings.recipient.split(',').length > 5;
+  const invalidPort = port.trim() === '' || !Number.isInteger(Number(port)) || Number(port) < 1 || Number(port) > 65535;
 
   async function save() {
-    if (tooManyRecipients) return;
+    if (tooManyRecipients || invalidPort) return;
     setBusy(true);
     setStatus(null);
     try {
-      const updated = await api.saveSmtp({ ...settings, ...(secret ? { secret } : {}) });
+      const updated = await api.saveSmtp({ ...settings, port: Number(port), ...(secret ? { secret } : {}) });
       setSettings(updated);
+      setPort(String(updated.port));
       setConfigured(true);
       setSecret('');
       setStatus('saved');
@@ -96,6 +99,9 @@ function SmtpForm({ saved }: { saved: SmtpSettings | null }) {
     {status === 'saved' && <Alert severity="success">SMTP settings saved.</Alert>}
     {status === 'failed' && <Alert severity="error">SMTP settings could not be saved.</Alert>}
     <TextField required label="SMTP username" autoComplete="off" value={settings.username} disabled={busy} onChange={event => setSettings({ ...settings, username: event.target.value })} />
+    <TextField required type="number" label="SMTP server port" value={port} disabled={busy}
+      slotProps={{ htmlInput: { min: 1, max: 65535, step: 1 } }} error={invalidPort}
+      helperText={invalidPort ? 'Enter a whole number from 1 to 65535.' : undefined} onChange={event => setPort(event.target.value)} />
     <TextField required type="email" label="Sender email" value={settings.sender} disabled={busy} onChange={event => setSettings({ ...settings, sender: event.target.value })} />
     <TextField required type="email" label="Recipient emails" slotProps={{ htmlInput: { multiple: true } }}
       helperText={tooManyRecipients ? 'Enter no more than five email addresses.' : 'Up to five addresses, separated by commas.'}

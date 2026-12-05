@@ -128,7 +128,8 @@ For an opted-in deployment, open **Settings** as the Admin. It opens **Jobs**
 by default. **Trigger now** runs the same handlers as the scheduler and refreshes
 history, including skipped and failed executions. Select **SMTP settings** to
 configure SMTP or replace its secret. Enter up to five recipient email addresses,
-separated by commas. The secret field is blank after saving,
+separated by commas. **SMTP server port** defaults to `587` and accepts whole
+numbers from `1` to `65535`. The secret field is blank after saving,
 and leaving it blank on a later edit keeps the existing secret.
 
 Once SMTP is configured, open an active activity to add, edit, or remove up to

@@ -29,9 +29,9 @@ public sealed class ReminderSettingsService(SqliteDatabase database, IConfigurat
         RequireEnabled();
         return database.ExecuteAsync(async connection =>
         {
-            using var command = SqliteDatabase.Command(connection, null, "SELECT Username, Sender, Recipient FROM ReminderSmtp;");
+            using var command = SqliteDatabase.Command(connection, null, "SELECT Username, Sender, Recipient, Port FROM ReminderSmtp;");
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            return await reader.ReadAsync(cancellationToken) ? new SmtpSettings(reader.GetString(0), reader.GetString(1), reader.GetString(2)) : null;
+            return await reader.ReadAsync(cancellationToken) ? new SmtpSettings(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetInt32(3)) : null;
         }, cancellationToken);
     }
 
@@ -44,15 +44,16 @@ public sealed class ReminderSettingsService(SqliteDatabase database, IConfigurat
             || !IsAddress(request.Sender) || request.Recipient is null || request.Recipient.Any(char.IsControl)
             || recipients is not { Length: >= 1 and <= 5 }
             || recipients.Any(recipient => !IsAddress(recipient))
+            || request.Port is < 1 or > 65535
             || (request.Secret is not null && (string.IsNullOrWhiteSpace(request.Secret) || request.Secret.Length > 4096)))
         {
-            throw Invalid("Provide a valid SMTP username, sender, one to five recipients, and secret when replacing it.");
+            throw Invalid("Provide a valid SMTP username, sender, one to five recipients, a port from 1 to 65535, and secret when replacing it.");
         }
         if (GetKey() is not { } key)
         {
             throw new ApiException(503, ErrorCode.SERVICE_UNAVAILABLE, "SMTP secret storage is unavailable.");
         }
-        var settings = new SmtpSettings(username, request.Sender!, string.Join(", ", recipients));
+        var settings = new SmtpSettings(username, request.Sender!, string.Join(", ", recipients), request.Port);
         return database.ExecuteAsync(async connection =>
         {
             using var transaction = connection.BeginTransaction(deferred: false);
@@ -71,11 +72,11 @@ public sealed class ReminderSettingsService(SqliteDatabase database, IConfigurat
                 secret = stored;
             }
             using var command = SqliteDatabase.Command(connection, transaction, """
-                INSERT INTO ReminderSmtp (Id, Username, Sender, Recipient, ProtectedSecret)
-                VALUES (1, $username, $sender, $recipient, $secret)
+                INSERT INTO ReminderSmtp (Id, Username, Sender, Recipient, ProtectedSecret, Port)
+                VALUES (1, $username, $sender, $recipient, $secret, $port)
                 ON CONFLICT (Id) DO UPDATE SET Username = excluded.Username, Sender = excluded.Sender,
-                    Recipient = excluded.Recipient, ProtectedSecret = excluded.ProtectedSecret;
-                """, ("$username", settings.Username), ("$sender", settings.Sender), ("$recipient", settings.Recipient), ("$secret", secret));
+                    Recipient = excluded.Recipient, ProtectedSecret = excluded.ProtectedSecret, Port = excluded.Port;
+                """, ("$username", settings.Username), ("$sender", settings.Sender), ("$recipient", settings.Recipient), ("$secret", secret), ("$port", settings.Port));
             await command.ExecuteNonQueryAsync(cancellationToken);
             transaction.Commit();
             return settings;
@@ -169,10 +170,10 @@ public sealed class ReminderSettingsService(SqliteDatabase database, IConfigurat
         {
             return null;
         }
-        using var command = SqliteDatabase.Command(connection, transaction, "SELECT Username, Sender, Recipient, ProtectedSecret FROM ReminderSmtp;");
+        using var command = SqliteDatabase.Command(connection, transaction, "SELECT Username, Sender, Recipient, ProtectedSecret, Port FROM ReminderSmtp;");
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken) && Unprotect(reader.GetFieldValue<byte[]>(3), key) is { } secret
-            ? new(new(reader.GetString(0), reader.GetString(1), reader.GetString(2)), secret) : null;
+            ? new(new(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetInt32(4)), secret) : null;
     }
 
     private byte[]? GetKey()

@@ -46,13 +46,15 @@ public sealed class ReminderContractTests
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await client.PutAsJsonAsync(SmtpPath, Smtp with { Secret = null })).StatusCode);
         var configured = await client.PutAsJsonAsync(SmtpPath, Smtp);
         Assert.Equal(HttpStatusCode.OK, configured.StatusCode);
+        Assert.Equal(587, (await client.GetFromJsonAsync<SmtpSettings>(SmtpPath))!.Port);
         Assert.DoesNotContain("secret", await configured.Content.ReadAsStringAsync(), StringComparison.OrdinalIgnoreCase);
         var saved = await ReadCiphertextAsync(factory);
         Assert.DoesNotContain(Smtp.Secret!, System.Text.Encoding.UTF8.GetString(saved));
         Assert.Equal(new ReminderFeatureStatus(true, true), await client.GetFromJsonAsync<ReminderFeatureStatus>("/api/reminders/status"));
 
-        var edit = await client.PutAsJsonAsync(SmtpPath, Smtp with { Recipient = "new@example.test", Secret = null });
+        var edit = await client.PutAsJsonAsync(SmtpPath, Smtp with { Recipient = "new@example.test", Secret = null, Port = 2525 });
         Assert.Equal(HttpStatusCode.OK, edit.StatusCode);
+        Assert.Equal(2525, (await client.GetFromJsonAsync<SmtpSettings>(SmtpPath))!.Port);
         var preserved = await ReadCiphertextAsync(factory);
         Assert.Equal<byte>(saved, preserved);
         Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync(SmtpPath,
@@ -130,8 +132,9 @@ public sealed class ReminderRecipientTests : IDisposable
     {
         const string input = "one@example.test, two@example.test,three@example.test, four@example.test,five@example.test";
         const string expected = "one@example.test, two@example.test, three@example.test, four@example.test, five@example.test";
-        var saved = await settings.SaveSmtpAsync(new("user", "sender@example.test", input, "secret"), default);
+        var saved = await settings.SaveSmtpAsync(new("user", "sender@example.test", input, "secret", 2525), default);
         Assert.Equal(expected, saved.Recipient);
+        Assert.Equal(2525, saved.Port);
         Assert.Equal(saved, await settings.GetSmtpAsync(default));
         using var message = new System.Net.Mail.MailMessage("sender@example.test", saved.Recipient);
         Assert.Equal(5, message.To.Count);
@@ -143,6 +146,26 @@ public sealed class ReminderRecipientTests : IDisposable
         var outcome = await job.RunAsync(new DateTimeOffset(2026, 12, 5, 14, 0, 0, TimeSpan.Zero), default);
         Assert.Equal("Succeeded", outcome.Status);
         Assert.Equal(expected, mailer.Recipient);
+        Assert.Equal(2525, mailer.Port);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(65535)]
+    public async Task BoundaryPortsPersist(int port)
+    {
+        var saved = await settings.SaveSmtpAsync(new("user", "sender@example.test", "recipient@example.test", "secret", port), default);
+        Assert.Equal(port, saved.Port);
+        Assert.Equal(saved, await settings.GetSmtpAsync(default));
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(65536)]
+    public async Task InvalidPortsAreRejected(int port)
+    {
+        await SqliteFixture.ErrorAsync(422, () => settings.SaveSmtpAsync(new("user", "sender@example.test", "recipient@example.test", "secret", port), default));
     }
 
     [Theory]
@@ -163,10 +186,12 @@ public sealed class ReminderRecipientTests : IDisposable
     private sealed class RecordingMailer : IReminderMailer
     {
         public string? Recipient { get; private set; }
+        public int Port { get; private set; }
 
-        public Task SendAsync(string username, string secret, string sender, string recipient, string html, CancellationToken cancellationToken)
+        public Task SendAsync(string username, string secret, string sender, string recipient, string html, int port, CancellationToken cancellationToken)
         {
             Recipient = recipient;
+            Port = port;
             return Task.CompletedTask;
         }
     }

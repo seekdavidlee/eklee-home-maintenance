@@ -163,7 +163,7 @@ public sealed class JobsContractTests
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public async Task SendAsync(string username, string secret, string sender, string recipient, string html, CancellationToken cancellationToken)
+        public async Task SendAsync(string username, string secret, string sender, string recipient, string html, int port, CancellationToken cancellationToken)
         {
             Bodies.Add(html);
             Entered.TrySetResult();
