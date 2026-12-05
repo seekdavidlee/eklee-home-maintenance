@@ -72,23 +72,44 @@ describe('application routes', () => {
     render(<TestProviders api={api} path="/jobs"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
     expect(await screen.findByRole('link', { name: 'Jobs', current: 'page' })).toHaveAttribute('href', '/settings/jobs');
   });
-  it('accepts up to five SMTP recipients and blocks a sixth', async () => {
+  it('adds and removes SMTP recipients up to the five-address limit', async () => {
     const api = testApi();
     const user = userEvent.setup();
-    const smtp = { username: 'operator', sender: 'sender@example.test', recipient: 'one@example.test', port: 587 };
+    const smtp = { username: 'operator', sender: 'sender@example.test', recipient: 'one@example.test,two@example.test', port: 587 };
     api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
     api.getSmtp.mockResolvedValue(smtp);
     api.saveSmtp.mockResolvedValue(smtp);
     render(<TestProviders api={api} path="/settings/smtp"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
-    const recipients = await screen.findByLabelText(/Recipient emails/);
-    const five = 'one@example.test, two@example.test, three@example.test, four@example.test, five@example.test';
-    fireEvent.change(recipients, { target: { value: `${five}, six@example.test` } });
-    expect(screen.getByText('Enter no more than five email addresses.')).toBeVisible();
+    expect(await screen.findByLabelText(/Recipient email 1/)).toHaveValue('one@example.test');
+    expect(screen.getByLabelText(/Recipient email 2/)).toHaveValue('two@example.test');
+    const add = screen.getByRole('button', { name: 'Add recipient email' });
+    for (const [index, address] of ['three@example.test', 'four@example.test', 'five@example.test'].entries()) {
+      await user.click(add);
+      await user.type(screen.getByLabelText(new RegExp(`Recipient email ${index + 3}`)), address);
+    }
+    expect(add).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Remove recipient email 2' }));
+    expect(add).toBeEnabled();
+    expect(screen.getByLabelText(/Recipient email 2/)).toHaveValue('three@example.test');
+    await user.click(screen.getByRole('button', { name: 'Save SMTP settings' }));
+    expect(api.saveSmtp).toHaveBeenCalledWith({ ...smtp, recipient: 'one@example.test,three@example.test,four@example.test,five@example.test' });
+  });
+  it('requires each recipient to be one valid email address', async () => {
+    const api = testApi();
+    const user = userEvent.setup();
+    api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
+    api.getSmtp.mockResolvedValue({ username: 'operator', sender: 'sender@example.test', recipient: 'one@example.test', port: 587 });
+    render(<TestProviders api={api} path="/settings/smtp"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
+    const first = await screen.findByLabelText(/Recipient email 1/);
+    expect(screen.getByRole('button', { name: 'Remove recipient email 1' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Add recipient email' }));
     await user.click(screen.getByRole('button', { name: 'Save SMTP settings' }));
     expect(api.saveSmtp).not.toHaveBeenCalled();
-    fireEvent.change(recipients, { target: { value: five } });
+    await user.type(screen.getByLabelText(/Recipient email 2/), 'two@example.test');
+    fireEvent.change(first, { target: { value: 'one@example.test,another@example.test' } });
     await user.click(screen.getByRole('button', { name: 'Save SMTP settings' }));
-    expect(api.saveSmtp).toHaveBeenCalledWith({ ...smtp, recipient: five.replaceAll(', ', ',') });
+    expect(api.saveSmtp).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText(/Recipient email 3/)).not.toBeInTheDocument();
   });
   it('defaults the SMTP port and saves an edited port without replacing the secret', async () => {
     const api = testApi();
@@ -102,7 +123,7 @@ describe('application routes', () => {
     expect(port).toHaveValue(587);
     await user.type(screen.getByLabelText(/SMTP username/), smtp.username);
     await user.type(screen.getByLabelText(/Sender email/), smtp.sender);
-    await user.type(screen.getByLabelText(/Recipient emails/), smtp.recipient);
+    await user.type(screen.getByLabelText(/Recipient email 1/), smtp.recipient);
     await user.type(screen.getByLabelText(/SMTP secret/), 'test-secret');
     fireEvent.change(port, { target: { value: '2525' } });
     await user.click(screen.getByRole('button', { name: 'Save SMTP settings' }));

@@ -127,8 +127,8 @@ The configured Admin is not listed as an approval and cannot be revoked there.
 For an opted-in deployment, open **Settings** as the Admin. It opens **Jobs**
 by default. **Trigger now** runs the same handlers as the scheduler and refreshes
 history, including skipped and failed executions. Select **SMTP settings** to
-configure SMTP or replace its secret. Enter up to five recipient email addresses,
-separated by commas. **SMTP server port** defaults to `587` and accepts whole
+configure SMTP or replace its secret. Add up to five recipient email addresses
+individually, and remove addresses using the delete button. **SMTP server port** defaults to `587` and accepts whole
 numbers from `1` to `65535`. The secret field is blank after saving,
 and leaving it blank on a later edit keeps the existing secret.
 

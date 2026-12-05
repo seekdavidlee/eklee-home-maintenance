@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { Alert, Button, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Alert, Button, IconButton, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography } from '@mui/material';
+import AddOutlined from '@mui/icons-material/AddOutlined';
+import DeleteOutline from '@mui/icons-material/DeleteOutlined';
 import PlayArrowOutlined from '@mui/icons-material/PlayArrowOutlined';
 import SaveOutlined from '@mui/icons-material/SaveOutlined';
 import { Pagination } from '../components/Pagination';
@@ -68,21 +70,22 @@ export function SmtpSettingsPanel() {
 function SmtpForm({ saved }: { saved: SmtpSettings | null }) {
   const { api, changed } = useRuntime();
   const [settings, setSettings] = useState(saved ?? { username: '', sender: '', recipient: '', port: 587 });
+  const [recipients, setRecipients] = useState(() => (saved?.recipient ?? '').split(',').map(recipient => recipient.trim()));
   const [port, setPort] = useState(String(saved?.port ?? 587));
   const [configured, setConfigured] = useState(saved !== null);
   const [secret, setSecret] = useState('');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<'saved' | 'failed' | null>(null);
-  const tooManyRecipients = settings.recipient.split(',').length > 5;
   const invalidPort = port.trim() === '' || !Number.isInteger(Number(port)) || Number(port) < 1 || Number(port) > 65535;
 
   async function save() {
-    if (tooManyRecipients || invalidPort) return;
+    if (recipients.length > 5 || invalidPort) return;
     setBusy(true);
     setStatus(null);
     try {
-      const updated = await api.saveSmtp({ ...settings, port: Number(port), ...(secret ? { secret } : {}) });
+      const updated = await api.saveSmtp({ ...settings, recipient: recipients.map(recipient => recipient.trim()).join(','), port: Number(port), ...(secret ? { secret } : {}) });
       setSettings(updated);
+      setRecipients(updated.recipient.split(',').map(recipient => recipient.trim()));
       setPort(String(updated.port));
       setConfigured(true);
       setSecret('');
@@ -103,9 +106,18 @@ function SmtpForm({ saved }: { saved: SmtpSettings | null }) {
       slotProps={{ htmlInput: { min: 1, max: 65535, step: 1 } }} error={invalidPort}
       helperText={invalidPort ? 'Enter a whole number from 1 to 65535.' : undefined} onChange={event => setPort(event.target.value)} />
     <TextField required type="email" label="Sender email" value={settings.sender} disabled={busy} onChange={event => setSettings({ ...settings, sender: event.target.value })} />
-    <TextField required type="email" label="Recipient emails" slotProps={{ htmlInput: { multiple: true } }}
-      helperText={tooManyRecipients ? 'Enter no more than five email addresses.' : 'Up to five addresses, separated by commas.'}
-      error={tooManyRecipients} value={settings.recipient} disabled={busy} onChange={event => setSettings({ ...settings, recipient: event.target.value })} />
+    {recipients.map((recipient, index) => <Stack key={index} direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+      <TextField required fullWidth type="email" label={`Recipient email ${index + 1}`} value={recipient} disabled={busy}
+        onChange={event => setRecipients(recipients.map((value, recipientIndex) => recipientIndex === index ? event.target.value : value))} />
+      <Tooltip title={`Remove recipient email ${index + 1}`}>
+        <span><IconButton aria-label={`Remove recipient email ${index + 1}`} disabled={busy || recipients.length === 1}
+          onClick={() => setRecipients(recipients.filter((_, recipientIndex) => recipientIndex !== index))}><DeleteOutline /></IconButton></span>
+      </Tooltip>
+    </Stack>)}
+    <Tooltip title="Add recipient email">
+      <span><IconButton aria-label="Add recipient email" disabled={busy || recipients.length >= 5}
+        onClick={() => setRecipients([...recipients, ''])}><AddOutlined /></IconButton></span>
+    </Tooltip>
     <TextField required={!configured} type="password" label={configured ? 'Replacement secret (optional)' : 'SMTP secret'} autoComplete="new-password" value={secret} disabled={busy} onChange={event => setSecret(event.target.value)} />
     <Button type="submit" startIcon={<SaveOutlined />} variant="outlined" loading={busy} sx={{ alignSelf: 'flex-start' }}>Save SMTP settings</Button>
   </Stack>;
