@@ -37,6 +37,19 @@ describe('authenticated live client', () => {
     await client.get(url);
     expect(adapter.mock.calls[0]![0].headers.get('Authorization')).toBe('Bearer test-access-token');
   });
+  it.each(['/reminders/status', '/reminders/smtp', '/jobs/executions', '/jobs/trigger', '/activities/1/reminders', '/activities/1/reminders/2'])('authenticates reminder and job path %s', async url => {
+    const { client, adapter } = setup();
+    await client.get(url);
+    const request = adapter.mock.calls[0]![0];
+    expect(axios.getUri(request)).toBe(`/api${url}`);
+    expect(request.headers.get('Authorization')).toBe('Bearer test-access-token');
+  });
+  it.each(['/reminders/other', '/reminders/smtp/extra', '/jobs/other', '/jobs/trigger/extra', '/activities/1/reminders/2/extra', '/activities/../reminders'])('blocks unsupported reminder and job path %s', async url => {
+    const { client, token, adapter } = setup();
+    await expect(client.get(url)).rejects.toThrow();
+    expect(token).not.toHaveBeenCalled();
+    expect(adapter).not.toHaveBeenCalled();
+  });
   it.each(['/access/requests/1', '/access/requests/1/other', '/access/requests/../activities'])('blocks unsupported access path %s', async url => {
     const { client, token } = setup();
     await expect(client.get(url)).rejects.toThrow();
