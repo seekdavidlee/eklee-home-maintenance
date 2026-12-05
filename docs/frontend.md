@@ -114,6 +114,7 @@ development server or its proxy publicly.
 | `/equipment/new` | Add equipment |
 | `/equipment/:id` | View and edit saved equipment |
 | `/users` | Admin-only review of pending, approved, and declined access requests |
+| `/jobs` | Admin-only execution history, manual runs, and SMTP settings when email reminders are enabled |
 
 An unapproved user can select **Request access** and then **Refresh status**.
 Pending and declined users cannot access maintenance records. A declined user
@@ -121,6 +122,17 @@ cannot submit again; the Admin can approve the original request from **Declined*
 Once approved, refresh enters the app without another sign-in. The Admin can
 revoke an approved user from **Users**; a revoked user can request access again.
 The configured Admin is not listed as an approval and cannot be revoked there.
+
+For an opted-in deployment, open **Jobs** as the Admin to configure SMTP or
+replace its secret. The secret field is blank after saving, and leaving it blank
+on a later edit keeps the existing secret. **Trigger now** runs the same handlers
+as the scheduler and refreshes history, including skipped and failed executions.
+
+Once SMTP is configured, open an active activity to add, edit, or remove up to
+five reminders. Choose the calendar days before the next due date, a whole local
+hour, and US Eastern, Central, or Pacific time. Reminder controls are hidden if
+SMTP is unconfigured; saved reminders are retained. See the
+[deployment guide](deployment.md#email-reminders) for provider and delivery details.
 
 The dashboard lists active activities by next due date, soonest first. Activities
 with the same due date are ordered by identifier; unscheduled activities appear

@@ -31,7 +31,7 @@ Register a single-tenant Entra API, expose a delegated scope, and configure thes
 
 Configure the API registration to issue v2 access tokens. Send an API access token, not an ID token, with `Authorization: Bearer <access-token>`. The bearer middleware validates an RS256 signature against HTTPS Entra metadata, the tenant-specific v2 issuer, audience, and expiration with zero clock skew.
 
-Authorization additionally requires an authenticated identity with exactly one `tid`, `oid`, and delegated `scp` claim, with the configured tenant and scope. The configured scope must be a complete space-delimited scope token. The configured Admin has access without an approval record. Other identities require an approved request for their exact tenant and object IDs. Tenant membership, application roles, display addresses, and application-only tokens do not grant access. Missing or invalid configuration denies access; there is no production bypass or local login endpoint.
+User authorization additionally requires an authenticated identity with exactly one `tid`, `oid`, and delegated `scp` claim, with the configured tenant and scope. The configured scope must be a complete space-delimited scope token. The configured Admin has access without an approval record. Other identities require an approved request for their exact tenant and object IDs. Tenant membership, application roles, display addresses, and application-only tokens do not grant access to user routes. Missing or invalid configuration denies access; there is no production bypass or local login endpoint.
 
 Invalid or absent authentication returns 401; a valid token failing the relevant policy returns 403. No client secret is needed for API token validation. Keep tokens and secrets out of committed files and chat. The [HTTP request file](../Eklee.HomeMaintenance/Eklee.HomeMaintenance.http) reads its bearer token from the local environment.
 
@@ -86,6 +86,51 @@ New entries and reassignment require an existing active activity. An entry retai
 Access request identity comes only from validated token claims. Optional name and email or preferred username are display metadata and may be absent. A declined request cannot be resubmitted, but the Admin can approve it later. A revoked user may submit a new pending request. Access is checked on every protected request, so revocation applies to existing tokens. All approved users share the same records.
 
 Lists return `{ items, page, pageSize, totalCount }`. Defaults are page 1 and page size 20; the maximum page size is 100. Invalid bounds and offset overflow are rejected. Activities sort by identifier ascending; history sorts by maintenance date descending, then identifier descending. Date filters are inclusive; reversed ranges are rejected. Empty pages and activity filters with no matches are valid.
+
+## Email Reminders And Jobs
+
+The API defaults to disabled. `EmailReminders__Enabled=true` enables the feature.
+For local testing, set `EmailReminders__EncryptionKey` through a secure local
+configuration source to a base64-encoded random 32-byte key. Without a usable
+key and stored SMTP credentials, SMTP status stays unconfigured. Azure setup
+supplies the key from [Key Vault](deployment.md#email-reminders).
+
+| Method | Path | Access And Contract |
+|--------|------|---------------------|
+| GET | `/api/reminders/status` | Approved users; `{ enabled, smtpConfigured }`, including when disabled |
+| GET | `/api/reminders/smtp` | Admin; `{ username, sender, recipient }`, or 204 before settings exist |
+| PUT | `/api/reminders/smtp` | Admin; same fields plus write-only `secret`, required on first save; omit to preserve it |
+| GET | `/api/activities/{activityId}/reminders` | Approved users; array of saved reminder settings |
+| POST | `/api/activities/{activityId}/reminders` | Approved users; create `{ daysBefore, localHour, timeZone }`, returns 201 |
+| GET | `/api/activities/{activityId}/reminders/{id}` | Approved users; retrieve one reminder |
+| PUT | `/api/activities/{activityId}/reminders/{id}` | Approved users; replace reminder settings |
+| DELETE | `/api/activities/{activityId}/reminders/{id}` | Approved users; remove the reminder, returns 204 |
+| GET | `/api/jobs/executions` | Admin; paginated execution history, newest first |
+| POST | `/api/jobs/trigger` | Admin; run enabled handlers immediately and return execution summaries |
+| POST | `/api/jobs/scheduled` | Scheduler identity only; invoke the same enabled handlers |
+
+Feature operations return 404 to authorized callers while disabled, except for
+status. Direct reminder creation or updates return 409 when SMTP is unconfigured
+or the activity is archived. Existing reminders are preserved. Invalid fields or
+a sixth reminder return 422. `daysBefore` is a nonnegative integer of calendar
+days: `0` is the due date and `1` the previous day. `localHour` is an integer from
+`0` to `23`. The supported IANA zones are `America/New_York`, `America/Chicago`,
+and `America/Los_Angeles`.
+
+Delivery uses each active activity's computed `nextDueDate` and the single
+recipient in SMTP settings. Unscheduled activities or missing credentials skip
+delivery. A nonexistent local hour at spring-forward is skipped; a repeated
+hour at fall-back uses its earlier occurrence. A job checks the current UTC hour.
+An explicit transient SMTP rejection can be retried once per hour during the
+following two hours. The application does not retry ambiguous delivery or replay
+missed initial hours. See [Delivery Troubleshooting](deployment.md#delivery-troubleshooting).
+
+Job records include `id`, `name`, `trigger` (`Scheduled` or `Manual`), `startedAt`,
+`finishedAt`, `status` (`Running`, `Succeeded`, `Failed`, or `Skipped`), and a
+sanitized `outcome`. Missing SMTP does not fail dispatch or prevent other
+handlers. Scheduler authorization requires the configured tenant, the exact
+`EmailReminders__SchedulerObjectId`, `Jobs.Invoke`, and no delegated scope. It
+does not authorize reads of history, activities, or SMTP settings.
 
 ## Error Contract
 

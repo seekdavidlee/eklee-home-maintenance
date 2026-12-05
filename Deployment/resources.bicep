@@ -36,6 +36,38 @@ param releaseDomainName string = ''
 @description('Branch custom subdomain.')
 param branchDomainName string = ''
 
+@description('Provision the hourly reminder job and enable API endpoints.')
+param emailReminders bool = false
+
+@description('Existing Key Vault with the persisted SMTP encryption key.')
+param reminderVaultName string = ''
+
+resource reminderVault 'Microsoft.KeyVault/vaults@2024-11-01' existing = if (emailReminders) {
+  name: reminderVaultName
+}
+
+resource reminderApiIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = if (emailReminders) {
+  name: '${prefix}-reminder-api'
+  location: location
+}
+
+resource schedulerIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = if (emailReminders) {
+  name: '${prefix}-reminder-scheduler'
+  location: location
+}
+
+resource reminderVaultAccess 'Microsoft.KeyVault/vaults/accessPolicies@2024-11-01' = if (emailReminders) {
+  parent: reminderVault
+  name: 'add'
+  properties: {
+    accessPolicies: [{
+      tenantId: tenantId
+      objectId: reminderApiIdentity!.properties.principalId
+      permissions: { secrets: ['get'] }
+    }]
+  }
+}
+
 resource storageAccount 'Microsoft.Storage/storageAccounts@2025-06-01' = {
   name: 'hm${uniqueString(resourceGroup().id)}'
   location: location
@@ -140,11 +172,20 @@ var redirectHost = empty(customDomainName) ? appHost : customDomainName
 resource containerApp 'Microsoft.App/containerApps@2025-07-01' = {
   name: '${prefix}-app'
   location: location
+  identity: emailReminders ? {
+    type: 'UserAssigned'
+    userAssignedIdentities: { '${reminderApiIdentity!.id}': {} }
+  } : { type: 'None' }
   properties: {
     managedEnvironmentId: managedEnvironment.id
     workloadProfileName: 'Consumption'
     configuration: {
       activeRevisionsMode: 'Multiple'
+      secrets: emailReminders ? [{
+        name: 'reminder-encryption-key'
+        keyVaultUrl: '${reminderVault!.properties.vaultUri}secrets/smtp-encryption-key'
+        identity: reminderApiIdentity!.id
+      }] : []
       ingress: {
         external: true
         targetPort: 8080
@@ -160,7 +201,7 @@ resource containerApp 'Microsoft.App/containerApps@2025-07-01' = {
         name: 'home-maintenance'
         image: containerImage
         resources: { cpu: json('0.5'), memory: '1Gi' }
-        env: [
+        env: concat([
           { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: applicationInsights.properties.ConnectionString }
           { name: 'Logging__ApplicationInsights__LogLevel__Eklee.HomeMaintenance', value: 'Information' }
           { name: 'ConnectionStrings__HomeMaintenance', value: 'Data Source=/data/home-maintenance.db;Foreign Keys=True' }
@@ -173,7 +214,11 @@ resource containerApp 'Microsoft.App/containerApps@2025-07-01' = {
           { name: 'VITE_AZURE_AD_AUTHORITY', value: '${environment().authentication.loginEndpoint}${tenantId}' }
           { name: 'VITE_AZURE_AD_REDIRECT_URI', value: 'https://${redirectHost}' }
           { name: 'VITE_API_SCOPE', value: 'api://${apiClientId}/access_as_user' }
-        ]
+        ], emailReminders ? [
+          { name: 'EmailReminders__Enabled', value: 'true' }
+          { name: 'EmailReminders__EncryptionKey', secretRef: 'reminder-encryption-key' }
+          { name: 'EmailReminders__SchedulerObjectId', value: schedulerIdentity!.properties.principalId }
+        ] : [])
         volumeMounts: [{ volumeName: 'sqlite', mountPath: '/data' }]
         probes: [{
           type: 'Readiness'
@@ -185,10 +230,46 @@ resource containerApp 'Microsoft.App/containerApps@2025-07-01' = {
       volumes: [{ name: 'sqlite', storageName: environmentStorage.name, storageType: 'AzureFile', mountOptions: 'nobrl' }]
     }
   }
+  dependsOn: [reminderVaultAccess]
+}
+
+resource reminderScheduler 'Microsoft.App/jobs@2025-07-01' = if (emailReminders) {
+  name: '${prefix}-reminder-scheduler'
+  location: location
+  identity: {
+    type: 'UserAssigned'
+    userAssignedIdentities: { '${schedulerIdentity!.id}': {} }
+  }
+  properties: {
+    environmentId: managedEnvironment.id
+    workloadProfileName: 'Consumption'
+    configuration: {
+      triggerType: 'Schedule'
+      replicaTimeout: 300
+      replicaRetryLimit: 0
+      scheduleTriggerConfig: { cronExpression: '0 * * * *', parallelism: 1, replicaCompletionCount: 1 }
+    }
+    template: {
+      containers: [{
+        name: 'scheduler'
+        image: containerImage
+        command: ['/bin/sh']
+        args: ['/app/invoke-scheduled-jobs.sh']
+        resources: { cpu: json('0.25'), memory: '0.5Gi' }
+        env: [
+          { name: 'SCHEDULER_CLIENT_ID', value: schedulerIdentity!.properties.clientId }
+          { name: 'SCHEDULER_API_RESOURCE', value: 'api://${apiClientId}' }
+          { name: 'SCHEDULER_API_HOST', value: containerApp.properties.configuration.ingress.fqdn }
+        ]
+      }]
+    }
+  }
 }
 
 output containerAppName string = containerApp.name
 output appUrl string = 'https://${containerApp.properties.configuration.ingress.fqdn}'
+output schedulerObjectId string = emailReminders ? schedulerIdentity!.properties.principalId : ''
+output reminderJobName string = emailReminders ? reminderScheduler!.name : ''
 
 var additionalTargets = maintainerTargets ? [
   { name: 'release', domain: releaseDomainName }

@@ -2,6 +2,9 @@
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/Setup-Common.ps1"
 $environment = Get-SetupEnvironment
+if ($environment['SETUP_PURPOSE'] -eq 'consumer' -and $environment['ENABLE_EMAIL_REMINDERS'] -ceq 'true') {
+	Grant-ReminderSchedulerRole -Environment $environment
+}
 $appUrl = [uri]$environment.APP_URL
 if ($appUrl.Scheme -ne 'https' -or $appUrl.AbsolutePath -ne '/' -or $appUrl.UserInfo -or $appUrl.Query -or $appUrl.Fragment) { throw 'Invalid application URL from provisioning.' }
 $targets = @(@{ name = $environment.CONTAINER_APP_NAME; url = $environment.APP_URL; domain = $environment['CUSTOM_DOMAIN_NAME'] })

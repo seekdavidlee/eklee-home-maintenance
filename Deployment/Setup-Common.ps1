@@ -488,3 +488,77 @@ function Set-MaintainerE2eIdentity {
     }
     Write-Host 'Configured GitHub runner-e2e OIDC and Entra E2E.Tester access without Azure resource permissions.'
 }
+
+function Initialize-ReminderVault {
+    param([System.Collections.IDictionary]$Target)
+    $digest = [System.Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(
+        "$($Target.subscriptionId)/$($Target.resourceGroupName)".ToLowerInvariant()))
+    $name = 'hmrem' + [Convert]::ToHexString($digest).Substring(0, 18).ToLowerInvariant()
+    $tags = @("azd-env-name=$($Target.environmentName)", 'application=eklee-home-maintenance', 'purpose=reminder-key')
+    $vaults = @(Invoke-AzureJson @('keyvault', 'list', '--resource-group', $Target.resourceGroupName))
+    if (-not @($vaults | Where-Object { $_.name -ceq $name }).Count) {
+        $null = Invoke-SetupCommand az (@('keyvault', 'create', '--name', $name, '--resource-group', $Target.resourceGroupName,
+            '--location', $Target.location, '--enable-rbac-authorization', 'false', '--enable-purge-protection', 'true',
+            '--tags') + $tags + @('--output', 'none'))
+    }
+    $vault = Invoke-AzureJson @('keyvault', 'show', '--name', $name, '--resource-group', $Target.resourceGroupName)
+    if ($vault.tags['azd-env-name'] -cne $Target.environmentName -or $vault.tags['application'] -cne 'eklee-home-maintenance' -or
+        $vault.tags['purpose'] -cne 'reminder-key' -or $vault.properties.tenantId -ne $Target.tenantId -or
+        $vault.properties.enableRbacAuthorization -ne $false -or $vault.properties.enablePurgeProtection -ne $true) {
+        throw 'The existing reminder Key Vault does not match this setup profile.'
+    }
+    $secrets = @(Invoke-AzureJson @('keyvault', 'secret', 'list', '--vault-name', $name))
+    if (-not @($secrets | Where-Object { ([uri]$_.id).AbsolutePath -ceq '/secrets/smtp-encryption-key' }).Count) {
+        $access = Invoke-AzureJson @('account', 'get-access-token', '--resource', 'https://vault.azure.net')
+        $key = [Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+        try {
+            $result = Invoke-WebRequest -Uri "https://$name.vault.azure.net/secrets/smtp-encryption-key?api-version=7.4" `
+                -Method Put -Headers @{ Authorization = "Bearer $($access.accessToken)" } -ContentType 'application/json' `
+                -Body (@{ value = $key } | ConvertTo-Json -Compress) -SkipHttpErrorCheck -ErrorAction Stop
+            if ($result.StatusCode -ne 200) { throw 'Unexpected Key Vault status.' }
+        } catch { throw 'Unable to initialize the encryption key in the reminder Key Vault. Verify the setup identity has secret list and set access.' }
+    }
+    return $name
+}
+
+function Get-ReminderSchedulerRole {
+    param([System.Collections.IDictionary]$Api, [switch]$Create)
+    $role = @{
+        id = '283f2a31-6b75-4a19-9159-a150c42d0bb8'; value = 'Jobs.Invoke'; isEnabled = $true
+        allowedMemberTypes = @('Application'); displayName = 'Invoke scheduled jobs'; description = 'Invoke the home maintenance scheduler endpoint.'
+    }
+    $roles = @($Api['appRoles'] | Where-Object { $_ })
+    $matches = @($roles | Where-Object { $_.value -ceq $role.value -or $_.id -eq $role.id })
+    if ($matches.Count -eq 0 -and $Create) {
+        Invoke-SetupGraph PATCH "https://graph.microsoft.com/v1.0/applications/$($Api.id)" @{ appRoles = @($roles) + @($role) }
+    } elseif ($matches.Count -ne 1 -or $matches[0].value -cne $role.value -or $matches[0].id -ne $role.id -or
+        -not $matches[0].isEnabled -or @($matches[0].allowedMemberTypes).Count -ne 1 -or $matches[0].allowedMemberTypes[0] -cne 'Application') {
+        throw 'The Jobs.Invoke application role is missing or conflicts with the expected role.'
+    }
+    return $role
+}
+
+function Grant-ReminderSchedulerRole {
+    param([System.Collections.IDictionary]$Environment)
+    $scheduler = [guid]$Environment['REMINDER_SCHEDULER_OBJECT_ID']
+    if ($scheduler -eq [guid]::Empty) { throw 'Provisioning did not return a scheduler identity.' }
+    $api = Invoke-AzureJson @('ad', 'app', 'show', '--id', $Environment.API_CLIENT_ID)
+    $role = Get-ReminderSchedulerRole -Api $api
+    $apiPrincipal = Get-SetupServicePrincipal $api.appId
+    $graph = 'https://graph.microsoft.com/v1.0'
+    $assignments = @()
+    $next = "$graph/servicePrincipals/$scheduler/appRoleAssignments"
+    while ($next) {
+        $page = Invoke-AzureJson @('rest', '--method', 'GET', '--url', $next)
+        $assignments += @($page['value'] | Where-Object { $_ })
+        $next = $page['@odata.nextLink']
+    }
+    if (@($assignments | Where-Object { $_.resourceId -ne $apiPrincipal.id -or $_.appRoleId -ne $role.id }).Count) {
+        throw 'The scheduler managed identity has unexpected Entra app role assignments.'
+    }
+    if (-not $assignments.Count) {
+        Invoke-SetupGraph POST "$graph/servicePrincipals/$($apiPrincipal.id)/appRoleAssignedTo" @{
+            principalId = $scheduler.ToString(); resourceId = $apiPrincipal.id; appRoleId = $role.id
+        }
+    }
+}

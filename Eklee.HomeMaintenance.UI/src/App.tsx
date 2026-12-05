@@ -10,14 +10,16 @@ import { useAccess } from './auth/accessContext';
 import { createApiClient } from './services/apiClient';
 import { createApi } from './services/api';
 import { ActivityLookup } from './services/activityLookup';
-import { RuntimeContext } from './services/Runtime';
+import { RuntimeContext, useRuntime } from './services/Runtime';
+import { useResource } from './services/useResource';
 import { AppLayout } from './components/Layout/AppLayout';
-import { NotFound } from './components/States';
+import { Failure, Loading, NotFound } from './components/States';
 import { Activities } from './pages/Activities';
 import { Dashboard } from './pages/Dashboard';
 import { ActivityDetails } from './pages/ActivityDetails';
 import { EditEquipment, EquipmentList, NewEquipment } from './pages/Equipment';
 import { Users } from './pages/Users';
+import { Jobs } from './pages/Jobs';
 import { theme } from './theme';
 
 export function App({ session }: { session: Session }) {
@@ -46,15 +48,22 @@ export function App({ session }: { session: Session }) {
 
 export function AppRoutes() {
   const access = useAccess();
+  const { api, revision } = useRuntime();
+  const feature = useResource(`reminder-status:${revision}`, api.getReminderStatus, true);
+  const admin = access?.role === 'Admin';
+  const jobsEnabled = !feature.error && feature.data?.enabled === true;
+  const jobs = !admin ? <NotFound /> : feature.error ? <Failure error={feature.error} retry={feature.retry} /> : jobsEnabled
+    ? <Jobs /> : feature.loading ? <Loading label="Loading jobs" /> : <NotFound />;
   return <Routes>
-    <Route element={<AppLayout />}>
+    <Route element={<AppLayout showJobs={admin && jobsEnabled} />}>
       <Route index element={<Dashboard />} />
       <Route path="activities" element={<Activities />} />
-      <Route path="activities/:id" element={<ActivityDetails />} />
+      <Route path="activities/:id" element={<ActivityDetails showReminders={jobsEnabled && feature.data?.smtpConfigured === true} />} />
       <Route path="equipment" element={<EquipmentList />} />
       <Route path="equipment/new" element={<NewEquipment />} />
       <Route path="equipment/:id" element={<EditEquipment />} />
       <Route path="users" element={access?.role === 'Admin' ? <Users /> : <NotFound />} />
+      <Route path="jobs" element={jobs} />
       <Route path="*" element={<NotFound />} />
     </Route>
   </Routes>;

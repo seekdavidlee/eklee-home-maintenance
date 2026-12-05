@@ -37,6 +37,11 @@ public static class Extensions
         services.AddScoped<EquipmentService>();
         services.AddScoped<IMaintenanceEntryService, MaintenanceEntryService>();
         services.AddScoped<AccessRequestService>();
+        services.AddScoped<ReminderSettingsService>();
+        services.AddSingleton(TimeProvider.System);
+        services.AddScoped<JobsService>();
+        services.AddScoped<IJobHandler, EmailReminderJob>();
+        services.AddSingleton<IReminderMailer, ReminderMailer>();
         services.Configure<EntraOptions>(configuration.GetSection(EntraOptions.SectionName));
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
         services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme).Configure<IOptions<EntraOptions>>((options, configured) =>
@@ -92,6 +97,7 @@ public static class Extensions
         services.AddScoped<IAuthorizationHandler, SingleUserAuthorizationHandler>();
         services.AddSingleton<IAuthorizationHandler, DelegatedIdentityAuthorizationHandler>();
         services.AddSingleton<IAuthorizationHandler, AdminAuthorizationHandler>();
+        services.AddSingleton<IAuthorizationHandler, SchedulerAuthorizationHandler>();
         services.AddAuthorization(options =>
         {
             var policy = new AuthorizationPolicyBuilder(JwtBearerDefaults.AuthenticationScheme)
@@ -101,6 +107,8 @@ public static class Extensions
                 .RequireAuthenticatedUser().AddRequirements(new DelegatedIdentityRequirement()).Build());
             options.AddPolicy(AdminRequirement.PolicyName, new AuthorizationPolicyBuilder(JwtBearerDefaults.AuthenticationScheme)
                 .RequireAuthenticatedUser().AddRequirements(new AdminRequirement()).Build());
+            options.AddPolicy(SchedulerRequirement.PolicyName, new AuthorizationPolicyBuilder(JwtBearerDefaults.AuthenticationScheme)
+                .RequireAuthenticatedUser().AddRequirements(new SchedulerRequirement()).Build());
             options.FallbackPolicy = policy;
         });
         return services;

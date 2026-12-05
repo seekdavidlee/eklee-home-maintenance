@@ -35,6 +35,14 @@ export function testApi() {
     createEntry: vi.fn().mockResolvedValue(entry),
     updateEntry: vi.fn().mockResolvedValue(entry),
     deleteEntry: vi.fn().mockResolvedValue(undefined),
+    getReminderStatus: vi.fn().mockResolvedValue({ enabled: false, smtpConfigured: false }),
+    getSmtp: vi.fn().mockResolvedValue(null),
+    saveSmtp: vi.fn(),
+    listReminders: vi.fn().mockResolvedValue([]),
+    saveReminder: vi.fn(),
+    deleteReminder: vi.fn().mockResolvedValue(undefined),
+    listJobs: vi.fn().mockResolvedValue({ items: [], page: 1, pageSize: 20, totalCount: 0 }),
+    triggerJobs: vi.fn().mockResolvedValue([]),
   };
 }
 

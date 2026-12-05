@@ -47,6 +47,12 @@ param releaseDomainName string = ''
 @description('Branch custom subdomain for maintainer setup.')
 param branchDomainName string = ''
 
+@description('Enable hourly email reminder dispatch for a consumer environment.')
+param emailReminders string = 'false'
+
+@description('Existing Key Vault used to retain the SMTP encryption key.')
+param reminderVaultName string = ''
+
 resource resourceGroup 'Microsoft.Resources/resourceGroups@2025-04-01' = {
   name: resourceGroupName
   location: location
@@ -72,6 +78,8 @@ module application './resources.bicep' = {
     maintainerTargets: setupPurpose == 'maintainer'
     releaseDomainName: releaseDomainName
     branchDomainName: branchDomainName
+    emailReminders: setupPurpose == 'consumer' && emailReminders == 'true'
+    reminderVaultName: reminderVaultName
   }
 }
 
@@ -82,3 +90,5 @@ output RELEASE_CONTAINER_APP_NAME string = application.outputs.releaseContainerA
 output RELEASE_APP_URL string = application.outputs.releaseAppUrl
 output BRANCH_CONTAINER_APP_NAME string = application.outputs.branchContainerAppName
 output BRANCH_APP_URL string = application.outputs.branchAppUrl
+output REMINDER_SCHEDULER_OBJECT_ID string = application.outputs.schedulerObjectId
+output REMINDER_JOB_NAME string = application.outputs.reminderJobName

@@ -2,6 +2,7 @@
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/Setup-Common.ps1"
 $environment = Get-SetupEnvironment
+$remindersEnabled = $environment['SETUP_PURPOSE'] -eq 'consumer' -and $environment['ENABLE_EMAIL_REMINDERS'] -ceq 'true'
 $target = @{
     purpose = $environment.SETUP_PURPOSE
     tenantId = $environment.AZURE_TENANT_ID
@@ -40,6 +41,24 @@ if ($groupExists) {
         throw 'Resource group is not owned by this setup profile. Use a new, dedicated resource group.'
     }
 }
+$vaultName = ''
+if ($remindersEnabled) {
+    if (-not $groupExists) {
+        $null = Invoke-SetupCommand az @('group', 'create', '--name', $target.resourceGroupName,
+            '--location', $target.location, '--subscription', $target.subscriptionId, '--tags',
+            "azd-env-name=$($target.environmentName)", "setup-purpose=$($target.purpose)", 'application=eklee-home-maintenance', '--output', 'none')
+    }
+    $vaultName = Initialize-ReminderVault -Target $target
+} elseif ($target.purpose -eq 'consumer' -and $groupExists) {
+    $jobName = "$($target.prefix)-reminder-scheduler"
+    $jobs = @(Invoke-AzureJson @('containerapp', 'job', 'list', '--resource-group', $target.resourceGroupName))
+    if (@($jobs | Where-Object { $_.name -ceq $jobName }).Count -eq 1) {
+        $null = Invoke-SetupCommand az @('containerapp', 'job', 'delete', '--name', $jobName,
+            '--resource-group', $target.resourceGroupName, '--yes', '--output', 'none')
+    }
+}
+$null = Invoke-SetupCommand azd @('env', 'set', 'ENABLE_EMAIL_REMINDERS', $(if ($remindersEnabled) { 'true' } else { 'false' }))
+$null = Invoke-SetupCommand azd @('env', 'set', 'REMINDER_VAULT_NAME', $vaultName)
 $api = Get-SetupApplication "$($target.appRegistrationName)-api"
 $spa = Get-SetupApplication "$($target.appRegistrationName)-spa"
 foreach ($application in @($api, $spa)) {
@@ -95,3 +114,4 @@ if ($groupExists) {
         }
     }
 }
+if ($remindersEnabled) { $null = Get-ReminderSchedulerRole -Api $api -Create }

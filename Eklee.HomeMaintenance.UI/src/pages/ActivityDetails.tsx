@@ -11,14 +11,15 @@ import { ActivityForm } from '../components/ActivityForm';
 import { Confirmation } from '../components/Confirmation';
 import { CompletionDialog } from '../components/EntryForm';
 import { BackLink, Failure, Loading, NotFound } from '../components/States';
+import { ActivityReminders } from '../components/ActivityReminders';
 
-export function ActivityDetails() {
+export function ActivityDetails({ showReminders = false }: { showReminders?: boolean }) {
   const { id } = useParams();
   const parsed = positiveId(id);
-  return parsed ? <Details key={parsed} id={parsed} /> : <NotFound />;
+  return parsed ? <Details key={parsed} id={parsed} showReminders={showReminders} /> : <NotFound />;
 }
 
-function Details({ id }: { id: number }) {
+function Details({ id, showReminders }: { id: number; showReminders: boolean }) {
   const { api, changed, revision } = useRuntime();
   const navigate = useNavigate();
   const location = useLocation();
@@ -45,6 +46,7 @@ function Details({ id }: { id: number }) {
         if (equipmentReturn(location.state)) void navigate(location.pathname, { replace: true, state: null });
         resource.retry();
       }} cancel={() => navigate('/activities')} />
+      {showReminders && !resource.data.isArchived && <ActivityReminders activityId={id} />}
       {!resource.data.isArchived && <Button color="secondary" startIcon={<ArchiveOutlined />} onClick={() => setArchiving(true)} sx={{ alignSelf: 'flex-start' }}>Archive activity</Button>}
       {archiving && <Confirmation title="Archive activity" label="Archive activity" icon={<ArchiveOutlined />} close={() => setArchiving(false)} write={async () => { await api.archiveActivity(id); changed(true); }} done={() => setArchiving(false)}>
         Archive {resource.data.name}? This cannot be restored.

@@ -1,4 +1,5 @@
 import type { AxiosInstance } from 'axios';
+import type { ActivityReminder, ActivityReminderRequest, JobExecution, ReminderFeatureStatus, SmtpSettings, SmtpSettingsRequest } from '../types';
 import type { AccessRequest, AccessStatus, Activity, ActivityQuery, ActivityRequest, EntryQuery, EntryRequest, Equipment, EquipmentRequest, MaintenanceEntry, PageQuery, PagedResult, RequestStatus } from '../types';
 
 export function createApi(client: AxiosInstance) {
@@ -34,6 +35,21 @@ export function createApi(client: AxiosInstance) {
     createEntry: async (body: EntryRequest) => (await client.post<MaintenanceEntry>('/maintenance-entries', body)).data,
     updateEntry: async (id: number, body: EntryRequest) => (await client.put<MaintenanceEntry>(`/maintenance-entries/${idPath(id)}`, body)).data,
     deleteEntry: async (id: number) => { await client.delete(`/maintenance-entries/${idPath(id)}`); },
+    getReminderStatus: async (signal: AbortSignal) => (await client.get<ReminderFeatureStatus>('/reminders/status', { signal })).data,
+    getSmtp: async (signal: AbortSignal) => {
+      const response = await client.get<SmtpSettings>('/reminders/smtp', { signal });
+      return response.status === 204 ? null : response.data;
+    },
+    saveSmtp: async (body: SmtpSettingsRequest) => (await client.put<SmtpSettings>('/reminders/smtp', body)).data,
+    listReminders: async (activityId: number, signal: AbortSignal) =>
+      (await client.get<ActivityReminder[]>(`/activities/${idPath(activityId)}/reminders`, { signal })).data,
+    saveReminder: async (activityId: number, id: number | null, body: ActivityReminderRequest) => {
+      const path = `/activities/${idPath(activityId)}/reminders`;
+      return id === null ? (await client.post<ActivityReminder>(path, body)).data : (await client.put<ActivityReminder>(`${path}/${idPath(id)}`, body)).data;
+    },
+    deleteReminder: async (activityId: number, id: number) => { await client.delete(`/activities/${idPath(activityId)}/reminders/${idPath(id)}`); },
+    listJobs: async (params: PageQuery, signal: AbortSignal) => (await client.get<PagedResult<JobExecution>>('/jobs/executions', { params, signal })).data,
+    triggerJobs: async () => (await client.post<JobExecution[]>('/jobs/trigger', undefined, { timeout: 230000 })).data,
   };
 }
 

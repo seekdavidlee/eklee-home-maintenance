@@ -23,6 +23,57 @@ describe('application routes', () => {
     expect(screen.getByRole('link', { name: 'Users' })).toBeVisible();
     expect(api.listAccessRequests).toHaveBeenCalled();
   });
+  it.each([['Member', true], ['Admin', false]] as const)('hides Jobs from %s when access or feature is missing', async (role, enabled) => {
+    const api = testApi();
+    api.getAccess.mockResolvedValue({ role, status: role === 'Member' ? 'Approved' : null });
+    api.getReminderStatus.mockResolvedValue({ enabled, smtpConfigured: false });
+    render(<TestProviders api={api} path="/jobs"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
+    expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'Jobs' })).not.toBeInTheDocument();
+    expect(api.listJobs).not.toHaveBeenCalled();
+    expect(api.getSmtp).not.toHaveBeenCalled();
+  });
+  it('refreshes Jobs history after a manual run and never prefills the SMTP secret', async () => {
+    const api = testApi();
+    const user = userEvent.setup();
+    const smtp = { username: 'operator', sender: 'sender@example.test', recipient: 'recipient@example.test' };
+    api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
+    api.getSmtp.mockResolvedValue(smtp);
+    api.saveSmtp.mockResolvedValue(smtp);
+    api.listJobs.mockResolvedValueOnce({ items: [], totalCount: 0, page: 1, pageSize: 20 }).mockResolvedValue({
+      items: [{ id: 1, name: 'Email reminders', trigger: 'Manual', startedAt: '2026-12-05T14:00:00Z', finishedAt: '2026-12-05T14:00:00Z', status: 'Skipped', outcome: 'No reminders were ready to send.' }],
+      totalCount: 1, page: 1, pageSize: 20,
+    });
+    render(<TestProviders api={api} path="/jobs"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
+    expect(await screen.findByRole('link', { name: 'Jobs' })).toBeVisible();
+    expect(await screen.findByText('No job executions')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Trigger now' }));
+    expect(await screen.findByRole('cell', { name: 'Skipped' })).toBeVisible();
+    expect(api.triggerJobs).toHaveBeenCalledTimes(1);
+    const password = screen.getByLabelText('Replacement secret (optional)');
+    expect(password).toHaveValue('');
+    await user.click(screen.getByRole('button', { name: 'Save SMTP settings' }));
+    expect(api.saveSmtp).toHaveBeenLastCalledWith(smtp);
+    await user.type(password, 'test-rotation');
+    await user.click(screen.getByRole('button', { name: 'Save SMTP settings' }));
+    expect(api.saveSmtp).toHaveBeenLastCalledWith({ ...smtp, secret: 'test-rotation' });
+    expect(password).toHaveValue('');
+  });
+  it.each([false, true])('gates reminder controls on SMTP readiness (%s)', async smtpConfigured => {
+    const api = testApi();
+    const user = userEvent.setup();
+    api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured });
+    render(<TestProviders api={api} path="/activities/1"><AppRoutes /></TestProviders>);
+    expect(await screen.findByRole('heading', { name: 'Activity one' })).toBeVisible();
+    if (!smtpConfigured) {
+      expect(screen.queryByRole('region', { name: 'Email reminders' })).not.toBeInTheDocument();
+      expect(api.listReminders).not.toHaveBeenCalled();
+      return;
+    }
+    await user.click(await screen.findByRole('button', { name: 'Add reminder' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save reminder' }));
+    expect(api.saveReminder).toHaveBeenCalledWith(1, null, { daysBefore: 0, localHour: 9, timeZone: 'America/New_York' });
+  });
   it.each(['/missing', '/activities/not-an-id', '/maintenance-entries', '/maintenance-entries/new', '/maintenance-entries/12'])('rejects %s without requesting private records', path => {
     const api = testApi();
     render(<TestProviders api={api} path={path}><AppRoutes /></TestProviders>);
