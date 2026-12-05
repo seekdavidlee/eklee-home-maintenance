@@ -94,7 +94,7 @@ describe('shared access boundary', () => {
     await user.click(screen.getByRole('button', { name: 'Refresh status' }));
     expect(await screen.findByRole('textbox', { name: 'Name' })).toHaveValue('Retained dialog');
   });
-  it.each(['/', '/activities/1'])('hides the completion dialog on %s after a rejected save and retains the draft', async path => {
+  it.each([['/', /^Mark complete/], ['/activities', /^Log completion/], ['/activities/1', /^Log completion/]])('hides the completion dialog on %s after a rejected save and retains the draft', async (path, action) => {
     const session = setup('ready');
     const api = testApi();
     const user = userEvent.setup();
@@ -103,7 +103,7 @@ describe('shared access boundary', () => {
       throw new AccessError('unauthorized');
     });
     render(<TestProviders api={api} path={path}><SessionContext.Provider value={session}><AccessBoundary><AppRoutes /></AccessBoundary></SessionContext.Provider></TestProviders>);
-    await user.click(await screen.findByRole('button', { name: /^Log completion/ }));
+    await user.click(await screen.findByRole('button', { name: action }));
     const dialog = within(screen.getByRole('dialog', { name: 'Log completion' }));
     const notes = dialog.getByRole('textbox', { name: /Notes/ });
     await user.type(notes, 'Retained completion');

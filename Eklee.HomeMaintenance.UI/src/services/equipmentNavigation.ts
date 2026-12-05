@@ -20,6 +20,6 @@ export interface EquipmentReturn {
 export function equipmentReturn(state: unknown): EquipmentReturn | undefined {
   if (!state || typeof state !== 'object' || !('equipmentReturn' in state)) return;
   const value = state.equipmentReturn as EquipmentReturn | undefined;
-  if (!value?.draft || !/^(\/|\/activities\/[1-9]\d*)$/.test(value.path)) return;
+  if (!value?.draft || !/^(\/activities|\/activities\/[1-9]\d*)$/.test(value.path)) return;
   return value;
 }

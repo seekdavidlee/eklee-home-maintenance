@@ -26,7 +26,7 @@ function Details({ id }: { id: number }) {
   const [logging, setLogging] = useState(false);
   const resource = useResource(`activity:${id}:${revision}`, signal => api.getActivity(id, signal), true);
   return <Stack spacing={2.5}>
-    <BackLink to="/">Back to activities</BackLink>
+    <BackLink to="/activities">Back to activities</BackLink>
     {resource.loading && <Loading label="Loading activity" />}
     {resource.error && <Failure error={resource.error} retry={resource.retry} />}
     {resource.data && <>
@@ -44,7 +44,7 @@ function Details({ id }: { id: number }) {
       <ActivityForm activity={resource.data} saved={() => {
         if (equipmentReturn(location.state)) void navigate(location.pathname, { replace: true, state: null });
         resource.retry();
-      }} cancel={() => navigate('/')} />
+      }} cancel={() => navigate('/activities')} />
       {!resource.data.isArchived && <Button color="secondary" startIcon={<ArchiveOutlined />} onClick={() => setArchiving(true)} sx={{ alignSelf: 'flex-start' }}>Archive activity</Button>}
       {archiving && <Confirmation title="Archive activity" label="Archive activity" icon={<ArchiveOutlined />} close={() => setArchiving(false)} write={async () => { await api.archiveActivity(id); changed(true); }} done={() => setArchiving(false)}>
         Archive {resource.data.name}? This cannot be restored.

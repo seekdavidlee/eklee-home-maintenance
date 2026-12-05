@@ -1,0 +1,104 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import { AppRoutes } from '../App';
+import { ApiError } from '../services/errors';
+import { activity, entry, TestProviders, testApi } from '../test/helpers';
+
+describe('upcoming maintenance dashboard', () => {
+  it('sorts all active activities across API pages and reveals five more without pagination', async () => {
+    const api = testApi();
+    const records = Array.from({ length: 102 }, (_, index) => ({
+      ...activity, id: index + 1, name: `Activity ${index + 1}`,
+      nextDueDate: index === 0 ? null : index === 100 ? '2026-01-01' : '2027-01-01',
+      isArchived: index === 101,
+    }));
+    api.listActivities.mockImplementation(async query => ({
+      items: records.slice((query.page - 1) * query.pageSize, query.page * query.pageSize),
+      ...query, totalCount: records.length,
+    }));
+    api.listEntries.mockImplementation(async query => ({ ...query, items: [], totalCount: 0 }));
+    render(<TestProviders api={api}><AppRoutes /></TestProviders>);
+    expect(await screen.findByRole('heading', { name: 'Upcoming maintenance' })).toBeVisible();
+    await screen.findByRole('link', { name: 'Activity 101' });
+    const activityLinks = () => within(screen.getByRole('main')).getAllByRole('link').map(link => link.textContent);
+    expect(activityLinks()).toEqual(['Activity 101', ...Array.from({ length: 9 }, (_, index) => `Activity ${index + 2}`)]);
+    expect(api.listActivities).toHaveBeenCalledWith({ page: 2, pageSize: 100, includeArchived: true }, expect.any(AbortSignal));
+    expect(screen.queryByRole('button', { name: /page/i })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(activityLinks()).toEqual(['Activity 101', ...Array.from({ length: 14 }, (_, index) => `Activity ${index + 2}`)]);
+    expect(screen.queryByRole('link', { name: 'Activity 102' })).not.toBeInTheDocument();
+  });
+
+  it('places unscheduled activities last and hides show more after the remaining items', async () => {
+    const api = testApi();
+    const records = Array.from({ length: 12 }, (_, index) => ({ ...activity, id: index + 1,
+      name: `Task ${index + 1}`, nextDueDate: index === 0 ? null : '2027-01-01' }));
+    api.listActivities.mockResolvedValue({ items: records, page: 1, pageSize: 100, totalCount: records.length });
+    api.listEntries.mockImplementation(async query => ({ ...query, items: [], totalCount: 0 }));
+    render(<TestProviders api={api}><AppRoutes /></TestProviders>);
+    await screen.findByRole('link', { name: 'Task 2' });
+    expect(screen.queryByRole('link', { name: 'Task 1' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(within(screen.getByRole('main')).getAllByRole('link').at(-1)).toHaveTextContent('Task 1');
+    expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
+  });
+
+  it('redirects an empty successful load to Activities and opens creation', async () => {
+    const api = testApi();
+    api.listActivities.mockImplementation(async query => ({ ...query, items: [], totalCount: 0 }));
+    render(<TestProviders api={api}><AppRoutes /></TestProviders>);
+    const dialog = await screen.findByRole('dialog', { name: 'Create activity' });
+    expect(dialog).toBeVisible();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('heading', { name: 'Activities' })).toBeVisible();
+  });
+
+  it('shows a load failure without redirecting and retries', async () => {
+    const api = testApi();
+    api.listActivities.mockRejectedValueOnce(new ApiError(503, 'Unavailable.'));
+    render(<TestProviders api={api}><AppRoutes /></TestProviders>);
+    expect(await screen.findByText('Unavailable.')).toBeVisible();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('link', { name: 'Activity one' })).toBeVisible();
+  });
+
+  it('shows the latest completion, opens full history, and refreshes after marking complete', async () => {
+    const api = testApi();
+    let completed = false;
+    api.listActivities.mockImplementation(async query => ({ ...query, items: [{ ...activity,
+      nextDueDate: completed ? '2027-02-08' : '2027-01-08' }], totalCount: 1 }));
+    api.listEntries.mockImplementation(async query => ({ ...query, items: [{ ...entry,
+      maintenanceDate: completed ? '2027-01-08' : '2026-11-08' }], totalCount: 21 }));
+    api.createEntry.mockImplementation(async () => { completed = true; return entry; });
+    render(<TestProviders api={api}><AppRoutes /></TestProviders>);
+    expect(await screen.findByText('2026-11-08')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'View maintenance history for Activity one' }));
+    const history = within(screen.getByRole('dialog', { name: 'Maintenance history for Activity one' }));
+    expect(await history.findByText('Entry notes')).toBeVisible();
+    await userEvent.click(history.getByRole('button', { name: 'Go to next page' }));
+    await waitFor(() => expect(api.listEntries).toHaveBeenCalledWith({ activityId: 1, page: 2, pageSize: 20 }, expect.any(AbortSignal)));
+    await userEvent.click(history.getByRole('button', { name: 'Close' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Mark complete for Activity one' }));
+    const completion = within(screen.getByRole('dialog', { name: 'Log completion' }));
+    fireEvent.change(completion.getByLabelText(/Completion date/), { target: { value: '2027-01-08' } });
+    await userEvent.click(completion.getByRole('button', { name: 'Save entry' }));
+    expect(await screen.findByText('2027-02-08')).toBeVisible();
+    expect(await screen.findByText('2027-01-08')).toBeVisible();
+    expect(api.createEntry).toHaveBeenCalledWith({ activityId: 1, maintenanceDate: '2027-01-08', notes: null });
+  });
+
+  it('omits completion dates when history is empty and reports history lookup failures', async () => {
+    const api = testApi();
+    api.listEntries.mockRejectedValueOnce(new ApiError(503, 'History unavailable.'))
+      .mockImplementation(async query => ({ ...query, items: [], totalCount: 0 }));
+    render(<TestProviders api={api}><AppRoutes /></TestProviders>);
+    expect(await screen.findByText('History unavailable.')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(api.listEntries).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText(/Last completed/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'View maintenance history for Activity one' }));
+    expect(await screen.findByText('No maintenance recorded')).toBeVisible();
+  });
+});
