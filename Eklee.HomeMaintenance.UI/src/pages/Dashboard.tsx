@@ -13,6 +13,14 @@ import { CompletionDialog } from '../components/EntryForm';
 import { Failure, Loading } from '../components/States';
 import { MaintenanceHistoryDialog } from './Activities';
 
+const dashboardDateFormatter = new Intl.DateTimeFormat('en-US', {
+  weekday: 'long', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+});
+
+function formatDashboardDate(date: string) {
+  return dashboardDateFormatter.format(new Date(`${date}T00:00:00Z`));
+}
+
 export function Dashboard() {
   const { api, revision } = useRuntime();
   const [visibleCount, setVisibleCount] = useState(10);
@@ -61,11 +69,11 @@ function DashboardTile({ activity, log, view }: { activity: Activity; log: () =>
         <Typography variant="h3" sx={{ overflowWrap: 'anywhere' }}><Link component={RouterLink} to={`/activities/${activity.id}`}>{activity.name}</Link></Typography>
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
           <Tooltip title="Next due"><Box component="span" role="img" tabIndex={0} aria-label="Next due" sx={{ display: 'flex' }}><EventOutlined fontSize="small" /></Box></Tooltip>
-          <Typography>{activity.nextDueDate ? <><time dateTime={activity.nextDueDate}>{activity.nextDueDate}</time> ({dueDescription})</> : 'Not scheduled'}</Typography>
+          <Typography>{activity.nextDueDate ? <><time dateTime={activity.nextDueDate}>{formatDashboardDate(activity.nextDueDate)}</time> ({dueDescription})</> : 'Not scheduled'}</Typography>
         </Stack>
         {latest.data && <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
           <Tooltip title="Last completed"><Box component="span" role="img" tabIndex={0} aria-label="Last completed" sx={{ display: 'flex' }}><TaskAltOutlined fontSize="small" /></Box></Tooltip>
-          <Typography><time dateTime={latest.data}>{latest.data}</time></Typography>
+          <Typography><time dateTime={latest.data}>{formatDashboardDate(latest.data)}</time></Typography>
         </Stack>}
         {latest.error && <Failure error={latest.error} retry={latest.retry} />}
       </Stack>

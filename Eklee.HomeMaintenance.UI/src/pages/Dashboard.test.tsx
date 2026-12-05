@@ -83,9 +83,9 @@ describe('upcoming maintenance dashboard', () => {
       ? new Promise<never>(() => {})
       : { ...query, items: [entry], totalCount: 1 });
     render(<TestProviders api={api}><AppRoutes /></TestProviders>);
-    expect(await screen.findAllByText('2026-11-08')).toHaveLength(10);
+    expect(await screen.findAllByText('Sunday, Nov 8, 2026')).toHaveLength(10);
     await userEvent.click(screen.getByRole('button', { name: 'Show more' }));
-    expect(screen.getAllByText('2026-11-08')).toHaveLength(10);
+    expect(screen.getAllByText('Sunday, Nov 8, 2026')).toHaveLength(10);
     await waitFor(() => expect(api.listEntries).toHaveBeenCalledTimes(12));
     for (let activityId = 1; activityId <= 12; activityId++) {
       expect(api.listEntries.mock.calls.filter(([query]) => query.activityId === activityId)).toHaveLength(1);
@@ -121,7 +121,8 @@ describe('upcoming maintenance dashboard', () => {
       maintenanceDate: completed ? '2027-01-08' : '2026-11-08' }], totalCount: 21 }));
     api.createEntry.mockImplementation(async () => { completed = true; return entry; });
     render(<TestProviders api={api}><AppRoutes /></TestProviders>);
-    expect(await screen.findByText('2026-11-08')).toBeVisible();
+    expect(await screen.findByText('Sunday, Nov 8, 2026')).toHaveAttribute('datetime', '2026-11-08');
+    expect(screen.getByText('Friday, Jan 8, 2027')).toHaveAttribute('datetime', '2027-01-08');
     await userEvent.click(screen.getByRole('button', { name: 'View maintenance history for Activity one' }));
     const history = within(screen.getByRole('dialog', { name: 'Maintenance history for Activity one' }));
     expect(await history.findByText('Entry notes')).toBeVisible();
@@ -132,8 +133,8 @@ describe('upcoming maintenance dashboard', () => {
     const completion = within(screen.getByRole('dialog', { name: 'Log completion' }));
     fireEvent.change(completion.getByLabelText(/Completion date/), { target: { value: '2027-01-08' } });
     await userEvent.click(completion.getByRole('button', { name: 'Save entry' }));
-    expect(await screen.findByText('2027-02-08')).toBeVisible();
-    expect(await screen.findByText('2027-01-08')).toBeVisible();
+    expect(await screen.findByText('Monday, Feb 8, 2027')).toHaveAttribute('datetime', '2027-02-08');
+    expect(await screen.findByText('Friday, Jan 8, 2027')).toHaveAttribute('datetime', '2027-01-08');
     expect(api.createEntry).toHaveBeenCalledWith({ activityId: 1, maintenanceDate: '2027-01-08', notes: null });
   });
 
