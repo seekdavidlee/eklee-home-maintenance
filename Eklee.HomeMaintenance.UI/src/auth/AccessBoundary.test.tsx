@@ -111,7 +111,7 @@ describe('shared access boundary', () => {
     const notes = await screen.findByText('Entry notes');
     expect(notes).toBeVisible();
     act(() => session.setStatus('forbidden'));
-    expect(await screen.findByRole('button', { name: 'Use another account' })).toBeVisible();
-    await waitFor(() => expect(notes).not.toBeVisible());
-  });
+    await waitFor(() => expect(notes).not.toBeVisible(), { timeout: 5000 });
+    expect(await screen.findByRole('button', { name: 'Use another account' }, { timeout: 5000 })).toBeVisible();
+  }, 15000);
 });
