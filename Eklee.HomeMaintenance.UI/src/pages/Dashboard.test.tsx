@@ -43,21 +43,37 @@ describe('upcoming maintenance dashboard', () => {
       nextDueDate: index === 0 ? null : index === 100 ? '2026-01-01' : '2027-01-01',
       isArchived: index === 101,
     }));
-    api.listActivities.mockImplementation(async query => ({
-      items: records.slice((query.page - 1) * query.pageSize, query.page * query.pageSize),
-      ...query, totalCount: records.length,
-    }));
+    api.listActivities.mockImplementation(async query => {
+      const matching = records.filter(record => query.includeArchived || !record.isArchived);
+      return { items: matching.slice((query.page - 1) * query.pageSize, query.page * query.pageSize),
+        ...query, totalCount: matching.length };
+    });
     api.listEntries.mockImplementation(async query => ({ ...query, items: [], totalCount: 0 }));
     render(<TestProviders api={api}><AppRoutes /></TestProviders>);
     expect(await screen.findByRole('heading', { name: 'Upcoming maintenance' })).toBeVisible();
     await screen.findByRole('link', { name: 'Activity 101' });
     const activityLinks = () => within(screen.getByRole('main')).getAllByRole('link').map(link => link.textContent);
     expect(activityLinks()).toEqual(['Activity 101', ...Array.from({ length: 9 }, (_, index) => `Activity ${index + 2}`)]);
-    expect(api.listActivities).toHaveBeenCalledWith({ page: 2, pageSize: 100, includeArchived: true }, expect.any(AbortSignal));
+    expect(api.listActivities).toHaveBeenCalledWith({ page: 2, pageSize: 100, includeArchived: false }, expect.any(AbortSignal));
     expect(screen.queryByRole('button', { name: /page/i })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Show more' }));
     expect(activityLinks()).toEqual(['Activity 101', ...Array.from({ length: 14 }, (_, index) => `Activity ${index + 2}`)]);
     expect(screen.queryByRole('link', { name: 'Activity 102' })).not.toBeInTheDocument();
+  });
+
+  it('loads one active activity without paging through archived activities', async () => {
+    const api = testApi();
+    const records = [activity, ...Array.from({ length: 10000 }, (_, index) => ({
+      ...activity, id: index + 2, isArchived: true,
+    }))];
+    api.listActivities.mockImplementation(async query => {
+      const matching = records.filter(record => query.includeArchived || !record.isArchived);
+      return { ...query, items: matching.slice((query.page - 1) * query.pageSize, query.page * query.pageSize), totalCount: matching.length };
+    });
+    render(<TestProviders api={api}><AppRoutes /></TestProviders>);
+    expect(await screen.findByRole('link', { name: activity.name })).toBeVisible();
+    expect(api.listActivities).toHaveBeenCalledTimes(1);
+    expect(api.listActivities).toHaveBeenCalledWith({ page: 1, pageSize: 100, includeArchived: false }, expect.any(AbortSignal));
   });
 
   it('places unscheduled activities last and hides show more after the remaining items', async () => {
@@ -136,6 +152,8 @@ describe('upcoming maintenance dashboard', () => {
     expect(await screen.findByText('Monday, Feb 8, 2027')).toHaveAttribute('datetime', '2027-02-08');
     expect(await screen.findByText('Friday, Jan 8, 2027')).toHaveAttribute('datetime', '2027-01-08');
     expect(api.createEntry).toHaveBeenCalledWith({ activityId: 1, maintenanceDate: '2027-01-08', notes: null });
+    expect(api.listActivities).toHaveBeenCalledTimes(2);
+    expect(api.listActivities).toHaveBeenLastCalledWith({ page: 1, pageSize: 100, includeArchived: false }, expect.any(AbortSignal));
   });
 
   it('omits completion dates when history is empty and reports history lookup failures', async () => {

@@ -27,7 +27,7 @@ export function Dashboard() {
   const [logging, setLogging] = useState<Activity | null>(null);
   const [viewing, setViewing] = useState<Activity | null>(null);
   const resource = useResource(`dashboard:${revision}`, async signal => {
-    const activities = await loadAllActivities(api, signal);
+    const activities = await loadAllActivities(api, signal, false);
     return activities.filter(activity => !activity.isArchived).sort((first, second) => {
       if (first.nextDueDate === null && second.nextDueDate !== null) return 1;
       if (first.nextDueDate !== null && second.nextDueDate === null) return -1;
