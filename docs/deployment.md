@@ -505,15 +505,23 @@ This is an infrastructure-only change; it does not require another image build.
 > [!WARNING]
 > SQLite over a network filesystem remains vulnerable to filesystem locking and
 > I/O failures. `nobrl` removes cross-client byte-range lock protection: enforce
-> exactly one API process and one replica, and never open the live database from
+> at most one API process and replica, and never open the live database from
 > another container, app, maintenance job, or SQLite CLI. One replica and rollback
-> journaling do not prove Azure Files is safe for every workload. Validate
+> journaling do not prove Azure Files is safe for every workload. Azure can
+> temporarily exceed the replica target during platform maintenance, so this
+> configuration cannot guarantee a single database writer. Validate
 > persistence, concurrent requests, restarts, and integrity in your Azure
 > environment before relying on this for important data. If multiple database
 > processes or clients are required, use a database architecture designed for them
 > rather than relying on this mount option.
 
-Both minimum and maximum replicas are fixed at one. Multiple-revision mode is
+The minimum replica count is zero and the maximum is one. With the default HTTP
+scale rule, the app can scale to zero after inactivity and starts again on an
+HTTP request. Azure's default cooldown is 300 seconds; actual timing varies.
+The first request after scale-to-zero can take longer while the app starts.
+Hourly reminder requests, when enabled, also wake the app. Storage and other
+Azure resources can still incur charges while the app is scaled to zero.
+Multiple-revision mode is
 used only so the hook can explicitly deactivate all old revisions. Before every
 provision, the hook deactivates old revisions and checks that their replica lists
 are empty. If shutdown is still in progress, setup stops; rerun it after shutdown.
@@ -539,7 +547,8 @@ stops old replicas, and changes only the container image with a new revision
 suffix. It does not run `azd up`, provision resources, or mutate Entra registrations.
 Rechecking replica limits and stopping old writers are necessary SQLite additions
 to the reference's image-only process. If shutdown is still in progress, rerun
-after it completes. Replica limits remain fixed at one.
+after it completes. The existing replica limits are preserved, so an image-only
+update does not enable scale-to-zero on an older deployment.
 
 Choose full setup when infrastructure or identity settings need reconciliation.
 For maintainer setup, change the profile's digest and rerun the maintainer script.

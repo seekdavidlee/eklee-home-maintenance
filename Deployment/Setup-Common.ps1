@@ -297,13 +297,13 @@ function Stop-SetupRevisions {
 }
 
 function Assert-SingleSetupRevision {
-    param([string]$ContainerAppName, [string]$ResourceGroupName, [string]$SubscriptionId)
+    param([string]$ContainerAppName, [string]$ResourceGroupName, [string]$SubscriptionId, [ValidateSet(0, 1)][int]$ExpectedMinimumReplicas = 0)
     $arguments = @('--name', $ContainerAppName, '--resource-group', $ResourceGroupName, '--subscription', $SubscriptionId)
     $app = Invoke-AzureJson (@('containerapp', 'show') + $arguments)
     $revisions = @(Invoke-AzureJson (@('containerapp', 'revision', 'list') + $arguments))
     $active = @($revisions | Where-Object { $_.properties.active })
-    if ($active.Count -ne 1 -or $app.properties.template.scale.minReplicas -ne 1 -or $app.properties.template.scale.maxReplicas -ne 1) {
-        throw 'Deployment must have exactly one active revision and min/max replicas set to one.'
+    if ($active.Count -ne 1 -or $app.properties.template.scale.minReplicas -ne $ExpectedMinimumReplicas -or $app.properties.template.scale.maxReplicas -ne 1) {
+        throw "Deployment must have exactly one active revision, minimum replicas set to $ExpectedMinimumReplicas, and maximum replicas set to one."
     }
 }
 

@@ -257,7 +257,7 @@ function Invoke-VersionOnlyUpdate {
     $group = Invoke-AzureJson @('group', 'show', '--name', $resourceGroupName, '--subscription', $subscriptionId)
     if ($group.tags['application'] -ne 'eklee-home-maintenance' -or $group.tags['azd-env-name'] -ne $environmentName) { throw 'Selected environment does not own this application resource group.' }
     $containers = @($app.properties.template.containers | Where-Object { $_.name -eq 'home-maintenance' })
-    if ($containers.Count -ne 1 -or $app.properties.template.scale.minReplicas -ne 1 -or $app.properties.template.scale.maxReplicas -ne 1) { throw 'Expected the home-maintenance container with replica limits fixed at one.' }
+    if ($containers.Count -ne 1 -or $app.properties.template.scale.minReplicas -notin @(0, 1) -or $app.properties.template.scale.maxReplicas -ne 1) { throw 'Expected the home-maintenance container with minimum replicas zero or one and maximum replicas one.' }
     Write-Host "Environment: $environmentName | subscription: $subscriptionId | resource group: $resourceGroupName | Container App: $containerAppName"
     if ($PSCmdlet.ShouldProcess($containerAppName, 'Select a release, stop old replicas, and update only the application image (downtime)')) {
         . "$RepositoryPath/Deployment/resolve-container-image.ps1"
@@ -265,7 +265,7 @@ function Invoke-VersionOnlyUpdate {
         Stop-SetupRevisions -ContainerAppName $containerAppName -ResourceGroupName $resourceGroupName -SubscriptionId $subscriptionId
         $suffix = "r$([guid]::NewGuid().ToString('N').Substring(0, 20))"
         $null = Invoke-SetupCommand az (@('containerapp', 'update') + $arguments + @('--container-name', 'home-maintenance', '--image', $image, '--revision-suffix', $suffix, '--output', 'none'))
-        Assert-SingleSetupRevision -ContainerAppName $containerAppName -ResourceGroupName $resourceGroupName -SubscriptionId $subscriptionId
+        Assert-SingleSetupRevision -ContainerAppName $containerAppName -ResourceGroupName $resourceGroupName -SubscriptionId $subscriptionId -ExpectedMinimumReplicas $app.properties.template.scale.minReplicas
         Write-Host 'Application image updated.'
     }
 }

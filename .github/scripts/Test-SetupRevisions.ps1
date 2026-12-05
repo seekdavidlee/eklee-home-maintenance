@@ -69,6 +69,26 @@ foreach ($scenario in @('provisioning', 'post-provisioning', 'replicas', 'no-rev
 }
 Write-Output 'Container app revision shutdown checks passed.'
 
+function Invoke-AzureJson {
+    param([string[]]$Arguments)
+    if ($Arguments[1] -eq 'revision') { return @{ name = 'current'; properties = @{ active = $true } } }
+    return @{ properties = @{ template = @{ scale = @{ minReplicas = $script:minimum; maxReplicas = $script:maximum } } } }
+}
+foreach ($case in @(
+    @{ minimum = 0; maximum = 1; expected = 0; passes = $true }
+    @{ minimum = 1; maximum = 1; expected = 0; passes = $false }
+    @{ minimum = 1; maximum = 1; expected = 1; passes = $true }
+    @{ minimum = 0; maximum = 2; expected = 0; passes = $false }
+)) {
+    $script:minimum = $case.minimum
+    $script:maximum = $case.maximum
+    $passed = $true
+    try { Assert-SingleSetupRevision -ContainerAppName 'test-app' -ResourceGroupName 'test-rg' -SubscriptionId 'test-sub' -ExpectedMinimumReplicas $case.expected }
+    catch { $passed = $false }
+    if ($passed -ne $case.passes) { throw "Unexpected revision validation result for minimum $($case.minimum), maximum $($case.maximum)." }
+}
+Write-Output 'Container app replica limit checks passed.'
+
 $apps = @(
     @{ name = 'test-app'; properties = @{ configuration = @{ ingress = @{ customDomains = @(
         @{ name = 'home.example.com'; bindingType = 'SniEnabled'; certificateId = '/certificates/test'; extra = 'ignored' }

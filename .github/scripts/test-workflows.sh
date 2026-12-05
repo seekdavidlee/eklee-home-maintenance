@@ -38,7 +38,10 @@ az() {
     *) echo "Unexpected Azure command: $*" >&2; return 1 ;;
   esac
 }
-curl() { printf 'curl %s\n' "$*" >> "$COMMAND_LOG"; }
+curl() {
+  printf 'curl %s\n' "$*" >> "$COMMAND_LOG"
+  if [[ "$SCENARIO" == cold-start && $(grep -c '^curl ' "$COMMAND_LOG") -eq 1 ]]; then return 1; fi
+}
 sleep() { :; }
 export -f az curl sleep
 
@@ -51,8 +54,10 @@ run_case() {
     grep -q '^containerapp replica list .*old-active' "$COMMAND_LOG"
     grep -q '^containerapp replica list .*old-inactive' "$COMMAND_LOG"
     grep -q '^containerapp update .*--container-name home-maintenance .*--image ghcr.io/' "$COMMAND_LOG"
+    grep -q -- "--min-replicas $(jq -r '.properties.template.scale.minReplicas' <<< "$APP_JSON") --max-replicas 1" "$COMMAND_LOG"
     grep -q '^containerapp ingress traffic set .*--revision-weight new=100' "$COMMAND_LOG"
     grep -q '^curl .*https://hm-test.example.com/api/health' "$COMMAND_LOG"
+    awk '/^curl / {woken=1} /^containerapp revision list / && updated && !woken {exit 1} /^containerapp update / {updated=1}' "$COMMAND_LOG"
     awk '/^containerapp replica list .*old-inactive/ {stopped=1} /^containerapp update / {if (!stopped) exit 1}' "$COMMAND_LOG"
     if grep -q -- '--set-env-vars\|--remove-env-vars' "$COMMAND_LOG"; then echo 'Deployment changed provisioned identity settings.' >&2; exit 1; fi
   else
@@ -63,12 +68,20 @@ run_case() {
 }
 
 run_case healthy success
+saved_app="$APP_JSON"
+APP_JSON=$(jq '.properties.template.scale.minReplicas = 0' <<< "$saved_app")
+run_case scale-to-zero success
+run_case cold-start success
+[[ $(grep -c '^curl ' "$COMMAND_LOG") -ge 2 ]]
+APP_JSON="$saved_app"
 run_case stuck failure
 run_case malformed failure
 run_case cli-error failure
 saved_app="$APP_JSON"
 APP_JSON=$(jq '.properties.template.scale.maxReplicas = 2' <<< "$saved_app")
 run_case wrong-scale failure
+APP_JSON=$(jq '.properties.template.scale.minReplicas = 2' <<< "$saved_app")
+run_case wrong-minimum failure
 APP_JSON=$(jq '.properties.template.volumes = []' <<< "$saved_app")
 run_case missing-mount failure
 APP_JSON="$saved_app"

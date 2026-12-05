@@ -212,7 +212,7 @@ resource containerApp 'Microsoft.App/containerApps@2025-07-01' = [for (target, i
     }
     template: {
       revisionSuffix: revisionSuffix
-      scale: { minReplicas: 1, maxReplicas: 1 }
+      scale: { minReplicas: 0, maxReplicas: 1 }
       containers: [{
         name: 'home-maintenance'
         image: containerImage

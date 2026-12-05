@@ -15,13 +15,14 @@ host=$(jq -r '.properties.configuration.ingress.fqdn' <<< "$app")
 [[ "$APP_URL" == "https://$host" && "$host" != null ]] || { echo '::error::APP_URL does not match the provisioned app.'; exit 1; }
 jq -e '
   .properties.configuration.activeRevisionsMode == "Multiple" and
-  .properties.template.scale.minReplicas == 1 and
+  (.properties.template.scale.minReplicas == 0 or .properties.template.scale.minReplicas == 1) and
   .properties.template.scale.maxReplicas == 1 and
   any(.properties.template.containers[];
     .name == "home-maintenance" and
     any(.volumeMounts[]?; .mountPath == "/data" and .volumeName == "sqlite")) and
   any(.properties.template.volumes[]?; .name == "sqlite" and .storageType == "AzureFile")
 ' <<< "$app" >/dev/null || { echo '::error::App does not match the provisioned single-writer storage contract.'; exit 1; }
+min_replicas=$(jq -r '.properties.template.scale.minReplicas' <<< "$app")
 
 revisions=$(az containerapp revision list --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" -o json)
 jq -e 'type == "array" and all(.[]; (.name | type) == "string" and (.properties.active | type) == "boolean")' <<< "$revisions" >/dev/null || { echo '::error::Invalid revision list.'; exit 1; }
@@ -46,11 +47,13 @@ done
 revision=$(az containerapp update --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" \
   --container-name home-maintenance --image "$IMAGE" \
   --revision-suffix "ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
-  --min-replicas 1 --max-replicas 1 --query properties.latestRevisionName -o tsv)
+  --min-replicas "$min_replicas" --max-replicas 1 --query properties.latestRevisionName -o tsv)
 [[ -n "$revision" && "$revision" != None ]] || { echo '::error::Update returned no revision; app may be offline.'; exit 1; }
 az containerapp ingress traffic set --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" --revision-weight "$revision=100" --output none
 
 for attempt in $(seq 1 48); do
+  healthy=false
+  if curl --fail --silent --show-error --connect-timeout 5 --max-time 15 "$APP_URL/api/health" >/dev/null; then healthy=true; fi
   revisions=$(az containerapp revision list --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" -o json)
   app=$(az containerapp show --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" -o json)
   if jq -e --arg revision "$revision" --arg image "$IMAGE" '
@@ -64,8 +67,7 @@ for attempt in $(seq 1 48); do
     jq -e --arg revision "$revision" '
       .properties.latestReadyRevisionName == $revision and
       ([.properties.configuration.ingress.traffic[]? | select(.revisionName == $revision) | .weight] | add) == 100
-    ' <<< "$app" >/dev/null &&
-    curl --fail --silent --show-error --connect-timeout 5 --max-time 15 "$APP_URL/api/health" >/dev/null; then
+    ' <<< "$app" >/dev/null && [[ "$healthy" == true ]]; then
     echo "Deployed $IMAGE to $APP_URL with one active revision."
     exit 0
   fi
