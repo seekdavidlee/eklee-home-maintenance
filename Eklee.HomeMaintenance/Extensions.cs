@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
+using OpenTelemetry.Resources;
 
 namespace Eklee.HomeMaintenance;
 
@@ -18,6 +19,9 @@ public static class Extensions
         if (!string.IsNullOrWhiteSpace(configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"]))
         {
             services.AddApplicationInsightsTelemetry();
+            var serviceName = configuration["OTEL_SERVICE_NAME"];
+            services.AddOpenTelemetry().ConfigureResource(resource => resource.AddService(
+                string.IsNullOrWhiteSpace(serviceName) ? "eklee-home-maintenance" : serviceName));
         }
         services.AddControllers().ConfigureApiBehaviorOptions(options =>
         {

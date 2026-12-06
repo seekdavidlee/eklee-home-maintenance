@@ -465,6 +465,10 @@ logs to the same workspace, including nginx and container startup failures.
 
 The API enables Application Insights when `APPLICATIONINSIGHTS_CONNECTION_STRING`
 is configured by Bicep. It collects request and dependency telemetry and API logs.
+New telemetry uses the service name `eklee-home-maintenance` in Application Map.
+Set the API container's `OTEL_SERVICE_NAME` environment variable to a nonblank
+value before starting the API to override it. Existing telemetry retains its
+original service name.
 Persistence failures log the original exception, stack trace, and SQLite error
 codes before returning a generic `503`. Unexpected API failures also log the
 original exception. Responses never include those internal details. Do not add
