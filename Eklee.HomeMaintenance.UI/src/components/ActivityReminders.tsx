@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, MenuItem, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import Add from '@mui/icons-material/Add';
+import CheckCircleOutline from '@mui/icons-material/CheckCircleOutlined';
 import ContentCopyOutlined from '@mui/icons-material/ContentCopyOutlined';
 import DeleteOutline from '@mui/icons-material/DeleteOutlined';
 import EditOutlined from '@mui/icons-material/EditOutlined';
@@ -15,6 +16,10 @@ const zones = { 'America/New_York': 'US Eastern', 'America/Chicago': 'US Central
 const hours = Array.from({ length: 24 }, (_, hour) => `${hour % 12 || 12}:00 ${hour < 12 ? 'AM' : 'PM'}`);
 const initial = { id: null, days: '0', hour: 9, zone: 'America/New_York' };
 const deliveryLabels = { Claimed: 'Delivery in progress or uncertain', Sent: 'Sent', Retry: 'Delivery failed (temporary error)', Failed: 'Delivery failed' };
+
+function attemptDate(attemptHour: string, timeZone: string) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(attemptHour));
+}
 
 export function ActivityReminders({ activityId }: { activityId: number }) {
   const { api } = useRuntime();
@@ -59,10 +64,10 @@ export function ActivityReminders({ activityId }: { activityId: number }) {
     {result.data?.map(reminder => <Stack key={reminder.id} direction="row" sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
       <Stack sx={{ flex: 1, minWidth: 0 }}>
         <Typography>{reminder.daysBefore === 0 ? 'On the due date' : `${reminder.daysBefore} days before`} · {hours[reminder.localHour]} {zones[reminder.timeZone as keyof typeof zones]}</Typography>
-        {reminder.delivery && (reminder.delivery.state === 'Failed' || reminder.delivery.state === 'Retry'
+        {reminder.delivery && (reminder.delivery.state !== 'Claimed'
           ? <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
-            <Tooltip title={deliveryLabels[reminder.delivery.state]}><Box component="span" role="img" tabIndex={0} aria-label={deliveryLabels[reminder.delivery.state]} sx={{ display: 'inline-flex' }}><ErrorOutline color="error" fontSize="small" /></Box></Tooltip>
-            <Typography variant="body2" color="text.secondary">Due {reminder.delivery.dueDate}</Typography>
+            <Tooltip title={deliveryLabels[reminder.delivery.state]}><Box component="span" role="img" tabIndex={0} aria-label={deliveryLabels[reminder.delivery.state]} sx={{ display: 'inline-flex' }}>{reminder.delivery.state === 'Sent' ? <CheckCircleOutline color="success" fontSize="small" /> : <ErrorOutline color="error" fontSize="small" />}</Box></Tooltip>
+            <Typography variant="body2" color="text.secondary">{reminder.delivery.state === 'Sent' ? 'Sent attempt' : 'Attempted'} {attemptDate(reminder.delivery.attemptHour, reminder.timeZone)}</Typography>
           </Stack>
           : <Typography variant="body2" color="text.secondary">{deliveryLabels[reminder.delivery.state]} · Due {reminder.delivery.dueDate}</Typography>)}
       </Stack>

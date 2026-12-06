@@ -226,10 +226,10 @@ describe('application routes', () => {
     api.listReminders.mockResolvedValue([{ id: 1, daysBefore: 89, localHour: 19, timeZone: 'America/Chicago',
       delivery: { dueDate: '2027-03-04', state, attemptHour: '2026-12-06T01:00:00Z' } }]);
     render(<TestProviders api={api} path="/activities/1"><AppRoutes /></TestProviders>);
-    if (state === 'Retry' || state === 'Failed') {
+    if (state !== 'Claimed') {
       const icon = await screen.findByRole('img', { name: label });
       expect(icon).toBeVisible();
-      expect(screen.getByText('Due 2027-03-04')).toBeVisible();
+      expect(screen.getByText(`${state === 'Sent' ? 'Sent attempt' : 'Attempted'} 2026-12-05`)).toBeVisible();
       await userEvent.setup().hover(icon);
       expect(await screen.findByRole('tooltip', { name: label })).toBeVisible();
     } else {
@@ -287,7 +287,7 @@ describe('application routes', () => {
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save reminder' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Check its delivery status and SMTP settings.');
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
-    expect(await screen.findByText('Sent · Due 2027-03-04')).toBeVisible();
+    expect(await screen.findByText('Sent attempt 2026-12-05')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Edit reminder' })).toBeDisabled();
   });
   it.each(['/missing', '/activities/not-an-id', '/maintenance-entries', '/maintenance-entries/new', '/maintenance-entries/12'])('rejects %s without requesting private records', path => {
