@@ -24,12 +24,16 @@ public static class Extensions
         {
             services.AddHttpContextAccessor();
             services.AddOpenTelemetry().WithTracing(builder => builder.AddProcessor(new HealthCheckActivityProcessor()));
-            services.ConfigureOpenTelemetryLoggerProvider((provider, builder) =>
-                builder.AddProcessor(new HealthCheckLogProcessor(provider.GetRequiredService<IHttpContextAccessor>())));
             services.Configure<AspNetCoreTraceInstrumentationOptions>(options =>
                 options.EnrichWithHttpRequest = (activity, request) =>
                     activity.SetCustomProperty(HealthCheckActivityProcessor.RequestProperty, request.IsHealthCheck()));
-            services.AddApplicationInsightsTelemetry(options => options.EnableTraceBasedLogsSampler = true);
+            services.AddApplicationInsightsTelemetry(options => options.EnableTraceBasedLogsSampler = false);
+            var loggerRegistration = services.Single(descriptor => descriptor.ServiceType == typeof(ILoggerProvider) &&
+                descriptor.ImplementationFactory is Func<IServiceProvider, OpenTelemetryLoggerProvider>);
+            var loggerFactory = (Func<IServiceProvider, OpenTelemetryLoggerProvider>)loggerRegistration.ImplementationFactory!;
+            services.Remove(loggerRegistration);
+            services.AddSingleton<ILoggerProvider>(provider => new HealthCheckLoggerProvider(
+                loggerFactory(provider), provider.GetRequiredService<IHttpContextAccessor>()));
             var serviceName = configuration["OTEL_SERVICE_NAME"];
             services.AddOpenTelemetry().ConfigureResource(resource => resource.AddService(
                 string.IsNullOrWhiteSpace(serviceName) ? "eklee-home-maintenance" : serviceName));

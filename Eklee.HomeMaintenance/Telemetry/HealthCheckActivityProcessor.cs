@@ -18,7 +18,7 @@ public sealed class HealthCheckActivityProcessor : BaseProcessor<Activity>
                 activity.ActivityTraceFlags &= ~ActivityTraceFlags.Recorded;
             }
         }
-        else if (IsHealthCheckActivity(activity))
+        else if (activity.Status != ActivityStatusCode.Error && IsHealthCheckActivity(activity))
         {
             activity.IsAllDataRequested = false;
             activity.ActivityTraceFlags &= ~ActivityTraceFlags.Recorded;

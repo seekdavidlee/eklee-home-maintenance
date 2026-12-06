@@ -18,8 +18,9 @@ The HTTPS profile serves `https://localhost:7200` and loopback HTTP at `http://l
 The anonymous readiness endpoint is `/api/health`. Development OpenAPI is available at `/openapi/v1.json`. Missing Entra configuration does not prevent readiness checks, but denies access to maintenance routes. Readiness verifies SQLite, not Entra discovery or permission to access private data.
 
 Successful health probes are excluded from Application Insights request telemetry
-and routine per-request logs and spans. Failed probes retain request telemetry
-and error diagnostics. Readiness checks and HTTP responses are unchanged; see
+and routine per-request logs and spans. Error and exception logs are retained;
+failed requests and error spans remain subject to trace sampling. Readiness checks
+and HTTP responses are unchanged; see
 [monitoring and failure logs](deployment.md#monitoring-and-failure-logs).
 
 ## Entra Authorization

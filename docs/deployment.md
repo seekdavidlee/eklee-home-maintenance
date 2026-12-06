@@ -471,12 +471,13 @@ value before starting the API to override it. Existing telemetry retains its
 original service name.
 
 Successful `GET /api/health` probes do not export request telemetry, routine
-per-request logs, or child spans to Application Insights. Failed health requests
-still export request telemetry and error or exception logs. Routine health logs
-below Error and child spans are suppressed even when a probe fails; use the
-failed request and its exception diagnostics to investigate. Other API telemetry
-is unchanged. This filtering requires no additional deployment settings and does
-not disable the readiness probe or change its anonymous `200` and `503` responses.
+per-request logs, or routine child spans to Application Insights. Error and
+exception logs are retained independently of trace sampling, including for
+unrelated requests. Routine health logs below Error and non-error child spans are
+suppressed even when a probe fails. Failed health requests and error child spans
+remain subject to trace sampling and may not be exported. This filtering requires
+no additional deployment settings and does not disable the readiness probe or
+change its anonymous `200` and `503` responses.
 The API also omits its own completion log for successful health probes. Container
 Apps console, nginx, and platform logs are separate from this export filter.
 
@@ -495,10 +496,8 @@ ingestion is only verifiable after deployment and can take several minutes.
 
 After deploying the updated image, check requests from the new revision's time
 window in Application Insights. Successful health requests should be absent;
-failed health requests and unrelated API requests should remain. Do not break a
-production database to generate a failed probe. The local backend regression test
-uses an isolated database and an in-memory ingestion transport to verify both
-outcomes without sending telemetry to Azure.
+failed health requests and unrelated API requests are subject to trace sampling.
+Do not break a production database to generate a failed probe.
 
 In the Log Analytics workspace's Logs view, inspect persistence exceptions:
 
