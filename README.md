@@ -34,9 +34,10 @@ Reminders use each activity's next due date. The Admin configures SMTP per app a
 ## Build Status
 
 The [CI/CD workflow](.github/workflows/cicd.yml) builds and tests the .NET solution,
-checks the frontend, and runs offline deployment checks. Pull requests validate
-changes without publishing an image or deploying. Branch and release deployments
-enable [Admin migration controls](docs/deployment.md#ci-and-releases); the `main`
+checks the frontend, and runs offline deployment checks on branch pushes. Pull
+requests do not trigger this workflow; verify the source commit's push results
+before merging. Branch and release deployments enable
+[Admin migration controls](docs/deployment.md#ci-and-releases); the `main`
 deployment leaves them disabled.
 
 ## Cost

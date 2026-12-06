@@ -367,11 +367,13 @@ resources.
 
 ## CI And Releases
 
-[CI/CD](../.github/workflows/cicd.yml) runs on every branch push and pull request,
-including documentation-only changes so release merges cannot skip validation.
-It restores, builds, and tests the .NET solution, runs frontend lint, Vitest, and
-the runtime-config build on Node 24, and runs offline setup and deployment tests.
-Pull request runs never publish images or request Azure credentials.
+[CI/CD](../.github/workflows/cicd.yml) runs on every branch push, including
+documentation-only changes. It restores, builds, and tests the .NET solution,
+runs frontend lint, Vitest, and the runtime-config build on Node 24, and runs
+offline setup and deployment tests. Pull requests do not trigger this workflow.
+Before merging, verify that the source commit's push checks passed. Push checks
+do not test the proposed merge result, and fork pushes do not run this repository's
+workflow.
 
 Successful branch pushes publish Linux amd64 images to
 `ghcr.io/<owner>/<repository>` using the existing collision-resistant branch and
@@ -392,8 +394,9 @@ The deploy job requires the Azure identity, resource group, and three app name
 and URL pairs configured by maintainer setup in the GitHub `dev` environment.
 Restrict the environment to trusted branches and configure required reviewers.
 No `VITE_*`, Key Vault, Blob Storage, or E2E identity variables are needed by the
-deployment job itself. Protect `main` with the
-`release/promotion-policy` check and require the CI test jobs on pull requests.
+deployment job itself. Protect `main` with the separate
+`release/promotion-policy` pull request check. Verify the source commit's push
+checks before merging rather than relying on a pull-request-triggered CI run.
 
 [Release validation](../.github/workflows/validate-release-promotion.yml) allows
 only same-repository `release/MAJOR.MINOR.PATCH` pull requests into `main`.
@@ -446,8 +449,8 @@ when upgrading the previous `main` and `release/*` policy. It stops on unexpecte
 branch or tag rules rather than replacing them. Use `-WhatIf` to preview changes.
 
 The suite runs automatically on pushes to allowed branches and must pass before
-the workflow publishes the runtime image or deploys. Pull requests skip this
-suite. Pushes outside the allowed patterns cannot use the `runner-e2e`
+the workflow publishes the runtime image or deploys. Pull requests do not trigger
+the suite. Pushes outside the allowed patterns cannot use the `runner-e2e`
 environment and cannot publish or deploy through this workflow.
 
 The E2E image is built as `runner-e2e` and is never published. The Playwright
