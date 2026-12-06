@@ -17,8 +17,11 @@ const hours = Array.from({ length: 24 }, (_, hour) => `${hour % 12 || 12}:00 ${h
 const initial = { id: null, days: '0', hour: 9, zone: 'America/New_York' };
 const deliveryLabels = { Claimed: 'Delivery in progress or uncertain', Sent: 'Sent', Retry: 'Delivery failed (temporary error)', Failed: 'Delivery failed' };
 
-function attemptDate(attemptHour: string, timeZone: string) {
-  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(attemptHour));
+function attemptDateTime(attemptHour: string, timeZone: string) {
+  const date = new Date(attemptHour);
+  const localDate = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+  const localTime = new Intl.DateTimeFormat('en-US', { timeZone, hour: 'numeric', minute: '2-digit', hour12: true }).format(date);
+  return `${localDate} · ${localTime} ${zones[timeZone as keyof typeof zones]}`;
 }
 
 export function ActivityReminders({ activityId }: { activityId: number }) {
@@ -67,7 +70,7 @@ export function ActivityReminders({ activityId }: { activityId: number }) {
         {reminder.delivery && (reminder.delivery.state !== 'Claimed'
           ? <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
             <Tooltip title={deliveryLabels[reminder.delivery.state]}><Box component="span" role="img" tabIndex={0} aria-label={deliveryLabels[reminder.delivery.state]} sx={{ display: 'inline-flex' }}>{reminder.delivery.state === 'Sent' ? <CheckCircleOutline color="success" fontSize="small" /> : <ErrorOutline color="error" fontSize="small" />}</Box></Tooltip>
-            <Typography variant="body2" color="text.secondary">{reminder.delivery.state === 'Sent' ? 'Sent attempt' : 'Attempted'} {attemptDate(reminder.delivery.attemptHour, reminder.timeZone)}</Typography>
+            <Typography variant="body2" color="text.secondary">{reminder.delivery.state === 'Sent' ? 'Sent attempt' : 'Attempted'} {attemptDateTime(reminder.delivery.attemptHour, reminder.timeZone)}</Typography>
           </Stack>
           : <Typography variant="body2" color="text.secondary">{deliveryLabels[reminder.delivery.state]} · Due {reminder.delivery.dueDate}</Typography>)}
       </Stack>
