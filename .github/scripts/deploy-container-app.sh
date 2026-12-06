@@ -26,6 +26,19 @@ jq -e '
 ' <<< "$app" >/dev/null || { echo '::error::App does not match the provisioned single-writer storage contract.'; exit 1; }
 min_replicas=$(jq -r '.properties.template.scale.minReplicas' <<< "$app")
 
+scheduler_name=''
+if jq -e 'any(.properties.template.containers[]; .name == "home-maintenance" and any(.env[]?; .name == "EmailReminders__Enabled" and .value == "true"))' <<< "$app" >/dev/null; then
+  jobs=$(az containerapp job list --resource-group "$RESOURCE_GROUP" -o json)
+  scheduler_name=$(jq -er --arg host "$host" '
+    [.[] | select(any(.properties.template.containers[]?;
+      .name == "scheduler" and any(.env[]?; .name == "SCHEDULER_API_HOST" and .value == $host)))] |
+    if length == 1 and .[0].properties.configuration.triggerType == "Schedule" and
+      any(.[0].properties.template.containers[];
+        .name == "scheduler" and .command == ["/bin/sh"] and .args == ["/app/invoke-scheduled-jobs.sh"])
+    then .[0].name else error("Expected one provisioned scheduler for the app") end
+  ' <<< "$jobs") || { echo '::error::Reminder scheduler does not match the app; refusing deployment.'; exit 1; }
+fi
+
 revisions=$(az containerapp revision list --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" -o json)
 jq -e 'type == "array" and all(.[]; (.name | type) == "string" and (.properties.active | type) == "boolean")' <<< "$revisions" >/dev/null || { echo '::error::Invalid revision list.'; exit 1; }
 while IFS= read -r revision; do
@@ -71,6 +84,10 @@ for attempt in $(seq 1 48); do
       .properties.latestReadyRevisionName == $revision and
       ([.properties.configuration.ingress.traffic[]? | select(.revisionName == $revision) | .weight] | add) == 100
     ' <<< "$app" >/dev/null && [[ "$healthy" == true ]]; then
+    if [[ -n "$scheduler_name" ]]; then
+      az containerapp job update --name "$scheduler_name" --resource-group "$RESOURCE_GROUP" \
+        --container-name scheduler --image "$IMAGE" --output none
+    fi
     echo "Deployed $IMAGE to $APP_URL with one active revision."
     exit 0
   fi

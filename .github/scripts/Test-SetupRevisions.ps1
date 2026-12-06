@@ -267,3 +267,115 @@ foreach ($reminderScenario in @('absent', 'false', 'true', 'scheduler')) {
     } elseif ($null -ne $failure) { throw "Disabled reminder check failed for ${reminderScenario}: $failure" }
 }
 Write-Output 'Disabled reminder deployment checks passed.'
+
+function Get-SetupEnvironment {
+    return @{
+        SETUP_PURPOSE = 'consumer'; ENABLE_EMAIL_REMINDERS = 'true'; AZURE_SUBSCRIPTION_ID = 'test-sub'
+        AZURE_TENANT_ID = 'test-tenant'; RESOURCE_GROUP = 'test-rg'; CONTAINER_APP_NAME = 'test-app'
+        REMINDER_JOB_NAME = 'test-scheduler'; REMINDER_SCHEDULER_OBJECT_ID = '11111111-1111-1111-1111-111111111111'
+    }
+}
+function Invoke-AzureJson {
+    param([string[]]$Arguments)
+    switch (($Arguments | Select-Object -First 2) -join ' ') {
+        'account show' { return @{ id = 'test-sub'; tenantId = 'test-tenant' } }
+        'containerapp job' {
+            $image = if ($script:reminderScenario -eq 'stale-image') { 'old-image' } else { 'current-image' }
+            return @{ name = 'test-scheduler'; properties = @{
+                configuration = @{ triggerType = 'Schedule'; scheduleTriggerConfig = @{ cronExpression = '0 * * * *' } }
+                template = @{ containers = @(@{ name = 'scheduler'; image = $image; env = @(@{
+                    name = 'SCHEDULER_API_HOST'; value = 'test.azurecontainerapps.io'
+                }) }) }
+            } }
+        }
+        'containerapp show' {
+            return @{ properties = @{
+                template = @{ containers = @(@{ name = 'home-maintenance'; image = 'current-image'; env = @(
+                    @{ name = 'EmailReminders__Enabled'; value = 'true' }
+                    @{ name = 'EmailReminders__EncryptionKey'; secretRef = 'reminder-encryption-key' }
+                    @{ name = 'EmailReminders__SchedulerObjectId'; value = '11111111-1111-1111-1111-111111111111' }
+                ) }) }
+                configuration = @{ ingress = @{ fqdn = 'test.azurecontainerapps.io' } }
+            } }
+        }
+        default { throw "Unexpected query: $Arguments" }
+    }
+}
+foreach ($reminderScenario in @('same-image', 'stale-image')) {
+    $failure = $null
+    try { $null = & ([scriptblock]::Create($smokeCheck)) }
+    catch { $failure = $_ }
+    if ($reminderScenario -eq 'stale-image') {
+        if ($null -eq $failure -or $failure.Exception.Message -notlike '*must use the same image*') { throw 'Stale scheduler images must be rejected.' }
+    } elseif ($null -ne $failure) { throw "Matching scheduler image check failed: $failure" }
+}
+Write-Output 'Scheduler deployment image parity checks passed.'
+
+$setupTokens = $null
+$setupErrors = $null
+$setupAst = [System.Management.Automation.Language.Parser]::ParseFile(
+    "$PSScriptRoot/../../Setup.ps1", [ref]$setupTokens, [ref]$setupErrors)
+if ($setupErrors.Count -gt 0) { throw 'Setup.ps1 must parse without errors.' }
+$updateFunction = $setupAst.Find({ param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Invoke-VersionOnlyUpdate'
+}, $true)
+$updateSource = $updateFunction.Extent.Text.Replace('. "$RepositoryPath/Deployment/resolve-container-image.ps1"', '')
+. ([scriptblock]::Create($updateSource))
+function Get-SetupEnvironment {
+    return @{
+        AZURE_SUBSCRIPTION_ID = '11111111-1111-1111-1111-111111111111'
+        RESOURCE_GROUP = 'test-rg'; CONTAINER_APP_NAME = 'test-app'; REMINDER_JOB_NAME = 'test-scheduler'
+    }
+}
+function Invoke-SetupCommand {
+    param([string]$Command, [string[]]$Arguments)
+    if ($Command -eq 'azd' -and $Arguments[1] -eq 'list') { return '[{"Name":"test-env"}]' }
+    if ($Command -eq 'azd' -and $Arguments[1] -eq 'select') { return }
+    if ($Command -ne 'az') { throw "Unexpected command: $Command" }
+    $script:imageUpdates.Add($Arguments -join ' ')
+    if ($script:updateScenario -eq 'job-failure' -and $Arguments[1] -eq 'job') { throw 'Scheduler update failed.' }
+}
+function Invoke-AzureJson {
+    param([string[]]$Arguments)
+    switch (($Arguments | Select-Object -First 3) -join ' ') {
+        'group show --name' { return @{ tags = @{ application = 'eklee-home-maintenance'; 'azd-env-name' = 'test-env' } } }
+        'containerapp show --name' {
+            $enabled = if ($script:updateScenario -eq 'disabled') { 'false' } else { 'true' }
+            return @{ properties = @{
+                configuration = @{ ingress = @{ fqdn = 'test.azurecontainerapps.io' } }
+                template = @{ scale = @{ minReplicas = 0; maxReplicas = 1 }; containers = @(@{
+                    name = 'home-maintenance'; env = @(@{ name = 'EmailReminders__Enabled'; value = $enabled })
+                }) }
+            } }
+        }
+        'containerapp job show' {
+            if ($Arguments -notcontains 'test-scheduler' -or $Arguments -notcontains 'test-rg' -or
+                $Arguments -notcontains '11111111-1111-1111-1111-111111111111') { throw 'Scheduler query must be scoped.' }
+            $hostName = if ($script:updateScenario -eq 'wrong-host') { 'other.azurecontainerapps.io' } else { 'test.azurecontainerapps.io' }
+            return @{ properties = @{
+                configuration = @{ triggerType = 'Schedule' }
+                template = @{ containers = @(@{
+                    name = 'scheduler'; command = @('/bin/sh'); args = @('/app/invoke-scheduled-jobs.sh')
+                    env = @(@{ name = 'SCHEDULER_API_HOST'; value = $hostName })
+                }) }
+            } }
+        }
+        default { throw "Unexpected query: $Arguments" }
+    }
+}
+function Resolve-ContainerImage { return "ghcr.io/example/home-maintenance@sha256:$('a' * 64)" }
+function Stop-SetupRevisions { }
+function Assert-SingleSetupRevision { }
+foreach ($updateScenario in @('enabled', 'disabled', 'wrong-host', 'job-failure')) {
+    $script:imageUpdates = [System.Collections.Generic.List[string]]::new()
+    $failure = $null
+    try { Invoke-VersionOnlyUpdate -RepositoryPath "$PSScriptRoot/../.." -Confirm:$false }
+    catch { $failure = $_ }
+    if (($null -ne $failure) -ne ($updateScenario -in @('wrong-host', 'job-failure'))) { throw "Unexpected update result: $updateScenario" }
+    $expectedUpdates = if ($updateScenario -eq 'wrong-host') { 0 } elseif ($updateScenario -eq 'disabled') { 1 } else { 2 }
+    if ($script:imageUpdates.Count -ne $expectedUpdates) { throw "Unexpected image updates: $updateScenario" }
+    if ($expectedUpdates -eq 2 -and ($script:imageUpdates[1] -notlike 'containerapp job update *--name test-scheduler *--container-name scheduler --image ghcr.io/example/home-maintenance@sha256:*')) {
+        throw 'Scheduler must be updated with the selected application image.'
+    }
+}
+Write-Output 'Consumer scheduler image update checks passed.'

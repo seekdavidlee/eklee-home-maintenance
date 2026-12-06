@@ -43,6 +43,10 @@ foreach ($slot in $slots) {
     }
     $job = @($jobs | Where-Object { $_.name -ceq $jobName })
     if ($job.Count -ne 1) { throw "Expected one scheduler named $jobName for $appName." }
+    $scheduler = @($job[0].properties.template.containers | Where-Object { $_.name -ceq 'scheduler' })
+    if ($scheduler.Count -ne 1 -or $scheduler[0].image -cne $container[0].image) {
+        throw "Scheduler $jobName must use the same image as $appName. Update the scheduler image and retry."
+    }
     $jobHost = @($job[0].properties.template.containers.env | Where-Object { $_.name -ceq 'SCHEDULER_API_HOST' })
     if ($jobHost.Count -ne 1 -or $jobHost[0].value -cne $fqdn -or
         $job[0].properties.configuration.triggerType -cne 'Schedule' -or

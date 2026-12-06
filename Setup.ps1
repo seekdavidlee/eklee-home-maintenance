@@ -258,15 +258,34 @@ function Invoke-VersionOnlyUpdate {
     if ($group.tags['application'] -ne 'eklee-home-maintenance' -or $group.tags['azd-env-name'] -ne $environmentName) { throw 'Selected environment does not own this application resource group.' }
     $containers = @($app.properties.template.containers | Where-Object { $_.name -eq 'home-maintenance' })
     if ($containers.Count -ne 1 -or $app.properties.template.scale.minReplicas -notin @(0, 1) -or $app.properties.template.scale.maxReplicas -ne 1) { throw 'Expected the home-maintenance container with minimum replicas zero or one and maximum replicas one.' }
+    $schedulerArguments = $null
+    if (@($containers[0].env | Where-Object { $_.name -ceq 'EmailReminders__Enabled' -and $_.value -ceq 'true' }).Count -gt 0) {
+        $jobName = [string]$environment['REMINDER_JOB_NAME']
+        if ($jobName -notmatch '^[a-z][a-z0-9-]{0,30}[a-z0-9]$') { throw 'The environment must have a valid reminder job output from full setup.' }
+        $schedulerArguments = @('--name', $jobName, '--resource-group', $resourceGroupName, '--subscription', $subscriptionId)
+        $job = Invoke-AzureJson (@('containerapp', 'job', 'show') + $schedulerArguments)
+        $scheduler = @($job.properties.template.containers | Where-Object { $_.name -ceq 'scheduler' })
+        $hostSettings = @($scheduler.env | Where-Object { $_.name -ceq 'SCHEDULER_API_HOST' })
+        if ($scheduler.Count -ne 1 -or $hostSettings.Count -ne 1 -or
+            $hostSettings[0].value -cne $app.properties.configuration.ingress.fqdn -or
+            $job.properties.configuration.triggerType -cne 'Schedule' -or
+            ($scheduler[0].command -join '|') -cne '/bin/sh' -or
+            ($scheduler[0].args -join '|') -cne '/app/invoke-scheduled-jobs.sh') {
+            throw 'The reminder scheduler does not match the selected application.'
+        }
+    }
     Write-Host "Environment: $environmentName | subscription: $subscriptionId | resource group: $resourceGroupName | Container App: $containerAppName"
-    if ($PSCmdlet.ShouldProcess($containerAppName, 'Select a release, stop old replicas, and update only the application image (downtime)')) {
+    if ($PSCmdlet.ShouldProcess($containerAppName, 'Select a release, stop old replicas, and update application and enabled scheduler images (downtime)')) {
         . "$RepositoryPath/Deployment/resolve-container-image.ps1"
         $image = Resolve-ContainerImage -Path $RepositoryPath
         Stop-SetupRevisions -ContainerAppName $containerAppName -ResourceGroupName $resourceGroupName -SubscriptionId $subscriptionId
         $suffix = "r$([guid]::NewGuid().ToString('N').Substring(0, 20))"
         $null = Invoke-SetupCommand az (@('containerapp', 'update') + $arguments + @('--container-name', 'home-maintenance', '--image', $image, '--revision-suffix', $suffix, '--output', 'none'))
         Assert-SingleSetupRevision -ContainerAppName $containerAppName -ResourceGroupName $resourceGroupName -SubscriptionId $subscriptionId -ExpectedMinimumReplicas $app.properties.template.scale.minReplicas
-        Write-Host 'Application image updated.'
+        if ($null -ne $schedulerArguments) {
+            $null = Invoke-SetupCommand az (@('containerapp', 'job', 'update') + $schedulerArguments + @('--container-name', 'scheduler', '--image', $image, '--output', 'none'))
+        }
+        Write-Host 'Application and enabled scheduler images updated.'
     }
 }
 

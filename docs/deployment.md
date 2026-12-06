@@ -158,14 +158,16 @@ Omit the flag for a new deployment with no reminder resources. On an existing
 consumer environment, full setup without the flag removes the scheduler and
 disables the API and UI feature. It preserves the database, Key Vault, and
 identities for re-enabling. A version-only update leaves the selected mode and
-scheduler image unchanged; use full setup to change either.
+infrastructure unchanged but updates an enabled scheduler to the same image as
+the app. Use full setup to change the reminder mode.
 
 Full [maintainer setup](../Deployment/Setup-Maintainer.ps1) enables reminders by
 default for main/dev, release, and branch. Each app has its own hourly job,
 scheduler identity, encryption vault, and SMTP settings. Each job calls only
 its matching app. Rerun full maintainer setup with an image that includes the
 scheduler launcher to add these resources to an existing environment. The
-`-E2eOnly` mode and image-only CI updates do not provision or update schedulers.
+`-E2eOnly` mode and image-only CI updates do not provision schedulers. Image-only
+CI updates synchronize an existing enabled scheduler after the app becomes healthy.
 
 ### Configure SMTP
 
@@ -199,6 +201,7 @@ For maintainer setup, run `./Deployment/Test-ReminderDeployment.ps1` to verify
 all three app-to-job mappings. After the jobs run, add `-RequireSchedulerSuccess`
 and check **Settings > Jobs** on each app. Before SMTP is configured, each page
 should show its own scheduled execution skipped with `SMTP is not configured.`.
+The check also requires the scheduler and its app to use the same image.
 
 For consumer setup:
 
@@ -219,6 +222,24 @@ For consumer setup:
   API responses and Jobs history must not contain it.
 
 ### Delivery Troubleshooting
+
+If the Container Apps Job logs report that `/app/invoke-scheduled-jobs.sh` is
+missing, check the job image. Older image-only deployments could leave the job
+on an image from before the launcher was added. Update that job to its matching
+app's current immutable image, which must include the scheduler launcher:
+
+```powershell
+$resourceGroup = '<resource-group>'
+$appName = '<matching-container-app>'
+$jobName = '<matching-scheduler-job>'
+$image = az containerapp show --name $appName --resource-group $resourceGroup --query "properties.template.containers[?name=='home-maintenance'].image | [0]" --output tsv
+if ($LASTEXITCODE -ne 0 -or $image -notmatch '^ghcr\.io/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$') { throw 'Expected the matching app image digest.' }
+az containerapp job update --name $jobName --resource-group $resourceGroup --container-name scheduler --image $image --output none
+if ($LASTEXITCODE -ne 0) { throw 'Scheduler image update failed.' }
+```
+
+Select the correct Azure subscription first. Wait for the next hourly run and
+rerun the deployment smoke check with `-RequireSchedulerSuccess`.
 
 Start with **Settings > Jobs**. An SMTP configuration skip means that saved credentials
 are missing or cannot be decrypted. A delivery failure means the API attempted
