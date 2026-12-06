@@ -52,6 +52,41 @@ public sealed class JobsContractTests
         Assert.Empty(mailer.Bodies);
     }
 
+    [Theory]
+    [InlineData("tid", ApiFactory.User, false)]
+    [InlineData("tid", null, false)]
+    [InlineData("tid", ApiFactory.Tenant, true)]
+    [InlineData("oid", ApiFactory.User, false)]
+    [InlineData("oid", null, false)]
+    [InlineData("oid", Scheduler, true)]
+    public async Task SchedulerRejectsIncorrectMissingOrDuplicateIdentityClaim(string claimType, string? claimValue, bool duplicate)
+    {
+        using var factory = Factory(new RecordingMailer(), new Clock());
+        var claims = SchedulerClaims().Where(claim => duplicate || claim.Type != claimType).ToList();
+        if (claimValue is not null)
+        {
+            claims.Add(new Claim(claimType, claimValue));
+        }
+
+        using var client = factory.AuthorizedClient(factory.Token(claims));
+        using var response = await client.PostAsync(Scheduled, null);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("not-a-guid")]
+    [InlineData("00000000-0000-0000-0000-000000000000")]
+    [InlineData(ApiFactory.User)]
+    public async Task SchedulerRejectsMissingOrInvalidObjectIdConfiguration(string? schedulerObjectId)
+    {
+        using var factory = Factory(new RecordingMailer(), new Clock(), schedulerObjectId: schedulerObjectId);
+        var claims = SchedulerClaims(objectId: schedulerObjectId == ApiFactory.User ? ApiFactory.User : Scheduler);
+        using var client = factory.AuthorizedClient(factory.Token(claims));
+        using var response = await client.PostAsync(Scheduled, null);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
     [Fact]
     public async Task OverlappingTriggersClaimOneDeliveryAndEscapeActivityName()
     {
@@ -184,10 +219,11 @@ public sealed class JobsContractTests
         Assert.DoesNotContain("Connection closed", await client.GetStringAsync(History));
     }
 
-    private static Claim[] SchedulerClaims(string role = "Jobs.Invoke") =>
-        [new("tid", ApiFactory.Tenant), new("oid", Scheduler), new("roles", role)];
+    private static Claim[] SchedulerClaims(string role = "Jobs.Invoke", string objectId = Scheduler) =>
+        [new("tid", ApiFactory.Tenant), new("oid", objectId), new("roles", role)];
 
-    private static ApiFactory Factory(RecordingMailer mailer, Clock clock, RecordingLogger? logger = null) => new(customize: services =>
+    private static ApiFactory Factory(RecordingMailer mailer, Clock clock, RecordingLogger? logger = null,
+        string? schedulerObjectId = Scheduler) => new(customize: services =>
     {
         services.AddSingleton<IReminderMailer>(mailer);
         services.AddSingleton<TimeProvider>(clock);
@@ -199,7 +235,7 @@ public sealed class JobsContractTests
     {
         ["EmailReminders:Enabled"] = "true",
         ["EmailReminders:EncryptionKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
-        ["EmailReminders:SchedulerObjectId"] = Scheduler
+        ["EmailReminders:SchedulerObjectId"] = schedulerObjectId
     });
 
     private static async Task<Activity> ConfigureDueReminderAsync(ApiFactory factory, HttpClient admin)

@@ -185,9 +185,11 @@ the secret, create a replacement with the provider, save it from **SMTP settings
 confirm delivery, and then revoke the old provider credential. Leaving the secret
 blank preserves it.
 
-After upgrading an existing deployment, the server field is blank and reminders
-remain unconfigured until the Admin enters and saves the server. Existing
-credentials and reminders are preserved.
+If your deployment applied any pre-release reminder migrations, back up the
+database and follow the [rollback procedure](api.md#persistence-and-structure)
+with the older application before deploying this version. The rollback deletes
+SMTP settings and credentials, reminders, delivery records, and job history.
+After upgrading, reconfigure SMTP and recreate the reminders.
 
 ### Deployment Smoke Check
 

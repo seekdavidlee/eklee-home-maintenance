@@ -6,6 +6,7 @@ import ContentCopyOutlined from '@mui/icons-material/ContentCopyOutlined';
 import DeleteOutline from '@mui/icons-material/DeleteOutlined';
 import EditOutlined from '@mui/icons-material/EditOutlined';
 import ErrorOutline from '@mui/icons-material/ErrorOutlineOutlined';
+import { usePrivateDialogOpen } from '../auth/accessContext';
 import { useRuntime } from '../services/Runtime';
 import { useResource } from '../services/useResource';
 import type { ActivityReminder } from '../types';
@@ -25,6 +26,7 @@ function attemptDateTime(attemptHour: string, timeZone: string) {
 }
 
 export function ActivityReminders({ activityId }: { activityId: number }) {
+  const dialogOpen = usePrivateDialogOpen();
   const { api } = useRuntime();
   const result = useResource(`reminders:${activityId}`, signal => api.listReminders(activityId, signal));
   const atLimit = (result.data?.length ?? 0) >= 5;
@@ -78,7 +80,7 @@ export function ActivityReminders({ activityId }: { activityId: number }) {
       <Tooltip title={reminder.delivery ? 'Reminders with delivery attempts cannot be edited' : 'Edit reminder'}><span><IconButton aria-label="Edit reminder" disabled={!!reminder.delivery} onClick={() => open(reminder)}><EditOutlined /></IconButton></span></Tooltip>
       <Tooltip title="Remove reminder"><IconButton aria-label="Remove reminder" onClick={() => setRemoving(reminder)}><DeleteOutline /></IconButton></Tooltip>
     </Stack>)}
-    {form && <Dialog open onClose={busy ? undefined : () => setForm(null)} aria-labelledby="reminder-title" fullWidth maxWidth="xs">
+    {form && <Dialog open={dialogOpen} onClose={busy ? undefined : () => setForm(null)} aria-labelledby="reminder-title" fullWidth maxWidth="xs">
       <DialogTitle id="reminder-title">{form.id === null ? 'Add reminder' : 'Edit reminder'}</DialogTitle>
       <Stack component="form" onSubmit={event => { event.preventDefault(); void save(); }}>
         <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
