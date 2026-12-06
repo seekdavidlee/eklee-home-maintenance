@@ -1,12 +1,16 @@
 using Eklee.HomeMaintenance.Models;
 using Eklee.HomeMaintenance.Security;
 using Eklee.HomeMaintenance.Services;
+using Eklee.HomeMaintenance.Telemetry;
 using FluentValidation;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
+using OpenTelemetry.Instrumentation.AspNetCore;
+using OpenTelemetry.Logs;
+using OpenTelemetry.Trace;
 
 namespace Eklee.HomeMaintenance;
 
@@ -17,7 +21,14 @@ public static class Extensions
     {
         if (!string.IsNullOrWhiteSpace(configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"]))
         {
-            services.AddApplicationInsightsTelemetry();
+            services.AddHttpContextAccessor();
+            services.AddOpenTelemetry().WithTracing(builder => builder.AddProcessor(new HealthCheckActivityProcessor()));
+            services.ConfigureOpenTelemetryLoggerProvider((provider, builder) =>
+                builder.AddProcessor(new HealthCheckLogProcessor(provider.GetRequiredService<IHttpContextAccessor>())));
+            services.Configure<AspNetCoreTraceInstrumentationOptions>(options =>
+                options.EnrichWithHttpRequest = (activity, request) =>
+                    activity.SetCustomProperty(HealthCheckActivityProcessor.RequestProperty, request.IsHealthCheck()));
+            services.AddApplicationInsightsTelemetry(options => options.EnableTraceBasedLogsSampler = true);
         }
         services.AddControllers().ConfigureApiBehaviorOptions(options =>
         {
@@ -157,9 +168,13 @@ public static class Extensions
             }
             finally
             {
-                app.Logger.LogInformation("HTTP {Method} completed with {StatusCode} in {ElapsedMilliseconds} ms. Trace identifier: {TraceIdentifier}",
-                    context.Request.Method, context.Response.StatusCode,
-                    System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds, context.TraceIdentifier);
+                if (!context.Request.IsHealthCheck() || context.Response.StatusCode != StatusCodes.Status200OK ||
+                    context.RequestAborted.IsCancellationRequested)
+                {
+                    app.Logger.LogInformation("HTTP {Method} completed with {StatusCode} in {ElapsedMilliseconds} ms. Trace identifier: {TraceIdentifier}",
+                        context.Request.Method, context.Response.StatusCode,
+                        System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds, context.TraceIdentifier);
+                }
             }
         });
         app.UseStatusCodePages(async status =>
@@ -193,6 +208,12 @@ public static class Extensions
         }
         return app;
     }
+
+    public static bool IsHealthCheck(this HttpRequest request) =>
+        HttpMethods.IsGet(request.Method) && IsHealthCheckPath(request.Path.Value);
+
+    public static bool IsHealthCheckPath(string? path) =>
+        string.Equals(path?.TrimEnd('/'), "/api/health", StringComparison.OrdinalIgnoreCase);
 
     public static void ValidateRequest<T>(this IValidator<T> validator, T request)
     {
