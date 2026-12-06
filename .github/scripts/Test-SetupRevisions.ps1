@@ -218,3 +218,52 @@ foreach ($healthScenario in @('healthy', 'tls-error')) {
     }
 }
 Write-Output 'Post-provision domain health flow checks passed.'
+
+function Get-SetupEnvironment {
+    return @{
+        SETUP_PURPOSE = 'consumer'; ENABLE_EMAIL_REMINDERS = 'false'; AZURE_SUBSCRIPTION_ID = 'test-sub'
+        AZURE_TENANT_ID = 'test-tenant'; RESOURCE_GROUP = 'test-rg'; RESOURCE_PREFIX = 'test'
+        CONTAINER_APP_NAME = 'test-app'
+    }
+}
+function Invoke-AzureJson {
+    param([string[]]$Arguments)
+    switch (($Arguments | Select-Object -First 2) -join ' ') {
+        'account show' { return @{ id = 'test-sub'; tenantId = 'test-tenant' } }
+        'containerapp job' {
+            if ($script:reminderScenario -eq 'scheduler') { return @{ name = 'test-reminder-scheduler' } }
+            return
+        }
+        'containerapp show' {
+            $variables = @()
+            if ($script:reminderScenario -in @('true', 'false')) {
+                $variables = @(@{ name = 'EmailReminders__Enabled'; value = $script:reminderScenario })
+            }
+            return @{ properties = @{
+                template = @{ containers = @(@{ name = 'home-maintenance'; env = $variables }) }
+                configuration = @{ ingress = @{ fqdn = 'test.azurecontainerapps.io' } }
+            } }
+        }
+        default { throw "Unexpected Azure query: $Arguments" }
+    }
+}
+function Invoke-WebRequest {
+    param($Uri, $TimeoutSec)
+    if ($Uri -cne 'https://test.azurecontainerapps.io/api/health' -or $TimeoutSec -ne 30) {
+        throw 'Unexpected reminder deployment health request.'
+    }
+    return @{ StatusCode = 200 }
+}
+$smokeCheck = (Get-Content -Raw "$PSScriptRoot/../../Deployment/Test-ReminderDeployment.ps1").Replace(
+    '. "$PSScriptRoot/Setup-Common.ps1"', '')
+foreach ($reminderScenario in @('absent', 'false', 'true', 'scheduler')) {
+    $failure = $null
+    try { $null = & ([scriptblock]::Create($smokeCheck)) }
+    catch { $failure = $_ }
+    if ($reminderScenario -in @('true', 'scheduler')) {
+        if ($null -eq $failure -or $failure.Exception.Message -notlike '*Reminders were not disabled*') {
+            throw "Disabled reminder check must reject ${reminderScenario}: $failure"
+        }
+    } elseif ($null -ne $failure) { throw "Disabled reminder check failed for ${reminderScenario}: $failure" }
+}
+Write-Output 'Disabled reminder deployment checks passed.'

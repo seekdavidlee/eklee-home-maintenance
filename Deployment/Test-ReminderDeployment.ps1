@@ -29,7 +29,8 @@ foreach ($slot in $slots) {
     if ($health.StatusCode -ne 200) { throw "$appName is not ready." }
     if (-not $enabled) {
         $jobName = "$($environment['RESOURCE_PREFIX'])-reminder-scheduler"
-        if (@($jobs | Where-Object { $_.name -ceq $jobName }).Count -ne 0 -or $settings['EmailReminders__Enabled'].value -ceq 'true') {
+        if (@($jobs | Where-Object { $_.name -ceq $jobName }).Count -ne 0 -or
+            ($settings.ContainsKey('EmailReminders__Enabled') -and $settings['EmailReminders__Enabled'].value -ceq 'true')) {
             throw "Reminders were not disabled for $appName."
         }
         Write-Output "${appName}: ready with email reminders disabled and no scheduler."

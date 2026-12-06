@@ -223,4 +223,4 @@ dotnet list Eklee.HomeMaintenance.slnx package --vulnerable --include-transitive
 
 The backend tests cover validation, CRUD, recurring due dates, history preservation, archive/reassignment concurrency, filtering, pagination, fresh schema initialization, foreign keys, persistence failures, JWT validation, authorization denial, and HTTP envelopes.
 
-The [React frontend](frontend.md) uses the same API and authorization policy. Recurring schedules track due dates without sending reminders. No hardcoded activity categories or automatic user records are included.
+The [React frontend](frontend.md) uses the same API and authorization policy. Recurring schedules track due dates, and optional email reminders are available when configured. No hardcoded activity categories or automatic user records are included.

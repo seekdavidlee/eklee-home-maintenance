@@ -200,8 +200,9 @@ should show its own scheduled execution skipped with `SMTP is not configured.`.
 
 For consumer setup:
 
-1. Run full setup without the flag. Run `./Deployment/Test-ReminderDeployment.ps1`
-  and verify there is no **Settings** link for the Admin.
+1. Run full setup without the flag. Run `./Deployment/Test-ReminderDeployment.ps1`.
+  Verify that the Admin can open **Settings > Users**, but that **Jobs** and
+  **SMTP settings** are not available.
 2. Run full setup with the flag on a fresh test database. Before configuring SMTP,
   wait for the next hourly run, then run
   `./Deployment/Test-ReminderDeployment.ps1 -RequireSchedulerSuccess`.
@@ -241,9 +242,13 @@ a process interruption can still leave a job marked `Running`.
 ## Custom Domain
 
 Custom subdomains use an Azure Container Apps managed certificate and CNAME
-validation. Setup does not create public DNS records. After provisioning, it
-skips domain repair when the custom domain returns a healthy API response over
-HTTPS with a valid certificate. Otherwise, it checks the Azure binding and
+validation. Domain and DNS setup is a one-time activity; setup does not create
+public DNS records or intend to redirect an established domain to another app.
+Verify that DNS points to the intended environment when establishing the domain.
+After provisioning, setup skips domain repair when the custom domain returns a
+healthy API response over HTTPS with a valid certificate. This health check does
+not verify which app serves the domain, so verify DNS manually if routing is in
+doubt. Otherwise, setup checks the Azure binding and
 attempts to add a missing hostname. If that fails, check the Azure error and
 the displayed TXT and CNAME records, correct the issue, and press Enter to retry.
 Add missing records at your DNS provider and allow time for public DNS
