@@ -57,8 +57,9 @@ public sealed class EmailReminderJob(SqliteDatabase database, ReminderSettingsSe
                 catch (Exception exception)
                 {
                     var status = (exception as SmtpException)?.StatusCode;
-                    state = status is SmtpStatusCode.ServiceNotAvailable or SmtpStatusCode.MailboxBusy
-                        or SmtpStatusCode.LocalErrorInProcessing or SmtpStatusCode.InsufficientStorage ? "Retry" : "Failed";
+                    state = exception is not SmtpFailedRecipientException
+                        && status is SmtpStatusCode.ServiceNotAvailable or SmtpStatusCode.MailboxBusy
+                            or SmtpStatusCode.LocalErrorInProcessing or SmtpStatusCode.InsufficientStorage ? "Retry" : "Failed";
                     var errorDetails = exception.ToString();
                     var sensitiveValues = new[] { credentials.Secret, credentials.Settings.Username,
                         credentials.Settings.Sender, credentials.Settings.Recipient, credentials.Settings.Server }
@@ -106,6 +107,25 @@ public sealed class EmailReminderJob(SqliteDatabase database, ReminderSettingsSe
         database.ExecuteAsync(async connection =>
         {
             using var transaction = connection.BeginTransaction(deferred: false);
+            using (var current = SqliteDatabase.Command(connection, transaction, """
+                SELECT a.ScheduleInterval, a.ScheduleUnit, a.FirstDueDate,
+                    (SELECT MaintenanceDate FROM MaintenanceEntries WHERE ActivityId = a.Id ORDER BY MaintenanceDate DESC, Id DESC LIMIT 1)
+                FROM ActivityReminders r JOIN Activities a ON a.Id = r.ActivityId
+                WHERE r.Id = $id AND a.IsArchived = 0 AND a.ScheduleInterval IS NOT NULL;
+                """, ("$id", candidate.Id)))
+            await using (var reader = await current.ExecuteReaderAsync(cancellationToken))
+            {
+                if (!await reader.ReadAsync(cancellationToken))
+                {
+                    return false;
+                }
+                var schedule = new ActivitySchedule(reader.GetInt32(0), reader.GetString(1), reader.GetString(2));
+                var dueDate = ActivityService.NextDueDate(schedule, reader.IsDBNull(3) ? null : reader.GetString(3));
+                if (dueDate != candidate.DueDate)
+                {
+                    return false;
+                }
+            }
             using var command = SqliteDatabase.Command(connection, transaction, """
                 INSERT INTO ReminderDeliveries (ReminderId, DueDate, Attempt, AttemptHour, State)
                 SELECT $id, $date, 1, $hour, 'Claimed' FROM ActivityReminders

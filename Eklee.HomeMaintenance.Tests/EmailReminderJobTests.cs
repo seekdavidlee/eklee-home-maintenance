@@ -1,0 +1,126 @@
+using System.Net.Mail;
+using Eklee.HomeMaintenance.Models;
+using Eklee.HomeMaintenance.Services;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Eklee.HomeMaintenance.Tests;
+
+public sealed class EmailReminderJobTests
+{
+    private static readonly DateTimeOffset Start = new(2026, 12, 5, 14, 0, 0, TimeSpan.Zero);
+
+    [Theory]
+    [InlineData("single", "Failed", 1)]
+    [InlineData("multiple", "Failed", 1)]
+    [InlineData("transient", "Retry", 2)]
+    public async Task RecipientFailuresAreNotRetried(string failure, string expectedState, int expectedAttempts)
+    {
+        using var fixture = new SqliteFixture();
+        var settings = CreateSettings(fixture);
+        var activity = await ConfigureReminderAsync(fixture, settings);
+        var recipientError = new SmtpFailedRecipientException(SmtpStatusCode.MailboxBusy, "rejected@example.test");
+        var mailer = new RecordingMailer
+        {
+            Error = failure switch
+            {
+                "single" => recipientError,
+                "multiple" => new SmtpFailedRecipientsException("Recipients rejected", [recipientError]),
+                _ => new SmtpException(SmtpStatusCode.MailboxBusy, "temporary")
+            }
+        };
+        var job = new EmailReminderJob(fixture.Database, settings, mailer, NullLogger<EmailReminderJob>.Instance);
+
+        Assert.Equal("Failed", (await job.RunAsync(Start, CancellationToken.None)).Status);
+        var reminder = Assert.Single(await settings.ListAsync(activity.Id, CancellationToken.None));
+        Assert.Equal(expectedState, reminder.Delivery!.State);
+        mailer.Error = null;
+        await job.RunAsync(Start.AddHours(1), CancellationToken.None);
+        Assert.Equal(expectedAttempts, mailer.Attempts);
+    }
+
+    [Theory]
+    [InlineData("rescheduled", 1)]
+    [InlineData("unscheduled", 1)]
+    [InlineData("completed", 1)]
+    [InlineData("unchanged", 2)]
+    public async Task DueDateIsRecheckedBeforeClaimingEachReminder(string change, int expectedAttempts)
+    {
+        using var fixture = new SqliteFixture();
+        var settings = CreateSettings(fixture);
+        var activity = await ConfigureReminderAsync(fixture, settings);
+        await settings.SaveAsync(activity.Id, null, new(0, 8, "America/Chicago"), CancellationToken.None);
+        var mailer = new RecordingMailer { Pause = true };
+        var job = new EmailReminderJob(fixture.Database, settings, mailer, NullLogger<EmailReminderJob>.Instance);
+
+        var running = job.RunAsync(Start, CancellationToken.None);
+        try
+        {
+            await mailer.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            if (change == "rescheduled")
+            {
+                await fixture.Activities.UpdateAsync(activity.Id, new("Activity", null, new(1, "months", "2026-12-06")));
+            }
+            else if (change == "unscheduled")
+            {
+                await fixture.Activities.UpdateAsync(activity.Id, new("Activity", null));
+            }
+            else if (change == "completed")
+            {
+                await fixture.Entries.CreateAsync(new(activity.Id, "2026-12-05", null));
+            }
+        }
+        finally
+        {
+            mailer.Release.TrySetResult();
+        }
+
+        Assert.Equal("Succeeded", (await running).Status);
+        Assert.Equal(expectedAttempts, mailer.Attempts);
+        var reminders = await settings.ListAsync(activity.Id, CancellationToken.None);
+        Assert.Equal(expectedAttempts == 2 ? "Sent" : null, reminders[1].Delivery?.State);
+    }
+
+    private static ReminderSettingsService CreateSettings(SqliteFixture fixture)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["EmailReminders:Enabled"] = "true",
+            ["EmailReminders:EncryptionKey"] = Convert.ToBase64String(new byte[32])
+        }).Build();
+        return new ReminderSettingsService(fixture.Database, configuration);
+    }
+
+    private static async Task<Activity> ConfigureReminderAsync(SqliteFixture fixture, ReminderSettingsService settings)
+    {
+        var activity = await fixture.Activities.CreateAsync(new("Activity", null, new(1, "months", "2026-12-05")));
+        await settings.SaveSmtpAsync(new("smtp-user", "sender@example.test", "first@example.test, rejected@example.test",
+            "test-secret", Server: "mail.example.test"), CancellationToken.None);
+        await settings.SaveAsync(activity.Id, null, new(0, 9, "America/New_York"), CancellationToken.None);
+        return activity;
+    }
+
+    private sealed class RecordingMailer : IReminderMailer
+    {
+        public SmtpException? Error { get; set; }
+        public bool Pause { get; init; }
+        public int Attempts { get; private set; }
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task SendAsync(string server, string username, string secret, string sender, string recipient, string html,
+            int port, CancellationToken cancellationToken)
+        {
+            Attempts++;
+            Entered.TrySetResult();
+            if (Pause)
+            {
+                await Release.Task.WaitAsync(cancellationToken);
+            }
+            if (Error is not null)
+            {
+                throw Error;
+            }
+        }
+    }
+}

@@ -136,8 +136,10 @@ recipients in SMTP settings. Unscheduled activities or missing credentials skip
 delivery. A nonexistent local hour at spring-forward is skipped; a repeated
 hour at fall-back uses its earlier occurrence. A job checks the current UTC hour.
 An explicit transient SMTP rejection can be retried once per hour during the
-following two hours. The application does not retry ambiguous delivery or replay
-missed initial hours. See [Delivery Troubleshooting](deployment.md#delivery-troubleshooting).
+following two hours. Recipient-specific failures are not retried because some
+recipients may already have received the message. The application does not retry
+ambiguous delivery or replay missed initial hours. See
+[Delivery Troubleshooting](deployment.md#delivery-troubleshooting).
 
 Job records include `id`, `name`, `trigger` (`Scheduled` or `Manual`), `startedAt`,
 `finishedAt`, `status` (`Running`, `Succeeded`, `Failed`, or `Skipped`), and a
