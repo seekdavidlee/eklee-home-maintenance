@@ -64,8 +64,8 @@ function Assert-SkillCommitIssueReference {
         [Parameter(Mandatory)][ValidateRange(1, [int]::MaxValue)][int]$IssueNumber
     )
 
-    if ($Message -cnotmatch "(?m)^Refs #${IssueNumber}\r?$") {
-        throw "Commit message must include a standalone 'Refs #$IssueNumber' line."
+    if ($Message -cnotmatch "#${IssueNumber}(?![0-9])") {
+        throw "Commit message must include '#$IssueNumber'."
     }
 }
 

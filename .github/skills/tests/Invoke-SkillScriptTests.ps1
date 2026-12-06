@@ -344,12 +344,12 @@ if ($MyInvocation.InvocationName -ne '.') {
         Assert-Equal (Get-SkillCommitIssue -Source 'release/1.2.0') 0 'release does not imply an issue'
         Assert-Equal (Get-SkillCommitIssue -Source 'test/hosted' -IssueNumber 60) 60 'explicit issue on non-issue branch'
         Assert-Throws { Get-SkillCommitIssue -Source 'fix/60-example' -IssueNumber 61 } '*does not match source branch issue*'
-        foreach ($Message in @("fix: example`n`nRefs #60", "fix: example`r`n`r`nRefs #60`r`n")) {
+        foreach ($Message in @("fix: example`n`nRefs #60", "fix: example`r`n`r`nRefs #60`r`n", 'fix: ref issue #60', 'Fixes #60', 'text Refs #60', 'Refs #60 trailing', 'fix: #60, #61')) {
             Assert-SkillCommitIssueReference -Message $Message -IssueNumber 60
             $script:Assertions++
         }
-        foreach ($Message in @('', 'fix: no issue', 'Refs #600', 'Refs #61', 'Fixes #60', 'text Refs #60', 'Refs #60 trailing')) {
-            Assert-Throws { Assert-SkillCommitIssueReference -Message $Message -IssueNumber 60 } '*standalone*Refs #60*'
+        foreach ($Message in @('', 'fix: no issue', 'Refs #600', 'Refs #61', 'fix: #600 and #61')) {
+            Assert-Throws { Assert-SkillCommitIssueReference -Message $Message -IssueNumber 60 } "*include '#60'*"
         }
         $null = [IO.Directory]::CreateDirectory((Join-Path $Fixture 'Eklee.KeyVault.UI/src'))
         $null = [IO.Directory]::CreateDirectory((Join-Path $Fixture 'Eklee.HomeMaintenance.Tests'))
@@ -598,10 +598,12 @@ if ($MyInvocation.InvocationName -ne '.') {
         Assert-Equal $PrPreview.Status 'Preview' 'PR creation preview'
         Assert-Equal $SkillTestState.GhWrites 0 'PR preview has no write'
         $SkillTestState.CommitMessage = 'feat: no reference'
-        Assert-Throws { & $PrScript @PrArguments -WhatIf } '*Commit*standalone*Refs #60*'
+        Assert-Throws { & $PrScript @PrArguments -WhatIf } "*Commit*include '#60'*"
         $SkillTestState.CommitMessage = "feat: wrong reference`n`nRefs #600"
-        Assert-Throws { & $PrScript @PrArguments -Confirm:$false } '*Commit*standalone*Refs #60*'
+        Assert-Throws { & $PrScript @PrArguments -Confirm:$false } "*Commit*include '#60'*"
         Assert-Equal $SkillTestState.GhWrites 0 'missing or wrong commit issue blocks PR writes'
+        $SkillTestState.CommitMessage = 'feat: implement issue #60'
+        Assert-Equal (& $PrScript @PrArguments -WhatIf).Status 'Preview' 'PR preview accepts an inline issue reference'
         $SkillTestState.CommitMessage = "feat: implement issue`n`nRefs #60"
         Assert-Throws { & $PrScript @PrArguments -IssueNumber 61 -WhatIf } '*does not match source branch issue*'
         $PrArguments.ReviewedFingerprint = 'stale'
@@ -1202,11 +1204,11 @@ if ($MyInvocation.InvocationName -ne '.') {
                 $PublishArgs = @{
                     Action = 'Publish'; Repository = 'owner/repo'; ExpectedBranch = 'feature/60'
                     TaskFiles = @('LICENSE'); TestFiles = $SpecFiles; TaskScope = $Begin
-                    PublishAuthorized = $true; Message = "test: hosted iteration`n`nRefs #60"; RepoRoot = $Fixture
+                    PublishAuthorized = $true; Message = 'test: hosted iteration for issue #60'; RepoRoot = $Fixture
                 }
                 $ValidMessage = $PublishArgs.Message
                 $PublishArgs.Message = 'test: missing reference'
-                Assert-Throws { & $HostedScript @PublishArgs -Confirm:$false } '*standalone*Refs #60*'
+                Assert-Throws { & $HostedScript @PublishArgs -Confirm:$false } "*include '#60'*"
                 Assert-Equal $HostedState.Writes 0 'missing commit issue blocks staging and publication'
                 $PublishArgs.Message = $ValidMessage
                 Assert-Equal (& $HostedScript @PublishArgs -WhatIf).Status 'Preview' 'publish preview does not commit or push'
@@ -1231,7 +1233,7 @@ if ($MyInvocation.InvocationName -ne '.') {
                 Assert-Equal $HostedState.Published ('a' * 40) 'hook-added unrelated changes never pushed'
                 $HostedState.Head = ('a' * 40); $HostedState.Staged = @()
                 $HostedState.Committed = @('LICENSE'); $HostedState.RemoveIssueReference = $true
-                Assert-Throws { & $HostedScript @PublishArgs -Confirm:$false } '*standalone*Refs #60*'
+                Assert-Throws { & $HostedScript @PublishArgs -Confirm:$false } "*include '#60'*"
                 Assert-Equal $HostedState.Published ('a' * 40) 'hook-removed issue reference never pushed'
                 $HostedState.Head = ('a' * 40); $HostedState.Staged = @(); $HostedState.RemoveIssueReference = $false
                 $HostedState.Committed = @('LICENSE'); $HostedState.PushFailure = $true

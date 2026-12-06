@@ -71,5 +71,5 @@ Include documentation changes in the complete proposed review snapshot.
 Carry the verified numeric issue number forward as `IssueNumber` for publication
 and require the [Issue Commit References](../create-pull-request/SKILL.md#issue-commit-references)
 policy when a later stage receives commit approval. Every issue-work commit,
-including fixes and tests, must include `Refs #<issue-number>`.
+including fixes and tests, must include `#<issue-number>` in its message.
 This stage does not authorize commits, pushes, PR creation, or remote review.

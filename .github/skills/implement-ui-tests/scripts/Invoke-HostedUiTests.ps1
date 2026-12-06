@@ -28,7 +28,7 @@
     Commit message for this iteration. Required for Publish.
 .PARAMETER IssueNumber
     Optional issue number, inferred from an issue branch. Publish requires a
-    standalone Refs #<number> line when an issue is resolved.
+    #<number> reference in the message when an issue is resolved.
 .PARAMETER Commit
     Exact 40-character SHA to inspect; defaults to local HEAD.
 .PARAMETER RunId
