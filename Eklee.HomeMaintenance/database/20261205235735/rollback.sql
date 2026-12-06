@@ -1,0 +1,2 @@
+ALTER TABLE ReminderSmtp DROP COLUMN Server;
+DELETE FROM SchemaMigrations WHERE Version = '20261205235735';

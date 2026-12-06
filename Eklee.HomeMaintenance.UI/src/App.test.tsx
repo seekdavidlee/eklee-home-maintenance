@@ -56,7 +56,7 @@ describe('application routes', () => {
   it('refreshes Jobs history after a manual run and never prefills the SMTP secret', async () => {
     const api = testApi();
     const user = userEvent.setup();
-    const smtp = { username: 'operator', sender: 'sender@example.test', recipient: 'recipient@example.test', port: 2525 };
+    const smtp = { server: 'mail.example.test', username: 'operator', sender: 'sender@example.test', recipient: 'recipient@example.test', port: 2525 };
     api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
     api.getSmtp.mockResolvedValue(smtp);
     api.saveSmtp.mockResolvedValue(smtp);
@@ -83,6 +83,7 @@ describe('application routes', () => {
     expect(screen.queryByRole('button', { name: 'Trigger now' })).not.toBeInTheDocument();
     const password = await screen.findByLabelText('Replacement secret (optional)');
     expect(password).toHaveValue('');
+    expect(screen.getByRole('textbox', { name: /SMTP server$/ })).toHaveValue(smtp.server);
     expect(screen.getByRole('spinbutton', { name: /SMTP server port/ })).toHaveValue(2525);
     await user.click(screen.getByRole('button', { name: 'Save SMTP settings' }));
     expect(api.saveSmtp).toHaveBeenLastCalledWith(smtp);
@@ -100,7 +101,7 @@ describe('application routes', () => {
   it('adds and removes SMTP recipients up to the five-address limit', async () => {
     const api = testApi();
     const user = userEvent.setup();
-    const smtp = { username: 'operator', sender: 'sender@example.test', recipient: 'one@example.test,two@example.test', port: 587 };
+    const smtp = { server: 'mail.example.test', username: 'operator', sender: 'sender@example.test', recipient: 'one@example.test,two@example.test', port: 587 };
     api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
     api.getSmtp.mockResolvedValue(smtp);
     api.saveSmtp.mockResolvedValue(smtp);
@@ -123,7 +124,7 @@ describe('application routes', () => {
     const api = testApi();
     const user = userEvent.setup();
     api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
-    api.getSmtp.mockResolvedValue({ username: 'operator', sender: 'sender@example.test', recipient: 'one@example.test', port: 587 });
+    api.getSmtp.mockResolvedValue({ server: 'mail.example.test', username: 'operator', sender: 'sender@example.test', recipient: 'one@example.test', port: 587 });
     render(<TestProviders api={api} path="/settings/smtp"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
     const first = await screen.findByLabelText(/Recipient email 1/);
     expect(screen.getByRole('button', { name: 'Remove recipient email 1' })).toBeDisabled();
@@ -141,16 +142,21 @@ describe('application routes', () => {
     const user = userEvent.setup();
     api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: false });
     api.getSmtp.mockResolvedValue(null);
-    const smtp = { username: 'operator', sender: 'sender@example.test', recipient: 'one@example.test', port: 2525 };
+    const smtp = { server: 'mail.example.test', username: 'operator', sender: 'sender@example.test', recipient: 'one@example.test', port: 2525 };
     api.saveSmtp.mockResolvedValue(smtp);
     render(<TestProviders api={api} path="/settings/smtp"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
     const port = await screen.findByRole('spinbutton', { name: /SMTP server port/ });
     expect(port).toHaveValue(587);
+    const server = screen.getByRole('textbox', { name: /SMTP server$/ });
+    expect(server).toHaveValue('');
     await user.type(screen.getByLabelText(/SMTP username/), smtp.username);
     await user.type(screen.getByLabelText(/Sender email/), smtp.sender);
     await user.type(screen.getByLabelText(/Recipient email 1/), smtp.recipient);
     await user.type(screen.getByLabelText(/SMTP secret/), 'test-secret');
     fireEvent.change(port, { target: { value: '2525' } });
+    await user.click(screen.getByRole('button', { name: 'Save SMTP settings' }));
+    expect(api.saveSmtp).not.toHaveBeenCalled();
+    await user.type(server, smtp.server);
     await user.click(screen.getByRole('button', { name: 'Save SMTP settings' }));
     expect(api.saveSmtp).toHaveBeenLastCalledWith({ ...smtp, secret: 'test-secret' });
     api.saveSmtp.mockResolvedValue({ ...smtp, port: 587 });
@@ -162,7 +168,7 @@ describe('application routes', () => {
     const api = testApi();
     const user = userEvent.setup();
     api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
-    api.getSmtp.mockResolvedValue({ username: 'operator', sender: 'sender@example.test', recipient: 'one@example.test', port: 587 });
+    api.getSmtp.mockResolvedValue({ server: 'mail.example.test', username: 'operator', sender: 'sender@example.test', recipient: 'one@example.test', port: 587 });
     render(<TestProviders api={api} path="/settings/smtp"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
     const port = await screen.findByRole('spinbutton', { name: /SMTP server port/ });
     fireEvent.change(port, { target: { value: portValue } });

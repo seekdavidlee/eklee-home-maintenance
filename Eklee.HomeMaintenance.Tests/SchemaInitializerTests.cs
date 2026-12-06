@@ -9,6 +9,7 @@ public sealed class SchemaInitializerTests : IDisposable
 {
     private const string ReminderVersion = "20261205000000";
     private const string SmtpPortVersion = "20261205233239";
+    private const string SmtpServerVersion = "20261205235735";
     private const string TestVersion = "20991231000000";
     private readonly SqliteFixture fixture = new();
 
@@ -17,6 +18,10 @@ public sealed class SchemaInitializerTests : IDisposable
     {
         var activity = await fixture.Activities.CreateAsync(new("Existing", null));
         await using var connection = await fixture.OpenAsync();
+        using (var serverRollback = SqliteDatabase.Command(connection, null, await ReadRollbackAsync(SmtpServerVersion)))
+        {
+            await serverRollback.ExecuteNonQueryAsync();
+        }
         using (var portRollback = SqliteDatabase.Command(connection, null, await ReadRollbackAsync(SmtpPortVersion)))
         {
             await portRollback.ExecuteNonQueryAsync();
@@ -58,6 +63,8 @@ public sealed class SchemaInitializerTests : IDisposable
             Assert.Equal(ReminderVersion, history.GetString(0));
             Assert.True(await history.ReadAsync());
             Assert.Equal(SmtpPortVersion, history.GetString(0));
+            Assert.True(await history.ReadAsync());
+            Assert.Equal(SmtpServerVersion, history.GetString(0));
             Assert.False(await history.ReadAsync());
         }
         using var equipment = SqliteDatabase.Command(connection, null, "SELECT COUNT(*) FROM Equipment;");
@@ -117,7 +124,7 @@ public sealed class SchemaInitializerTests : IDisposable
         await SchemaInitializer.InitializeAsync(connection, root);
         await SchemaInitializer.InitializeAsync(connection, root);
         using var count = SqliteDatabase.Command(connection, null, "SELECT COUNT(*) FROM SchemaMigrations;");
-        Assert.Equal(5, Convert.ToInt32(await count.ExecuteScalarAsync()));
+        Assert.Equal(6, Convert.ToInt32(await count.ExecuteScalarAsync()));
     }
 
     [Fact]
@@ -132,7 +139,7 @@ public sealed class SchemaInitializerTests : IDisposable
         await using var connection = await fixture.OpenAsync();
         await Assert.ThrowsAsync<SqliteException>(() => SchemaInitializer.InitializeAsync(connection, root));
         using var count = SqliteDatabase.Command(connection, null, "SELECT COUNT(*) FROM SchemaMigrations;");
-        Assert.Equal(4, Convert.ToInt32(await count.ExecuteScalarAsync()));
+        Assert.Equal(5, Convert.ToInt32(await count.ExecuteScalarAsync()));
         using var table = SqliteDatabase.Command(connection, null, "SELECT COUNT(*) FROM sqlite_master WHERE name = 'MigrationTest';");
         Assert.Equal(0, Convert.ToInt32(await table.ExecuteScalarAsync()));
     }
@@ -142,7 +149,7 @@ public sealed class SchemaInitializerTests : IDisposable
     {
         await using var connection = await fixture.OpenAsync();
         using var transaction = connection.BeginTransaction();
-        foreach (var version in new[] { SmtpPortVersion, ReminderVersion, "20261204000000", "20261203000000" })
+        foreach (var version in new[] { SmtpServerVersion, SmtpPortVersion, ReminderVersion, "20261204000000", "20261203000000" })
         {
             using var rollback = SqliteDatabase.Command(connection, transaction, await ReadRollbackAsync(version));
             await rollback.ExecuteNonQueryAsync();
@@ -161,6 +168,10 @@ public sealed class SchemaInitializerTests : IDisposable
     public async Task SmtpPortMigrationPreservesExistingSettingsAndDefaultsTo587()
     {
         await using var connection = await fixture.OpenAsync();
+        using (var rollback = SqliteDatabase.Command(connection, null, await ReadRollbackAsync(SmtpServerVersion)))
+        {
+            await rollback.ExecuteNonQueryAsync();
+        }
         using (var rollback = SqliteDatabase.Command(connection, null, await ReadRollbackAsync(SmtpPortVersion)))
         {
             await rollback.ExecuteNonQueryAsync();
@@ -173,7 +184,7 @@ public sealed class SchemaInitializerTests : IDisposable
             await insert.ExecuteNonQueryAsync();
         }
         await SchemaInitializer.InitializeAsync(connection, Path.Combine(AppContext.BaseDirectory, "database"));
-        using var read = SqliteDatabase.Command(connection, null, "SELECT Username, Sender, Recipient, ProtectedSecret, Port FROM ReminderSmtp;");
+        using var read = SqliteDatabase.Command(connection, null, "SELECT Username, Sender, Recipient, ProtectedSecret, Port, Server FROM ReminderSmtp;");
         await using var reader = await read.ExecuteReaderAsync();
         Assert.True(await reader.ReadAsync());
         Assert.Equal("existing-user", reader.GetString(0));
@@ -181,6 +192,7 @@ public sealed class SchemaInitializerTests : IDisposable
         Assert.Equal("recipient@example.test", reader.GetString(2));
         Assert.Equal<byte>([1, 2, 3], reader.GetFieldValue<byte[]>(3));
         Assert.Equal(587, reader.GetInt32(4));
+        Assert.Equal("", reader.GetString(5));
     }
 
     [Fact]
@@ -301,7 +313,7 @@ public sealed class SchemaInitializerTests : IDisposable
         Assert.Empty((await fixture.Activities.ListAsync()).Items);
         await using var connection = await fixture.OpenAsync();
         using var version = SqliteDatabase.Command(connection, null, "SELECT COUNT(*) FROM SchemaMigrations;");
-        Assert.Equal(4, Convert.ToInt32(await version.ExecuteScalarAsync()));
+        Assert.Equal(5, Convert.ToInt32(await version.ExecuteScalarAsync()));
     }
 
     private static Task<string> ReadRollbackAsync(string version) =>

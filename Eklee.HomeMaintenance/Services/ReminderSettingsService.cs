@@ -29,9 +29,9 @@ public sealed class ReminderSettingsService(SqliteDatabase database, IConfigurat
         RequireEnabled();
         return database.ExecuteAsync(async connection =>
         {
-            using var command = SqliteDatabase.Command(connection, null, "SELECT Username, Sender, Recipient, Port FROM ReminderSmtp;");
+            using var command = SqliteDatabase.Command(connection, null, "SELECT Username, Sender, Recipient, Port, Server FROM ReminderSmtp;");
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            return await reader.ReadAsync(cancellationToken) ? new SmtpSettings(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetInt32(3)) : null;
+            return await reader.ReadAsync(cancellationToken) ? new SmtpSettings(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetInt32(3), reader.GetString(4)) : null;
         }, cancellationToken);
     }
 
@@ -39,21 +39,23 @@ public sealed class ReminderSettingsService(SqliteDatabase database, IConfigurat
     {
         RequireEnabled();
         var username = request.Username?.Trim();
+        var server = request.Server?.Trim();
         var recipients = request.Recipient?.Split(',', StringSplitOptions.TrimEntries);
         if (string.IsNullOrEmpty(username) || username.Length > 256 || username.Any(char.IsControl)
+            || !IsServer(server)
             || !IsAddress(request.Sender) || request.Recipient is null || request.Recipient.Any(char.IsControl)
             || recipients is not { Length: >= 1 and <= 5 }
             || recipients.Any(recipient => !IsAddress(recipient))
             || request.Port is < 1 or > 65535
             || (request.Secret is not null && (string.IsNullOrWhiteSpace(request.Secret) || request.Secret.Length > 4096)))
         {
-            throw Invalid("Provide a valid SMTP username, sender, one to five recipients, a port from 1 to 65535, and secret when replacing it.");
+            throw Invalid("Provide a valid SMTP server, username, sender, one to five recipients, a port from 1 to 65535, and secret when replacing it.");
         }
         if (GetKey() is not { } key)
         {
             throw new ApiException(503, ErrorCode.SERVICE_UNAVAILABLE, "SMTP secret storage is unavailable.");
         }
-        var settings = new SmtpSettings(username, request.Sender!, string.Join(", ", recipients), request.Port);
+        var settings = new SmtpSettings(username, request.Sender!, string.Join(", ", recipients), request.Port, server!);
         return database.ExecuteAsync(async connection =>
         {
             using var transaction = connection.BeginTransaction(deferred: false);
@@ -72,11 +74,11 @@ public sealed class ReminderSettingsService(SqliteDatabase database, IConfigurat
                 secret = stored;
             }
             using var command = SqliteDatabase.Command(connection, transaction, """
-                INSERT INTO ReminderSmtp (Id, Username, Sender, Recipient, ProtectedSecret, Port)
-                VALUES (1, $username, $sender, $recipient, $secret, $port)
+                INSERT INTO ReminderSmtp (Id, Username, Sender, Recipient, ProtectedSecret, Port, Server)
+                VALUES (1, $username, $sender, $recipient, $secret, $port, $server)
                 ON CONFLICT (Id) DO UPDATE SET Username = excluded.Username, Sender = excluded.Sender,
-                    Recipient = excluded.Recipient, ProtectedSecret = excluded.ProtectedSecret, Port = excluded.Port;
-                """, ("$username", settings.Username), ("$sender", settings.Sender), ("$recipient", settings.Recipient), ("$secret", secret), ("$port", settings.Port));
+                    Recipient = excluded.Recipient, ProtectedSecret = excluded.ProtectedSecret, Port = excluded.Port, Server = excluded.Server;
+                """, ("$username", settings.Username), ("$sender", settings.Sender), ("$recipient", settings.Recipient), ("$secret", secret), ("$port", settings.Port), ("$server", settings.Server));
             await command.ExecuteNonQueryAsync(cancellationToken);
             transaction.Commit();
             return settings;
@@ -170,10 +172,10 @@ public sealed class ReminderSettingsService(SqliteDatabase database, IConfigurat
         {
             return null;
         }
-        using var command = SqliteDatabase.Command(connection, transaction, "SELECT Username, Sender, Recipient, ProtectedSecret, Port FROM ReminderSmtp;");
+        using var command = SqliteDatabase.Command(connection, transaction, "SELECT Username, Sender, Recipient, ProtectedSecret, Port, Server FROM ReminderSmtp;");
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken) && Unprotect(reader.GetFieldValue<byte[]>(3), key) is { } secret
-            ? new(new(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetInt32(4)), secret) : null;
+        return await reader.ReadAsync(cancellationToken) && IsServer(reader.GetString(5)) && Unprotect(reader.GetFieldValue<byte[]>(3), key) is { } secret
+            ? new(new(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetInt32(4), reader.GetString(5)), secret) : null;
     }
 
     private byte[]? GetKey()
@@ -222,6 +224,9 @@ public sealed class ReminderSettingsService(SqliteDatabase database, IConfigurat
             CryptographicOperations.ZeroMemory(plaintext);
         }
     }
+
+    private static bool IsServer(string? server) => server is { Length: > 0 and <= 253 } &&
+        !server.Any(char.IsWhiteSpace) && !server.Any(char.IsControl) && Uri.CheckHostName(server) != UriHostNameType.Unknown;
 
     private static bool IsAddress(string? address) => address is { Length: <= 254 } &&
         !address.Any(char.IsControl) && MailAddress.TryCreate(address, out var parsed) && parsed.Address == address;

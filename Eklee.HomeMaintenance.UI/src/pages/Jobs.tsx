@@ -69,7 +69,7 @@ export function SmtpSettingsPanel() {
 
 function SmtpForm({ saved }: { saved: SmtpSettings | null }) {
   const { api, changed } = useRuntime();
-  const [settings, setSettings] = useState(saved ?? { username: '', sender: '', recipient: '', port: 587 });
+  const [settings, setSettings] = useState(saved ?? { server: '', username: '', sender: '', recipient: '', port: 587 });
   const [recipients, setRecipients] = useState(() => (saved?.recipient ?? '').split(',').map(recipient => recipient.trim()));
   const [port, setPort] = useState(String(saved?.port ?? 587));
   const [configured, setConfigured] = useState(saved !== null);
@@ -101,6 +101,8 @@ function SmtpForm({ saved }: { saved: SmtpSettings | null }) {
   return <Stack component="form" spacing={1.5} onSubmit={event => { event.preventDefault(); void save(); }} sx={{ maxWidth: 480 }}>
     {status === 'saved' && <Alert severity="success">SMTP settings saved.</Alert>}
     {status === 'failed' && <Alert severity="error">SMTP settings could not be saved.</Alert>}
+    <TextField required label="SMTP server" value={settings.server} disabled={busy}
+      slotProps={{ htmlInput: { maxLength: 253 } }} onChange={event => setSettings({ ...settings, server: event.target.value })} />
     <TextField required label="SMTP username" autoComplete="off" value={settings.username} disabled={busy} onChange={event => setSettings({ ...settings, username: event.target.value })} />
     <TextField required type="number" label="SMTP server port" value={port} disabled={busy}
       slotProps={{ htmlInput: { min: 1, max: 65535, step: 1 } }} error={invalidPort}

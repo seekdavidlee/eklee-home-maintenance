@@ -12,8 +12,16 @@ namespace Eklee.HomeMaintenance.Tests;
 public sealed class ReminderContractTests
 {
     private const string SmtpPath = "/api/reminders/smtp";
-    private static readonly SmtpSettingsRequest Smtp = new("smtp-user", "send@example.test", "receive@example.test", "test-only-secret");
+    private static readonly SmtpSettingsRequest Smtp = new("smtp-user", "send@example.test", "receive@example.test", "test-only-secret", Server: "mail.example.test");
     private static readonly ActivityReminderRequest Reminder = new(0, 9, "America/New_York");
+
+    [Fact]
+    public async Task SmtpServerIsRequired()
+    {
+        using var factory = EnabledFactory();
+        using var client = factory.AuthorizedClient();
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await client.PutAsJsonAsync(SmtpPath, Smtp with { Server = null })).StatusCode);
+    }
 
     [Fact]
     public async Task FeatureIsDisabledByDefaultAndSmtpIsAdminOnly()
@@ -47,6 +55,7 @@ public sealed class ReminderContractTests
         var configured = await client.PutAsJsonAsync(SmtpPath, Smtp);
         Assert.Equal(HttpStatusCode.OK, configured.StatusCode);
         Assert.Equal(587, (await client.GetFromJsonAsync<SmtpSettings>(SmtpPath))!.Port);
+        Assert.Equal("mail.example.test", (await client.GetFromJsonAsync<SmtpSettings>(SmtpPath))!.Server);
         Assert.DoesNotContain("secret", await configured.Content.ReadAsStringAsync(), StringComparison.OrdinalIgnoreCase);
         var saved = await ReadCiphertextAsync(factory);
         Assert.DoesNotContain(Smtp.Secret!, System.Text.Encoding.UTF8.GetString(saved));
@@ -65,6 +74,26 @@ public sealed class ReminderContractTests
         Assert.Contains("new@example.test", read);
         Assert.DoesNotContain("secret", read, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("replacement-test-value", read);
+    }
+
+    [Fact]
+    public async Task ExistingSettingsWithoutServerStayUnconfiguredUntilSaved()
+    {
+        using var factory = EnabledFactory();
+        using var client = factory.AuthorizedClient();
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync(SmtpPath, Smtp)).StatusCode);
+        var saved = await ReadCiphertextAsync(factory);
+        await using (var connection = await factory.Storage.OpenAsync())
+        {
+            using var command = SqliteDatabase.Command(connection, null, "UPDATE ReminderSmtp SET Server = ''; ");
+            await command.ExecuteNonQueryAsync();
+        }
+        Assert.Equal(new ReminderFeatureStatus(true, false), await client.GetFromJsonAsync<ReminderFeatureStatus>("/api/reminders/status"));
+        Assert.Equal("", (await client.GetFromJsonAsync<SmtpSettings>(SmtpPath))!.Server);
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync(SmtpPath, Smtp with { Server = " new.example.test ", Secret = null })).StatusCode);
+        Assert.Equal("new.example.test", (await client.GetFromJsonAsync<SmtpSettings>(SmtpPath))!.Server);
+        Assert.Equal<byte>(saved, await ReadCiphertextAsync(factory));
+        Assert.Equal(new ReminderFeatureStatus(true, true), await client.GetFromJsonAsync<ReminderFeatureStatus>("/api/reminders/status"));
     }
 
     [Fact]
@@ -132,7 +161,7 @@ public sealed class ReminderRecipientTests : IDisposable
     {
         const string input = "one@example.test, two@example.test,three@example.test, four@example.test,five@example.test";
         const string expected = "one@example.test, two@example.test, three@example.test, four@example.test, five@example.test";
-        var saved = await settings.SaveSmtpAsync(new("user", "sender@example.test", input, "secret", 2525), default);
+        var saved = await settings.SaveSmtpAsync(new("user", "sender@example.test", input, "secret", 2525, "mail.example.test"), default);
         Assert.Equal(expected, saved.Recipient);
         Assert.Equal(2525, saved.Port);
         Assert.Equal(saved, await settings.GetSmtpAsync(default));
@@ -147,6 +176,7 @@ public sealed class ReminderRecipientTests : IDisposable
         Assert.Equal("Succeeded", outcome.Status);
         Assert.Equal(expected, mailer.Recipient);
         Assert.Equal(2525, mailer.Port);
+        Assert.Equal("mail.example.test", mailer.Server);
     }
 
     [Theory]
@@ -154,7 +184,7 @@ public sealed class ReminderRecipientTests : IDisposable
     [InlineData(65535)]
     public async Task BoundaryPortsPersist(int port)
     {
-        var saved = await settings.SaveSmtpAsync(new("user", "sender@example.test", "recipient@example.test", "secret", port), default);
+        var saved = await settings.SaveSmtpAsync(new("user", "sender@example.test", "recipient@example.test", "secret", port, "mail.example.test"), default);
         Assert.Equal(port, saved.Port);
         Assert.Equal(saved, await settings.GetSmtpAsync(default));
     }
@@ -165,7 +195,19 @@ public sealed class ReminderRecipientTests : IDisposable
     [InlineData(65536)]
     public async Task InvalidPortsAreRejected(int port)
     {
-        await SqliteFixture.ErrorAsync(422, () => settings.SaveSmtpAsync(new("user", "sender@example.test", "recipient@example.test", "secret", port), default));
+        await SqliteFixture.ErrorAsync(422, () => settings.SaveSmtpAsync(new("user", "sender@example.test", "recipient@example.test", "secret", port, "mail.example.test"), default));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("https://mail.example.test")]
+    [InlineData("mail.example.test:587")]
+    [InlineData("mail.example.test/path")]
+    [InlineData("mail.example.test\nother")]
+    public async Task InvalidServersAreRejected(string? server)
+    {
+        await SqliteFixture.ErrorAsync(422, () => settings.SaveSmtpAsync(new("user", "sender@example.test", "recipient@example.test", "secret", Server: server), default));
     }
 
     [Theory]
@@ -178,7 +220,7 @@ public sealed class ReminderRecipientTests : IDisposable
     [InlineData("one@example.test,two@example.test,three@example.test,four@example.test,five@example.test,six@example.test")]
     public async Task InvalidRecipientListsAreRejected(string? recipients)
     {
-        await SqliteFixture.ErrorAsync(422, () => settings.SaveSmtpAsync(new("user", "sender@example.test", recipients, "secret"), default));
+        await SqliteFixture.ErrorAsync(422, () => settings.SaveSmtpAsync(new("user", "sender@example.test", recipients, "secret", Server: "mail.example.test"), default));
     }
 
     public void Dispose() => fixture.Dispose();
@@ -186,10 +228,12 @@ public sealed class ReminderRecipientTests : IDisposable
     private sealed class RecordingMailer : IReminderMailer
     {
         public string? Recipient { get; private set; }
+        public string? Server { get; private set; }
         public int Port { get; private set; }
 
-        public Task SendAsync(string username, string secret, string sender, string recipient, string html, int port, CancellationToken cancellationToken)
+        public Task SendAsync(string server, string username, string secret, string sender, string recipient, string html, int port, CancellationToken cancellationToken)
         {
+            Server = server;
             Recipient = recipient;
             Port = port;
             return Task.CompletedTask;

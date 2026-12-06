@@ -5,16 +5,16 @@ namespace Eklee.HomeMaintenance.Services;
 
 public interface IReminderMailer
 {
-    Task SendAsync(string username, string secret, string sender, string recipient, string html, int port, CancellationToken cancellationToken);
+    Task SendAsync(string server, string username, string secret, string sender, string recipient, string html, int port, CancellationToken cancellationToken);
 }
 
 public sealed class ReminderMailer : IReminderMailer
 {
-    public async Task SendAsync(string username, string secret, string sender, string recipient, string html, int port, CancellationToken cancellationToken)
+    public async Task SendAsync(string server, string username, string secret, string sender, string recipient, string html, int port, CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
-        using var client = new SmtpClient("smtp.azurecomm.net", port)
+        using var client = new SmtpClient(server, port)
         {
             EnableSsl = true,
             Credentials = new NetworkCredential(username, secret)

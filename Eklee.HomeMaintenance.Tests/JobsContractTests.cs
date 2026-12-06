@@ -136,7 +136,7 @@ public sealed class JobsContractTests
     {
         var activity = await factory.Storage.Activities.CreateAsync(new("<inspect>", null, new(1, "months", "2026-12-05")));
         Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync("/api/reminders/smtp",
-            new SmtpSettingsRequest("smtp-user", "send@example.test", "receive@example.test", "fake-password"))).StatusCode);
+            new SmtpSettingsRequest("smtp-user", "send@example.test", "receive@example.test", "fake-password", Server: "mail.example.test"))).StatusCode);
         Assert.Equal(HttpStatusCode.Created, (await admin.PostAsJsonAsync($"/api/activities/{activity.Id}/reminders",
             new ActivityReminderRequest(0, 9, "America/New_York"))).StatusCode);
         return activity;
@@ -163,7 +163,7 @@ public sealed class JobsContractTests
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public async Task SendAsync(string username, string secret, string sender, string recipient, string html, int port, CancellationToken cancellationToken)
+        public async Task SendAsync(string server, string username, string secret, string sender, string recipient, string html, int port, CancellationToken cancellationToken)
         {
             Bodies.Add(html);
             Entered.TrySetResult();

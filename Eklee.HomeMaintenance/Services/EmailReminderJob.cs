@@ -49,7 +49,7 @@ public sealed class EmailReminderJob(SqliteDatabase database, ReminderSettingsSe
                 string state;
                 try
                 {
-                    await mailer.SendAsync(credentials.Settings.Username, credentials.Secret, credentials.Settings.Sender,
+                    await mailer.SendAsync(credentials.Settings.Server, credentials.Settings.Username, credentials.Secret, credentials.Settings.Sender,
                         credentials.Settings.Recipient, html, credentials.Settings.Port, cancellationToken);
                     state = "Sent";
                     delivered++;

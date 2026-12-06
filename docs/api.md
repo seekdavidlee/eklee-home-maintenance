@@ -98,7 +98,7 @@ supplies the key from [Key Vault](deployment.md#email-reminders).
 | Method | Path | Access And Contract |
 |--------|------|---------------------|
 | GET | `/api/reminders/status` | Approved users; `{ enabled, smtpConfigured }`, including when disabled |
-| GET | `/api/reminders/smtp` | Admin; `{ username, sender, recipient, port }`, or 204 before settings exist |
+| GET | `/api/reminders/smtp` | Admin; `{ server, username, sender, recipient, port }`, or 204 before settings exist |
 | PUT | `/api/reminders/smtp` | Admin; same fields plus write-only `secret`, required on first save; omit to preserve it |
 | GET | `/api/activities/{activityId}/reminders` | Approved users; array of saved reminder settings |
 | POST | `/api/activities/{activityId}/reminders` | Approved users; create `{ daysBefore, localHour, timeZone }`, returns 201 |
@@ -115,8 +115,10 @@ or the activity is archived. Existing reminders are preserved. Invalid fields or
 a sixth reminder return 422. SMTP `recipient` is a comma-separated string of one
 to five valid email addresses; invalid or excess recipients return 422.
 SMTP `port` is an integer from `1` to `65535`; invalid ports return 422.
-Omitting it on save defaults to `587`. Existing settings are migrated to `587`
-without changing credentials. Delivery still uses `smtp.azurecomm.net` with STARTTLS.
+Omitting it on save defaults to `587`. SMTP `server` is required and must be a
+hostname or IP address, not a URL or host and port. Delivery requires STARTTLS.
+Existing SMTP settings retain their credentials but have a blank server after
+upgrade. Status remains unconfigured until the Admin saves a server.
 `daysBefore` is a nonnegative integer of calendar
 days: `0` is the due date and `1` the previous day. `localHour` is an integer from
 `0` to `23`. The supported IANA zones are `America/New_York`, `America/Chicago`,

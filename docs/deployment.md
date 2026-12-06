@@ -169,22 +169,25 @@ scheduler launcher to add these resources to an existing environment. The
 
 ### Configure SMTP
 
-Use [Azure Communication Services SMTP](https://learn.microsoft.com/azure/communication-services/quickstarts/email/send-email-smtp/smtp-authentication).
-Set up an email communication resource with a verified sender and an SMTP
-username backed by an application credential. Keep this credential separate
-from the maintenance API and scheduler identities. The app connects only to
-`smtp.azurecomm.net` and requires STARTTLS. The server port is configurable and
-defaults to `587`, the Azure Communication Services submission port. The provider
-resource is not created by setup. The deployed app must be able to reach that
-host on the configured TCP port; changing the port does not change the host or
-enable implicit TLS.
+Choose an SMTP provider that supports authenticated SMTP with STARTTLS, and
+configure a verified sender and SMTP credentials with that provider. Keep the
+credential separate from the maintenance API and scheduler identities. The app
+requires STARTTLS; implicit TLS is not supported. The port defaults to `587`.
+Setup does not create an SMTP provider. The deployed app must be able to reach
+the configured server and TCP port. Only trusted administrators should configure
+the server because the app connects to the specified host.
 
 Sign in as the maintenance Admin. Open **Settings > SMTP settings**, enter the
-provider SMTP username, server port, sender, up to five comma-separated recipients, and secret,
+provider SMTP server hostname or IP address, username, server port, sender, up to
+five recipients, and secret,
 then save. All configured recipients get reminders, independent of who created the activity. To rotate
 the secret, create a replacement with the provider, save it from **SMTP settings**,
 confirm delivery, and then revoke the old provider credential. Leaving the secret
 blank preserves it.
+
+After upgrading an existing deployment, the server field is blank and reminders
+remain unconfigured until the Admin enters and saves the server. Existing
+credentials and reminders are preserved.
 
 ### Deployment Smoke Check
 
