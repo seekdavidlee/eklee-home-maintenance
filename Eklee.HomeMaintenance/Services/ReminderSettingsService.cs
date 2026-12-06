@@ -93,13 +93,18 @@ public sealed class ReminderSettingsService(SqliteDatabase database, IConfigurat
         {
             await ActivityService.FindAsync(connection, null, activityId, cancellationToken);
             using var command = SqliteDatabase.Command(connection, null, """
-                SELECT Id, DaysBefore, LocalHour, TimeZone FROM ActivityReminders WHERE ActivityId = $activity ORDER BY Id;
+                SELECT r.Id, r.DaysBefore, r.LocalHour, r.TimeZone, d.DueDate, d.State, d.AttemptHour
+                FROM ActivityReminders r
+                LEFT JOIN ReminderDeliveries d ON d.ReminderId = r.Id AND d.DueDate = (
+                    SELECT DueDate FROM ReminderDeliveries WHERE ReminderId = r.Id ORDER BY AttemptHour DESC, DueDate DESC LIMIT 1)
+                WHERE r.ActivityId = $activity ORDER BY r.Id;
                 """, ("$activity", activityId));
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             var reminders = new List<ActivityReminder>();
             while (await reader.ReadAsync(cancellationToken))
             {
-                reminders.Add(new(reader.GetInt64(0), reader.GetInt32(1), reader.GetInt32(2), reader.GetString(3)));
+                var delivery = reader.IsDBNull(4) ? null : new ReminderDelivery(reader.GetString(4), reader.GetString(5), reader.GetString(6));
+                reminders.Add(new(reader.GetInt64(0), reader.GetInt32(1), reader.GetInt32(2), reader.GetString(3), delivery));
             }
             return reminders;
         }, cancellationToken);
@@ -128,6 +133,17 @@ public sealed class ReminderSettingsService(SqliteDatabase database, IConfigurat
             if ((await ActivityService.FindAsync(connection, transaction, activityId, cancellationToken)).IsArchived)
             {
                 throw new ApiException(409, ErrorCode.CONFLICT, "Archived activities cannot send reminders.");
+            }
+            if (id.HasValue)
+            {
+                using var delivered = SqliteDatabase.Command(connection, transaction, """
+                    SELECT EXISTS(SELECT 1 FROM ReminderDeliveries d JOIN ActivityReminders r ON r.Id = d.ReminderId
+                        WHERE r.Id = $id AND r.ActivityId = $activity);
+                    """, ("$id", id), ("$activity", activityId));
+                if ((long)(await delivered.ExecuteScalarAsync(cancellationToken))! != 0)
+                {
+                    throw new ApiException(409, ErrorCode.CONFLICT, "Reminders with delivery attempts cannot be edited.");
+                }
             }
             var sql = id.HasValue ? """
                 UPDATE ActivityReminders SET DaysBefore = $days, LocalHour = $hour, TimeZone = $zone

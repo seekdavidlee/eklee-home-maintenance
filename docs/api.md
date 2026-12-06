@@ -100,7 +100,7 @@ supplies the key from [Key Vault](deployment.md#email-reminders).
 | GET | `/api/reminders/status` | Approved users; `{ enabled, smtpConfigured }`, including when disabled |
 | GET | `/api/reminders/smtp` | Admin; `{ server, username, sender, recipient, port }`, or 204 before settings exist |
 | PUT | `/api/reminders/smtp` | Admin; same fields plus write-only `secret`, required on first save; omit to preserve it |
-| GET | `/api/activities/{activityId}/reminders` | Approved users; array of saved reminder settings |
+| GET | `/api/activities/{activityId}/reminders` | Approved users; array of saved reminder settings and latest delivery attempt |
 | POST | `/api/activities/{activityId}/reminders` | Approved users; create `{ daysBefore, localHour, timeZone }`, returns 201 |
 | GET | `/api/activities/{activityId}/reminders/{id}` | Approved users; retrieve one reminder |
 | PUT | `/api/activities/{activityId}/reminders/{id}` | Approved users; replace reminder settings |
@@ -111,7 +111,8 @@ supplies the key from [Key Vault](deployment.md#email-reminders).
 
 Feature operations return 404 to authorized callers while disabled, except for
 status. Direct reminder creation or updates return 409 when SMTP is unconfigured
-or the activity is archived. Existing reminders are preserved. Invalid fields or
+or the activity is archived. Updating a reminder also returns 409 once any
+delivery has been claimed, including failed attempts. Existing reminders are preserved. Invalid fields or
 a sixth reminder return 422. SMTP `recipient` is a comma-separated string of one
 to five valid email addresses; invalid or excess recipients return 422.
 SMTP `port` is an integer from `1` to `65535`; invalid ports return 422.
@@ -123,6 +124,12 @@ upgrade. Status remains unconfigured until the Admin saves a server.
 days: `0` is the due date and `1` the previous day. `localHour` is an integer from
 `0` to `23`. The supported IANA zones are `America/New_York`, `America/Chicago`,
 and `America/Los_Angeles`.
+
+Reminder responses include `delivery`, which is null until an attempt is claimed.
+Otherwise, it contains `dueDate`, `attemptHour` in UTC, and `state`: `Claimed`,
+`Sent`, `Retry`, or `Failed`. It represents the latest attempt across due dates.
+The edit restriction persists across future due dates. Deleting a reminder also
+deletes its delivery records; a new reminder has no delivery history.
 
 Delivery uses each active activity's computed `nextDueDate` and all configured
 recipients in SMTP settings. Unscheduled activities or missing credentials skip

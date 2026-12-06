@@ -59,11 +59,16 @@ public sealed class JobsContractTests
         using var factory = Factory(mailer, new Clock());
         using var admin = factory.AuthorizedClient();
         using var scheduler = factory.AuthorizedClient(factory.Token(SchedulerClaims()));
-        await ConfigureDueReminderAsync(factory, admin);
+        var activity = await ConfigureDueReminderAsync(factory, admin);
         var started = RunAsync(admin, Manual);
         try
         {
             await mailer.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var remindersPath = $"/api/activities/{activity.Id}/reminders";
+            var reminder = Assert.Single((await admin.GetFromJsonAsync<ActivityReminder[]>(remindersPath))!);
+            Assert.Equal("Claimed", reminder.Delivery!.State);
+            Assert.Equal(HttpStatusCode.Conflict, (await admin.PutAsJsonAsync($"{remindersPath}/{reminder.Id}",
+                new ActivityReminderRequest(0, 10, "America/New_York"))).StatusCode);
             Assert.Equal("Skipped", (await RunAsync(scheduler, Scheduled)).Status);
         }
         finally
@@ -75,6 +80,31 @@ public sealed class JobsContractTests
         Assert.Contains("&lt;inspect&gt;", html);
         Assert.Contains("2026-12-05", html);
         Assert.Equal("Skipped", (await RunAsync(admin, Manual)).Status);
+    }
+
+    [Fact]
+    public async Task DeliveryAttemptIsVisibleAndLocksReminderEdits()
+    {
+        var mailer = new RecordingMailer { Error = new SmtpException(SmtpStatusCode.MailboxBusy, "temporary") };
+        var clock = new Clock();
+        using var factory = Factory(mailer, clock);
+        using var client = factory.AuthorizedClient();
+        var activity = await ConfigureDueReminderAsync(factory, client);
+        var path = $"/api/activities/{activity.Id}/reminders";
+        var reminder = Assert.Single((await client.GetFromJsonAsync<ActivityReminder[]>(path))!);
+        Assert.Null(reminder.Delivery);
+        Assert.Equal("Failed", (await RunAsync(client, Manual)).Status);
+        reminder = Assert.Single((await client.GetFromJsonAsync<ActivityReminder[]>(path))!);
+        Assert.Equal(new ReminderDelivery("2026-12-05", "Retry", "2026-12-05T14:00:00.0000000+00:00"), reminder.Delivery);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PutAsJsonAsync($"{path}/{reminder.Id}",
+            new ActivityReminderRequest(0, 10, "America/New_York"))).StatusCode);
+        mailer.Error = null;
+        clock.Now = clock.Now.AddHours(1);
+        Assert.Equal("Succeeded", (await RunAsync(client, Manual)).Status);
+        Assert.Equal("Sent", (await client.GetFromJsonAsync<ActivityReminder>($"{path}/{reminder.Id}"))!.Delivery!.State);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PutAsJsonAsync($"{path}/{reminder.Id}",
+            new ActivityReminderRequest(0, 10, "America/New_York"))).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"{path}/{reminder.Id}")).StatusCode);
     }
 
     [Fact]

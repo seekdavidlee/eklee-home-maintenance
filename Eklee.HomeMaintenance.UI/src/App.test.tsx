@@ -191,6 +191,46 @@ describe('application routes', () => {
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save reminder' }));
     expect(api.saveReminder).toHaveBeenCalledWith(1, null, { daysBefore: 0, localHour: 9, timeZone: 'America/New_York' });
   });
+  it.each([
+    ['Claimed', 'Delivery in progress or uncertain'],
+    ['Sent', 'Sent'],
+    ['Retry', 'Delivery failed (temporary error)'],
+    ['Failed', 'Delivery failed'],
+  ] as const)('shows %s delivery and prevents editing', async (state, label) => {
+    const api = testApi();
+    api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
+    api.listReminders.mockResolvedValue([{ id: 1, daysBefore: 89, localHour: 19, timeZone: 'America/Chicago',
+      delivery: { dueDate: '2027-03-04', state, attemptHour: '2026-12-06T01:00:00Z' } }]);
+    render(<TestProviders api={api} path="/activities/1"><AppRoutes /></TestProviders>);
+    expect(await screen.findByText(`${label} · Due 2027-03-04`)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Edit reminder' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Remove reminder' })).toBeEnabled();
+  });
+  it('allows editing a reminder without delivery attempts', async () => {
+    const api = testApi();
+    const user = userEvent.setup();
+    api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
+    api.listReminders.mockResolvedValue([{ id: 1, daysBefore: 89, localHour: 19, timeZone: 'America/Chicago', delivery: null }]);
+    render(<TestProviders api={api} path="/activities/1"><AppRoutes /></TestProviders>);
+    await user.click(await screen.findByRole('button', { name: 'Edit reminder' }));
+    expect(screen.getByRole('dialog', { name: 'Edit reminder' })).toBeVisible();
+  });
+  it('refreshes delivery status when saving an out-of-date reminder fails', async () => {
+    const api = testApi();
+    const user = userEvent.setup();
+    const reminder = { id: 1, daysBefore: 89, localHour: 19, timeZone: 'America/Chicago', delivery: null };
+    api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
+    api.listReminders.mockResolvedValueOnce([reminder]).mockResolvedValue([{ ...reminder,
+      delivery: { dueDate: '2027-03-04', state: 'Sent', attemptHour: '2026-12-06T01:00:00Z' } }]);
+    api.saveReminder.mockRejectedValue(new ApiError(409, 'Conflict'));
+    render(<TestProviders api={api} path="/activities/1"><AppRoutes /></TestProviders>);
+    await user.click(await screen.findByRole('button', { name: 'Edit reminder' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save reminder' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Check its delivery status and SMTP settings.');
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByText('Sent · Due 2027-03-04')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Edit reminder' })).toBeDisabled();
+  });
   it.each(['/missing', '/activities/not-an-id', '/maintenance-entries', '/maintenance-entries/new', '/maintenance-entries/12'])('rejects %s without requesting private records', path => {
     const api = testApi();
     render(<TestProviders api={api} path={path}><AppRoutes /></TestProviders>);

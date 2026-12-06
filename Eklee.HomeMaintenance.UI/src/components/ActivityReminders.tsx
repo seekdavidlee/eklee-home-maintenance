@@ -12,6 +12,7 @@ import { Empty, Failure, Loading } from './States';
 const zones = { 'America/New_York': 'US Eastern', 'America/Chicago': 'US Central', 'America/Los_Angeles': 'US Pacific' };
 const hours = Array.from({ length: 24 }, (_, hour) => `${String(hour).padStart(2, '0')}:00`);
 const initial = { id: null, days: '0', hour: 9, zone: 'America/New_York' };
+const deliveryLabels = { Claimed: 'Delivery in progress or uncertain', Sent: 'Sent', Retry: 'Delivery failed (temporary error)', Failed: 'Delivery failed' };
 
 export function ActivityReminders({ activityId }: { activityId: number }) {
   const { api } = useRuntime();
@@ -38,6 +39,7 @@ export function ActivityReminders({ activityId }: { activityId: number }) {
       result.retry();
     } catch {
       setFailed(true);
+      result.retry();
     } finally {
       setBusy(false);
     }
@@ -52,15 +54,18 @@ export function ActivityReminders({ activityId }: { activityId: number }) {
     {result.error && <Failure error={result.error} retry={result.retry} />}
     {result.data?.length === 0 && <Empty title="No email reminders" />}
     {result.data?.map(reminder => <Stack key={reminder.id} direction="row" sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
-      <Typography sx={{ flex: 1 }}>{reminder.daysBefore === 0 ? 'On the due date' : `${reminder.daysBefore} days before`} · {hours[reminder.localHour]} {zones[reminder.timeZone as keyof typeof zones]}</Typography>
-      <Tooltip title="Edit reminder"><IconButton aria-label="Edit reminder" onClick={() => open(reminder)}><EditOutlined /></IconButton></Tooltip>
+      <Stack sx={{ flex: 1, minWidth: 0 }}>
+        <Typography>{reminder.daysBefore === 0 ? 'On the due date' : `${reminder.daysBefore} days before`} · {hours[reminder.localHour]} {zones[reminder.timeZone as keyof typeof zones]}</Typography>
+        {reminder.delivery && <Typography variant="body2" color="text.secondary">{deliveryLabels[reminder.delivery.state]} · Due {reminder.delivery.dueDate}</Typography>}
+      </Stack>
+      <Tooltip title={reminder.delivery ? 'Reminders with delivery attempts cannot be edited' : 'Edit reminder'}><span><IconButton aria-label="Edit reminder" disabled={!!reminder.delivery} onClick={() => open(reminder)}><EditOutlined /></IconButton></span></Tooltip>
       <Tooltip title="Remove reminder"><IconButton aria-label="Remove reminder" onClick={() => setRemoving(reminder)}><DeleteOutline /></IconButton></Tooltip>
     </Stack>)}
     {form && <Dialog open onClose={busy ? undefined : () => setForm(null)} aria-labelledby="reminder-title" fullWidth maxWidth="xs">
       <DialogTitle id="reminder-title">{form.id === null ? 'Add reminder' : 'Edit reminder'}</DialogTitle>
       <Stack component="form" onSubmit={event => { event.preventDefault(); void save(); }}>
         <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
-          {failed && <Alert severity="error">The reminder could not be saved.</Alert>}
+          {failed && <Alert severity="error">The reminder could not be saved. Check its delivery status and SMTP settings.</Alert>}
           <TextField required type="number" label="Days before due date" value={form.days} disabled={busy} slotProps={{ htmlInput: { min: 0, max: 2147483647, step: 1 } }} onChange={event => setForm({ ...form, days: event.target.value })} />
           <TextField select label="Local send hour" value={form.hour} disabled={busy} onChange={event => setForm({ ...form, hour: Number(event.target.value) })}>
             {hours.map((label, hour) => <MenuItem value={hour} key={label}>{label}</MenuItem>)}

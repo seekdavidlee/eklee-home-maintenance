@@ -137,7 +137,11 @@ and leaving it blank on a later edit keeps the existing secret.
 
 Once SMTP is configured, open an active activity to add, edit, or remove up to
 five reminders. Choose the calendar days before the next due date, a whole local
-hour, and US Eastern, Central, or Pacific time. Reminder controls are hidden if
+hour, and US Eastern, Central, or Pacific time. A reminder shows its latest
+delivery outcome and due date once an attempt is claimed. It cannot be edited
+after an attempt, including a failed attempt, even for later due dates. Remove
+it and add a new reminder to change its settings; removing it deletes its
+delivery records. Reminder controls are hidden if
 SMTP is unconfigured; saved reminders are retained. See the
 [deployment guide](deployment.md#email-reminders) for provider and delivery details.
 

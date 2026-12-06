@@ -2,7 +2,10 @@ export type ReminderFeatureStatus = { enabled: boolean; smtpConfigured: boolean 
 export type SmtpSettings = { server: string; username: string; sender: string; recipient: string; port: number };
 export type SmtpSettingsRequest = SmtpSettings & { secret?: string };
 export type ActivityReminderRequest = { daysBefore: number; localHour: number; timeZone: string };
-export type ActivityReminder = ActivityReminderRequest & { id: number };
+export type ActivityReminder = ActivityReminderRequest & {
+  id: number;
+  delivery: { dueDate: string; state: 'Claimed' | 'Sent' | 'Retry' | 'Failed'; attemptHour: string } | null;
+};
 export type JobExecution = {
   id: number;
   name: string;
