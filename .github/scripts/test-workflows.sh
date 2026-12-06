@@ -14,6 +14,7 @@ export APP_JSON='{"properties":{"configuration":{"activeRevisionsMode":"Multiple
 export OLD_REVISIONS='[{"name":"old-active","properties":{"active":true}},{"name":"old-inactive","properties":{"active":false}}]'
 export NEW_REVISIONS
 NEW_REVISIONS=$(jq -n --arg image "$IMAGE" '[{name:"new",properties:{active:true,healthState:"Healthy",provisioningState:"Provisioned",template:{containers:[{name:"home-maintenance",image:$image}]}}}]')
+export JOBS_JSON='[{"name":"hm-test-scheduler","properties":{"configuration":{"triggerType":"Schedule"},"template":{"containers":[{"name":"scheduler","command":["/bin/sh"],"args":["/app/invoke-scheduled-jobs.sh"],"env":[{"name":"SCHEDULER_API_HOST","value":"hm-test.example.com"}]}]}}}]'
 
 az() {
   printf '%s\n' "$*" >> "$COMMAND_LOG"
@@ -33,12 +34,17 @@ az() {
         *) printf '[]\n' ;;
       esac ;;
     'containerapp update --name') printf 'new\n' ;;
+    'containerapp job list') printf '%s\n' "$JOBS_JSON" ;;
+    'containerapp job update') if [[ "$SCENARIO" == scheduler-update-failure ]]; then return 1; fi ;;
     'containerapp revision activate') echo 'RevisionAlreadyInRequestedState: new is already active.' >&2; return 1 ;;
     'containerapp revision deactivate'|'containerapp ingress traffic') ;;
     *) echo "Unexpected Azure command: $*" >&2; return 1 ;;
   esac
 }
-curl() { printf 'curl %s\n' "$*" >> "$COMMAND_LOG"; }
+curl() {
+  printf 'curl %s\n' "$*" >> "$COMMAND_LOG"
+  if [[ "$SCENARIO" == cold-start && $(grep -c '^curl ' "$COMMAND_LOG") -eq 1 ]]; then return 1; fi
+}
 sleep() { :; }
 export -f az curl sleep
 
@@ -51,24 +57,62 @@ run_case() {
     grep -q '^containerapp replica list .*old-active' "$COMMAND_LOG"
     grep -q '^containerapp replica list .*old-inactive' "$COMMAND_LOG"
     grep -q '^containerapp update .*--container-name home-maintenance .*--image ghcr.io/' "$COMMAND_LOG"
+    grep -q -- "--min-replicas $(jq -r '.properties.template.scale.minReplicas' <<< "$APP_JSON") --max-replicas 1" "$COMMAND_LOG"
     grep -q '^containerapp ingress traffic set .*--revision-weight new=100' "$COMMAND_LOG"
     grep -q '^curl .*https://hm-test.example.com/api/health' "$COMMAND_LOG"
+    awk '/^curl / {woken=1} /^containerapp revision list / && updated && !woken {exit 1} /^containerapp update / {updated=1}' "$COMMAND_LOG"
     awk '/^containerapp replica list .*old-inactive/ {stopped=1} /^containerapp update / {if (!stopped) exit 1}' "$COMMAND_LOG"
-    if grep -q -- '--set-env-vars\|--remove-env-vars' "$COMMAND_LOG"; then echo 'Deployment changed provisioned identity settings.' >&2; exit 1; fi
+    grep -q -- "--set-env-vars DEV_MODE=${DEV_MODE-false} --revision-suffix" "$COMMAND_LOG"
+    if grep -q -- '--remove-env-vars\|--replace-env-vars' "$COMMAND_LOG"; then echo 'Deployment changed provisioned environment settings.' >&2; exit 1; fi
   else
     [[ "$2" == failure ]] || { cat "$test_directory/output"; echo "Unexpected failure: $1" >&2; exit 1; }
-    if grep -q '^containerapp update ' "$COMMAND_LOG"; then echo "Unsafe update: $1" >&2; exit 1; fi
+    if [[ "$1" == scheduler-update-failure ]]; then
+      grep -q '^containerapp job update ' "$COMMAND_LOG"
+    elif grep -q '^containerapp update ' "$COMMAND_LOG"; then echo "Unsafe update: $1" >&2; exit 1; fi
   fi
   echo "PASS deployment: $1"
 }
 
+unset DEV_MODE
 run_case healthy success
+if grep -q '^containerapp job ' "$COMMAND_LOG"; then echo 'Disabled reminders touched a scheduler.' >&2; exit 1; fi
+saved_app="$APP_JSON"
+APP_JSON=$(jq '.properties.template.containers[0].env = [{name:"EmailReminders__Enabled",value:"true"}]' <<< "$saved_app")
+run_case scheduler success
+grep -q "^containerapp job update --name hm-test-scheduler --resource-group hm-test-rg --container-name scheduler --image $IMAGE --output none$" "$COMMAND_LOG"
+awk '/^curl / {healthy=1} /^containerapp job update / {if (!healthy) exit 1}' "$COMMAND_LOG"
+run_case scheduler-update-failure failure
+saved_jobs="$JOBS_JSON"
+JOBS_JSON='[]'
+run_case missing-scheduler failure
+JOBS_JSON=$(jq '.[0].properties.template.containers[0].env[0].value = "other.example.com"' <<< "$saved_jobs")
+run_case wrong-scheduler-host failure
+JOBS_JSON=$(jq '. + .' <<< "$saved_jobs")
+run_case duplicate-scheduler failure
+JOBS_JSON=$(jq '.[0].properties.template.containers[0].args = ["/wrong-script.sh"]' <<< "$saved_jobs")
+run_case wrong-scheduler-launcher failure
+JOBS_JSON="$saved_jobs"
+APP_JSON="$saved_app"
+export DEV_MODE=true
+run_case dev-mode success
+export DEV_MODE=invalid
+run_case invalid-dev-mode failure
+[[ ! -s "$COMMAND_LOG" ]]
+export DEV_MODE=false
+saved_app="$APP_JSON"
+APP_JSON=$(jq '.properties.template.scale.minReplicas = 0' <<< "$saved_app")
+run_case scale-to-zero success
+run_case cold-start success
+[[ $(grep -c '^curl ' "$COMMAND_LOG") -ge 2 ]]
+APP_JSON="$saved_app"
 run_case stuck failure
 run_case malformed failure
 run_case cli-error failure
 saved_app="$APP_JSON"
 APP_JSON=$(jq '.properties.template.scale.maxReplicas = 2' <<< "$saved_app")
 run_case wrong-scale failure
+APP_JSON=$(jq '.properties.template.scale.minReplicas = 2' <<< "$saved_app")
+run_case wrong-minimum failure
 APP_JSON=$(jq '.properties.template.volumes = []' <<< "$saved_app")
 run_case missing-mount failure
 APP_JSON="$saved_app"

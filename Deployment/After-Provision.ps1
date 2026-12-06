@@ -2,6 +2,9 @@
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/Setup-Common.ps1"
 $environment = Get-SetupEnvironment
+if ($environment['SETUP_PURPOSE'] -eq 'maintainer' -or $environment['ENABLE_EMAIL_REMINDERS'] -ceq 'true') {
+	Grant-ReminderSchedulerRole -Environment $environment
+}
 $appUrl = [uri]$environment.APP_URL
 if ($appUrl.Scheme -ne 'https' -or $appUrl.AbsolutePath -ne '/' -or $appUrl.UserInfo -or $appUrl.Query -or $appUrl.Fragment) { throw 'Invalid application URL from provisioning.' }
 $targets = @(@{ name = $environment.CONTAINER_APP_NAME; url = $environment.APP_URL; domain = $environment['CUSTOM_DOMAIN_NAME'] })
@@ -14,21 +17,15 @@ if ($environment.SETUP_PURPOSE -eq 'maintainer') {
 foreach ($target in $targets) {
 $customDomain = ConvertTo-SetupCustomDomain $target.domain
 if ($customDomain) {
+	if (Test-SetupCustomDomainHealth -Domain $customDomain) {
+		Write-Host "Custom domain '$customDomain' is healthy; skipping domain repair."
+		continue
+	}
 	$arguments = @('--name', $target.name, '--resource-group', $environment.RESOURCE_GROUP, '--subscription', $environment.AZURE_SUBSCRIPTION_ID)
 	$app = Invoke-AzureJson (@('containerapp', 'show') + $arguments)
 	$domains = @($app.properties.configuration.ingress['customDomains'] | Where-Object { $null -ne $_ -and $_.name -eq $customDomain })
-	if ($domains.Count -eq 0 -or $domains[0].bindingType -ne 'SniEnabled') {
-		$verificationId = [string]$app.properties['customDomainVerificationId']
-		$fqdn = [string]$app.properties.configuration.ingress['fqdn']
-		if ([string]::IsNullOrWhiteSpace($verificationId) -or [string]::IsNullOrWhiteSpace($fqdn)) { throw 'Azure did not return the DNS verification ID or Container App hostname.' }
-		Write-Host "Create or update these public DNS records for $customDomain`:"
-		Write-Host "  TXT   asuid.$customDomain  $verificationId"
-		Write-Host "  CNAME $customDomain  $fqdn"
-		if ($env:CI -eq 'true' -or [Console]::IsInputRedirected) { throw 'DNS confirmation requires an interactive terminal. Configure the records and rerun setup interactively.' }
-		$null = Read-Host 'After updating DNS and allowing it to propagate, press Enter to continue'
-	}
 	if ($domains.Count -eq 0) {
-		$null = Invoke-SetupCommand az (@('containerapp', 'hostname', 'add') + $arguments + @('--hostname', $customDomain, '--output', 'none'))
+		Add-SetupCustomDomain -Domain $customDomain -Arguments $arguments -App $app
 	}
 	if ($domains.Count -eq 0 -or $domains[0].bindingType -ne 'SniEnabled') {
 		$environmentName = "$($environment.RESOURCE_PREFIX)-environment"

@@ -109,9 +109,9 @@ and cleanup. Do not infer filesystem isolation from separate agent contexts.
    snapshot fingerprint, then repeat the final documentation check. Unresolved
    required documentation gaps block publication. Carry the verified numeric
    issue number as `IssueNumber` into PR Preview/Create. Require every approved
-   issue-work commit message to include a standalone `Refs #<issue-number>`
-   line under the skill's Issue Commit References policy, including review
-   fixes and test iterations. Preview that line with the message for commit
+   issue-work commit message to include `#<issue-number>` under the skill's
+   Issue Commit References policy, including review fixes and test iterations.
+   Preview the complete message for commit
    approval. A missing reference in existing history blocks publication; do
    not amend, rebase, or force-push without separate approval. Return the
    verified PR URL and number.

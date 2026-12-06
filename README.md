@@ -27,12 +27,18 @@ database on a persistent file share.
 See the [frontend guide](docs/frontend.md#workflows) for the UI workflows and the
 [API reference](docs/api.md#routes) for endpoints and validation rules.
 
+Consumer deployments can opt in to [email reminders and scheduled jobs](docs/deployment.md#email-reminders).
+Full maintainer setup enables them by default for main, release, and branch.
+Reminders use each activity's next due date. The Admin configures SMTP per app after deployment.
+
 ## Build Status
 
 The [CI/CD workflow](.github/workflows/cicd.yml) builds and tests the .NET solution,
-checks the frontend, and runs offline deployment checks. Pull requests validate
-changes without publishing an image or deploying. Only `main` deploys to the
-maintainer development app.
+checks the frontend, and runs offline deployment checks on branch pushes. Pull
+requests do not trigger this workflow; verify the source commit's push results
+before merging. Branch and release deployments enable
+[Admin migration controls](docs/deployment.md#ci-and-releases); the `main`
+deployment leaves them disabled.
 
 ## Cost
 

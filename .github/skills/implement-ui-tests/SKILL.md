@@ -47,7 +47,7 @@ stronger Git operations after a rejection.
 ## Invocation
 
 Follow [Issue Commit References](../create-pull-request/SKILL.md#issue-commit-references)
-for every issue-related iteration: include `Refs #<issue-number>` in `Message`.
+for every issue-related iteration: include `#<issue-number>` in `Message`.
 Publish checks the supplied message before staging and the actual committed
 message after hooks, before push. Missing references stop publication; a commit
 whose hook removed the reference remains local. Do not rewrite it without

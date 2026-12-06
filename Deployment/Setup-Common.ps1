@@ -34,6 +34,65 @@ function ConvertTo-SetupCustomDomain {
     return $hostname
 }
 
+function Test-SetupCustomDomainHealth {
+    param([string]$Domain)
+    try {
+        $response = Invoke-WebRequest -Uri "https://$Domain/api/health" -TimeoutSec 5 -MaximumRedirection 0 -ErrorAction Stop
+        if ($response.StatusCode -ne 200) { return $false }
+        $health = $response.Content | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+        return $health['status'] -ceq 'healthy' -and $health['services']['sqlite'] -ceq 'healthy'
+    } catch {
+        return $false
+    }
+}
+
+function Get-SetupCustomDomainBindings {
+    param([object[]]$Apps, [string[]]$AppNames)
+    $bindings = @{}
+    foreach ($appName in $AppNames) {
+        $matches = @($Apps | Where-Object { $_.name -eq $appName })
+        if ($matches.Count -gt 1) { throw "Multiple Container Apps named '$appName' were returned." }
+        $domains = @()
+        if ($matches.Count -eq 1) {
+            foreach ($domain in @($matches[0].properties.configuration.ingress['customDomains'])) {
+                if ($null -eq $domain) { continue }
+                $binding = @{ name = $domain.name; bindingType = $domain.bindingType }
+                if ($domain['certificateId']) { $binding.certificateId = $domain.certificateId }
+                $domains += $binding
+            }
+        }
+        $bindings[$appName] = $domains
+    }
+    return $bindings | ConvertTo-Json -Depth 10 -Compress
+}
+
+function Confirm-SetupCustomDomainDns {
+    param([string]$Domain, [System.Collections.IDictionary]$App)
+    $verificationId = [string]$App.properties['customDomainVerificationId']
+    $fqdn = [string]$App.properties.configuration.ingress['fqdn']
+    if ([string]::IsNullOrWhiteSpace($verificationId) -or [string]::IsNullOrWhiteSpace($fqdn)) {
+        throw 'Azure did not return the DNS verification ID or Container App hostname.'
+    }
+    Write-Host "Azure could not add '$Domain'. Check the error above and verify these public DNS records:"
+    Write-Host "  TXT   asuid.$Domain  $verificationId"
+    Write-Host "  CNAME $Domain  $fqdn"
+    if ($env:CI -eq 'true' -or [Console]::IsInputRedirected) {
+        throw 'Hostname registration failed. Verify DNS and Azure permissions, then rerun setup interactively.'
+    }
+    $null = Read-Host 'After correcting the issue, press Enter to retry'
+}
+
+function Add-SetupCustomDomain {
+    param([string]$Domain, [string[]]$Arguments, [System.Collections.IDictionary]$App)
+    $addArguments = @('containerapp', 'hostname', 'add') + $Arguments + @('--hostname', $Domain, '--output', 'none')
+    try {
+        $null = Invoke-SetupCommand az $addArguments
+    } catch {
+        Confirm-SetupCustomDomainDns -Domain $Domain -App $App
+        $null = Invoke-SetupCommand az $addArguments
+    }
+}
+
 function Assert-SetupTarget {
     param([System.Collections.IDictionary]$Target, [string]$Purpose, [switch]$AllowMissingImage)
     foreach ($property in @('purpose', 'tenantId', 'subscriptionId', 'environmentName', 'location', 'prefix',
@@ -200,6 +259,18 @@ function Set-AzdEnvironment {
 function Stop-SetupRevisions {
     param([string]$ContainerAppName, [string]$ResourceGroupName, [string]$SubscriptionId)
     $arguments = @('--name', $ContainerAppName, '--resource-group', $ResourceGroupName, '--subscription', $SubscriptionId)
+    $deadline = (Get-Date).AddMinutes(5)
+    while ($true) {
+        $app = Invoke-AzureJson (@('containerapp', 'show') + $arguments)
+        $provisioningState = [string]$app.properties['provisioningState']
+        if ($provisioningState -in @('Succeeded', 'Failed', 'Canceled')) { break }
+        $remaining = ($deadline - (Get-Date)).TotalSeconds
+        if ($remaining -le 0) {
+            throw "Container app '$ContainerAppName' is still provisioning after waiting 5 minutes (state: '$provisioningState'). Rerun setup when it is ready; no revisions were stopped."
+        }
+        Write-Host "Waiting for '$ContainerAppName' provisioning state '$provisioningState' (up to $([math]::Ceiling($remaining)) seconds remaining)..."
+        Start-Sleep -Seconds ([math]::Min(10, $remaining))
+    }
     $revisions = @(Invoke-AzureJson (@('containerapp', 'revision', 'list') + $arguments))
     foreach ($revision in $revisions) {
         if ($revision.properties.active) {
@@ -207,31 +278,32 @@ function Stop-SetupRevisions {
                 '--resource-group', $ResourceGroupName, '--subscription', $SubscriptionId, '--output', 'none')
         }
     }
-    $deadline = (Get-Date).AddMinutes(5)
     while ($true) {
         $replicaCount = 0
         foreach ($revision in $revisions) {
             $replicas = @(Invoke-AzureJson (@('containerapp', 'replica', 'list', '--revision', $revision.name) + $arguments))
             $replicaCount += $replicas.Count
         }
-        if ($replicaCount -eq 0) { return }
+        $app = Invoke-AzureJson (@('containerapp', 'show') + $arguments)
+        $provisioningState = [string]$app.properties['provisioningState']
+        if ($replicaCount -eq 0 -and $provisioningState -in @('Succeeded', 'Failed', 'Canceled')) { return }
         $remaining = ($deadline - (Get-Date)).TotalSeconds
         if ($remaining -le 0) {
-            throw 'Old replicas are still shutting down after waiting 5 minutes. Rerun setup after they stop; no new revision was started.'
+            throw "Container app '$ContainerAppName' is not ready after waiting 5 minutes (replicas: $replicaCount; provisioning state: '$provisioningState'). Rerun setup when it is ready; no new revision was started."
         }
-        Write-Host "Waiting for $replicaCount old replica(s) to stop (up to $([math]::Ceiling($remaining)) seconds remaining)..."
+        Write-Host "Waiting for '$ContainerAppName' (old replicas: $replicaCount; provisioning state: '$provisioningState'; up to $([math]::Ceiling($remaining)) seconds remaining)..."
         Start-Sleep -Seconds ([math]::Min(10, $remaining))
     }
 }
 
 function Assert-SingleSetupRevision {
-    param([string]$ContainerAppName, [string]$ResourceGroupName, [string]$SubscriptionId)
+    param([string]$ContainerAppName, [string]$ResourceGroupName, [string]$SubscriptionId, [ValidateSet(0, 1)][int]$ExpectedMinimumReplicas = 0)
     $arguments = @('--name', $ContainerAppName, '--resource-group', $ResourceGroupName, '--subscription', $SubscriptionId)
     $app = Invoke-AzureJson (@('containerapp', 'show') + $arguments)
     $revisions = @(Invoke-AzureJson (@('containerapp', 'revision', 'list') + $arguments))
     $active = @($revisions | Where-Object { $_.properties.active })
-    if ($active.Count -ne 1 -or $app.properties.template.scale.minReplicas -ne 1 -or $app.properties.template.scale.maxReplicas -ne 1) {
-        throw 'Deployment must have exactly one active revision and min/max replicas set to one.'
+    if ($active.Count -ne 1 -or $app.properties.template.scale.minReplicas -ne $ExpectedMinimumReplicas -or $app.properties.template.scale.maxReplicas -ne 1) {
+        throw "Deployment must have exactly one active revision, minimum replicas set to $ExpectedMinimumReplicas, and maximum replicas set to one."
     }
 }
 
@@ -487,4 +559,93 @@ function Set-MaintainerE2eIdentity {
         $null = Invoke-SetupCommand gh @('variable', 'set', $entry.Key, '--body', $entry.Value, '--repo', $Repository, '--env', 'runner-e2e')
     }
     Write-Host 'Configured GitHub runner-e2e OIDC and Entra E2E.Tester access without Azure resource permissions.'
+}
+
+function Initialize-ReminderVault {
+    param([System.Collections.IDictionary]$Target, [ValidateSet('main', 'release', 'branch')][string]$Slot = 'main')
+    $vaultScope = "$($Target.subscriptionId)/$($Target.resourceGroupName)"
+    if ($Slot -ne 'main') { $vaultScope += "/$Slot" }
+    $digest = [System.Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($vaultScope.ToLowerInvariant()))
+    $name = 'hmrem' + [Convert]::ToHexString($digest).Substring(0, 18).ToLowerInvariant()
+    $tags = @("azd-env-name=$($Target.environmentName)", 'application=eklee-home-maintenance', 'purpose=reminder-key')
+    $vaults = @(Invoke-AzureJson @('keyvault', 'list', '--resource-group', $Target.resourceGroupName))
+    if (-not @($vaults | Where-Object { $_.name -ceq $name }).Count) {
+        $null = Invoke-SetupCommand az (@('keyvault', 'create', '--name', $name, '--resource-group', $Target.resourceGroupName,
+            '--location', $Target.location, '--enable-rbac-authorization', 'false', '--enable-purge-protection', 'true',
+            '--tags') + $tags + @('--output', 'none'))
+    }
+    $vault = Invoke-AzureJson @('keyvault', 'show', '--name', $name, '--resource-group', $Target.resourceGroupName)
+    if ($vault.tags['azd-env-name'] -cne $Target.environmentName -or $vault.tags['application'] -cne 'eklee-home-maintenance' -or
+        $vault.tags['purpose'] -cne 'reminder-key' -or $vault.properties.tenantId -ne $Target.tenantId -or
+        $vault.properties.enableRbacAuthorization -ne $false -or $vault.properties.enablePurgeProtection -ne $true) {
+        throw 'The existing reminder Key Vault does not match this setup profile.'
+    }
+    $secrets = @(Invoke-AzureJson @('keyvault', 'secret', 'list', '--vault-name', $name))
+    if (-not @($secrets | Where-Object { ([uri]$_.id).AbsolutePath -ceq '/secrets/smtp-encryption-key' }).Count) {
+        $access = Invoke-AzureJson @('account', 'get-access-token', '--resource', 'https://vault.azure.net')
+        $key = [Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+        try {
+            $result = Invoke-WebRequest -Uri "https://$name.vault.azure.net/secrets/smtp-encryption-key?api-version=7.4" `
+                -Method Put -Headers @{ Authorization = "Bearer $($access.accessToken)" } -ContentType 'application/json' `
+                -Body (@{ value = $key } | ConvertTo-Json -Compress) -SkipHttpErrorCheck -ErrorAction Stop
+            if ($result.StatusCode -ne 200) { throw 'Unexpected Key Vault status.' }
+        } catch { throw 'Unable to initialize the encryption key in the reminder Key Vault. Verify the setup identity has secret list and set access.' }
+    }
+    return $name
+}
+
+function Get-ReminderSchedulerRole {
+    param([System.Collections.IDictionary]$Api, [switch]$Create)
+    $role = @{
+        id = '283f2a31-6b75-4a19-9159-a150c42d0bb8'; value = 'Jobs.Invoke'; isEnabled = $true
+        allowedMemberTypes = @('Application'); displayName = 'Invoke scheduled jobs'; description = 'Invoke the home maintenance scheduler endpoint.'
+    }
+    $roles = @($Api['appRoles'] | Where-Object { $_ })
+    $matches = @($roles | Where-Object { $_.value -ceq $role.value -or $_.id -eq $role.id })
+    if ($matches.Count -eq 0 -and $Create) {
+        Invoke-SetupGraph PATCH "https://graph.microsoft.com/v1.0/applications/$($Api.id)" @{ appRoles = @($roles) + @($role) }
+    } elseif ($matches.Count -ne 1 -or $matches[0].value -cne $role.value -or $matches[0].id -ne $role.id -or
+        -not $matches[0].isEnabled -or @($matches[0].allowedMemberTypes).Count -ne 1 -or $matches[0].allowedMemberTypes[0] -cne 'Application') {
+        throw 'The Jobs.Invoke application role is missing or conflicts with the expected role.'
+    }
+    return $role
+}
+
+function Grant-ReminderSchedulerRole {
+    param([System.Collections.IDictionary]$Environment)
+    $keys = @('REMINDER_SCHEDULER_OBJECT_ID')
+    if ($Environment['SETUP_PURPOSE'] -eq 'maintainer') {
+        $keys += @('RELEASE_REMINDER_SCHEDULER_OBJECT_ID', 'BRANCH_REMINDER_SCHEDULER_OBJECT_ID')
+    }
+    $schedulers = @(foreach ($key in $keys) {
+        $identifier = [guid]::Empty
+        if (-not [guid]::TryParse($Environment[$key], [ref]$identifier) -or $identifier -eq [guid]::Empty) {
+            throw "Provisioning did not return a valid scheduler identity for $key."
+        }
+        $identifier
+    })
+    if (@($schedulers | Select-Object -Unique).Count -ne $keys.Count) {
+        throw 'Each scheduler must have a distinct managed identity.'
+    }
+    $api = Invoke-AzureJson @('ad', 'app', 'show', '--id', $Environment.API_CLIENT_ID)
+    $role = Get-ReminderSchedulerRole -Api $api
+    $apiPrincipal = Get-SetupServicePrincipal $api.appId
+    $graph = 'https://graph.microsoft.com/v1.0'
+    foreach ($scheduler in $schedulers) {
+        $assignments = @()
+        $next = "$graph/servicePrincipals/$scheduler/appRoleAssignments"
+        while ($next) {
+            $page = Invoke-AzureJson @('rest', '--method', 'GET', '--url', $next)
+            $assignments += @($page['value'] | Where-Object { $_ })
+            $next = $page['@odata.nextLink']
+        }
+        if (@($assignments | Where-Object { $_.resourceId -ne $apiPrincipal.id -or $_.appRoleId -ne $role.id }).Count) {
+            throw 'The scheduler managed identity has unexpected Entra app role assignments.'
+        }
+        if (-not $assignments.Count) {
+            Invoke-SetupGraph POST "$graph/servicePrincipals/$($apiPrincipal.id)/appRoleAssignedTo" @{
+                principalId = $scheduler.ToString(); resourceId = $apiPrincipal.id; appRoleId = $role.id
+            }
+        }
+    }
 }

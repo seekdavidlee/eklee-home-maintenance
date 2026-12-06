@@ -10,6 +10,7 @@ import { AccessGate } from './AccessGate';
 import { AccessError } from '../services/errors';
 import type { AccessStatus } from '../services/errors';
 import { ActivityDialog } from '../components/ActivityForm';
+import { ActivityReminders } from '../components/ActivityReminders';
 import { RuntimeContext } from '../services/Runtime';
 import { MemoryRouter } from 'react-router-dom';
 import { ActivityLookup } from '../services/activityLookup';
@@ -93,6 +94,28 @@ describe('shared access boundary', () => {
     expect(name).not.toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Refresh status' }));
     expect(await screen.findByRole('textbox', { name: 'Name' })).toHaveValue('Retained dialog');
+  });
+  it('hides the reminder editor until access is verified again and retains the draft', async () => {
+    const session = setup('ready');
+    const api = testApi();
+    const access = { role: 'Admin', status: null } as const;
+    let verifyAccess!: (value: typeof access) => void;
+    api.getAccess.mockResolvedValueOnce(access)
+      .mockImplementationOnce(() => new Promise<typeof access>(resolve => { verifyAccess = resolve; }));
+    api.listReminders.mockResolvedValue([]);
+    const user = userEvent.setup();
+    render(<TestProviders api={api}><SessionContext.Provider value={session}><AccessBoundary><AccessGate api={api}><ActivityReminders activityId={1} /></AccessGate></AccessBoundary></SessionContext.Provider></TestProviders>);
+    await user.click(await screen.findByRole('button', { name: 'Add reminder' }));
+    const days = screen.getByRole('spinbutton', { name: 'Days before due date' });
+    await user.clear(days);
+    await user.type(days, '3');
+    act(() => session.setStatus('forbidden'));
+    await waitFor(() => expect(days).not.toBeInTheDocument());
+
+    act(() => session.setStatus('ready'));
+    expect(screen.queryByRole('dialog', { name: 'Add reminder' })).not.toBeInTheDocument();
+    await act(async () => verifyAccess(access));
+    expect(await screen.findByRole('spinbutton', { name: 'Days before due date' })).toHaveValue(3);
   });
   it.each([['/', /^Mark complete/], ['/activities', /^Log completion/], ['/activities/1', /^Log completion/]])('hides the completion dialog on %s after a rejected save and retains the draft', async (path, action) => {
     const session = setup('ready');

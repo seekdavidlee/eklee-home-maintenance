@@ -125,7 +125,7 @@ if ($changed -and $PSCmdlet.ShouldProcess($ProfilePath, 'Save maintainer profile
     }
     finally { if (Test-Path -LiteralPath $temporaryPath) { Remove-Item -LiteralPath $temporaryPath -Force } }
 }
-if ($PSCmdlet.ShouldProcess("$($target.environmentName) / $GitHubRepository", 'Deploy non-production resources and configure GitHub dev and runner-e2e OIDC')) {
+if ($PSCmdlet.ShouldProcess("$($target.environmentName) / $GitHubRepository", 'Deploy main, release, and branch apps with email reminder schedulers and configure GitHub OIDC')) {
     Get-Command gh -ErrorAction Stop | Out-Null
     Invoke-SetupDeployment -Target $target -RepositoryPath $repositoryPath
     Push-Location $repositoryPath

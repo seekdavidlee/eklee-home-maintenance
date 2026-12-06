@@ -48,11 +48,11 @@ do not replace it automatically.
 
 ## Issue Commit References
 
-Every commit created for the associated issue must include a standalone
-`Refs #<issue-number>` line, separated from the Conventional Commit subject
-by a blank line. Preserve the other applicable commit-message requirements,
-including the generated-by footer. Preview the complete message for approval.
-Use the verified issue number, not a PR number or a number guessed from text.
+Every commit created for the associated issue must include `#<issue-number>`
+anywhere in its message. The number must match exactly: `#600` does not match
+issue 60. Preserve the other applicable commit-message requirements, including
+the generated-by footer. Preview the complete message for approval. Use the
+verified issue number, not a PR number or a number guessed from text.
 
 ```text
 fix(api): validate secret requests
@@ -60,10 +60,10 @@ fix(api): validate secret requests
 Refs #60
 ```
 
-Use `Refs` for association without automatic issue closure. Do not substitute
-`Fixes`, `Closes`, or `Resolves` unless issue closure is explicitly requested;
-the `Refs` line remains required. PR-body issue linkage is a separate requirement.
-Do not invent an issue for work that has none.
+Use `Refs` for association without automatic issue closure. Do not use
+`Fixes`, `Closes`, or `Resolves` unless issue closure is explicitly requested.
+PR-body issue linkage is a separate requirement. Do not invent an issue for work
+that has none.
 
 Preview/Create check every non-merge commit in the source-only range
 `origin/<base>..HEAD` before creating or reusing a PR. Merge commits are excluded

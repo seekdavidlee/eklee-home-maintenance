@@ -1,12 +1,17 @@
 using Eklee.HomeMaintenance.Models;
 using Eklee.HomeMaintenance.Security;
 using Eklee.HomeMaintenance.Services;
+using Eklee.HomeMaintenance.Telemetry;
 using FluentValidation;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
+using OpenTelemetry.Instrumentation.AspNetCore;
+using OpenTelemetry.Logs;
+using OpenTelemetry.Resources;
+using OpenTelemetry.Trace;
 
 namespace Eklee.HomeMaintenance;
 
@@ -17,7 +22,21 @@ public static class Extensions
     {
         if (!string.IsNullOrWhiteSpace(configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"]))
         {
-            services.AddApplicationInsightsTelemetry();
+            services.AddHttpContextAccessor();
+            services.AddOpenTelemetry().WithTracing(builder => builder.AddProcessor(new HealthCheckActivityProcessor()));
+            services.Configure<AspNetCoreTraceInstrumentationOptions>(options =>
+                options.EnrichWithHttpRequest = (activity, request) =>
+                    activity.SetCustomProperty(HealthCheckActivityProcessor.RequestProperty, request.IsHealthCheck()));
+            services.AddApplicationInsightsTelemetry(options => options.EnableTraceBasedLogsSampler = false);
+            var loggerRegistration = services.Single(descriptor => descriptor.ServiceType == typeof(ILoggerProvider) &&
+                descriptor.ImplementationFactory is Func<IServiceProvider, OpenTelemetryLoggerProvider>);
+            var loggerFactory = (Func<IServiceProvider, OpenTelemetryLoggerProvider>)loggerRegistration.ImplementationFactory!;
+            services.Remove(loggerRegistration);
+            services.AddSingleton<ILoggerProvider>(provider => new HealthCheckLoggerProvider(
+                loggerFactory(provider), provider.GetRequiredService<IHttpContextAccessor>()));
+            var serviceName = configuration["OTEL_SERVICE_NAME"];
+            services.AddOpenTelemetry().ConfigureResource(resource => resource.AddService(
+                string.IsNullOrWhiteSpace(serviceName) ? "eklee-home-maintenance" : serviceName));
         }
         services.AddControllers().ConfigureApiBehaviorOptions(options =>
         {
@@ -29,14 +48,23 @@ public static class Extensions
         services.AddSingleton<IValidator<ActivityRequest>, ActivityRequestValidator>();
         services.AddSingleton<IValidator<EquipmentRequest>, EquipmentRequestValidator>();
         services.AddSingleton<IValidator<MaintenanceEntryRequest>, MaintenanceEntryRequestValidator>();
-        services.AddSingleton(provider => new SqliteDatabase(
-            provider.GetRequiredService<IConfiguration>().GetConnectionString("HomeMaintenance"),
-            provider.GetRequiredService<IHostEnvironment>().ContentRootPath,
-            logger: provider.GetRequiredService<ILogger<SqliteDatabase>>()));
+        services.AddSingleton(provider =>
+        {
+            var settings = provider.GetRequiredService<IConfiguration>();
+            return new SqliteDatabase(settings.GetConnectionString("HomeMaintenance"),
+                provider.GetRequiredService<IHostEnvironment>().ContentRootPath,
+                logger: provider.GetRequiredService<ILogger<SqliteDatabase>>(),
+                devMode: string.Equals(settings["DEV_MODE"], "true", StringComparison.OrdinalIgnoreCase));
+        });
         services.AddScoped<IActivityService, ActivityService>();
         services.AddScoped<EquipmentService>();
         services.AddScoped<IMaintenanceEntryService, MaintenanceEntryService>();
         services.AddScoped<AccessRequestService>();
+        services.AddScoped<ReminderSettingsService>();
+        services.AddSingleton(TimeProvider.System);
+        services.AddScoped<JobsService>();
+        services.AddScoped<IJobHandler, EmailReminderJob>();
+        services.AddSingleton<IReminderMailer, ReminderMailer>();
         services.Configure<EntraOptions>(configuration.GetSection(EntraOptions.SectionName));
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
         services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme).Configure<IOptions<EntraOptions>>((options, configured) =>
@@ -92,6 +120,7 @@ public static class Extensions
         services.AddScoped<IAuthorizationHandler, SingleUserAuthorizationHandler>();
         services.AddSingleton<IAuthorizationHandler, DelegatedIdentityAuthorizationHandler>();
         services.AddSingleton<IAuthorizationHandler, AdminAuthorizationHandler>();
+        services.AddSingleton<IAuthorizationHandler, SchedulerAuthorizationHandler>();
         services.AddAuthorization(options =>
         {
             var policy = new AuthorizationPolicyBuilder(JwtBearerDefaults.AuthenticationScheme)
@@ -101,6 +130,8 @@ public static class Extensions
                 .RequireAuthenticatedUser().AddRequirements(new DelegatedIdentityRequirement()).Build());
             options.AddPolicy(AdminRequirement.PolicyName, new AuthorizationPolicyBuilder(JwtBearerDefaults.AuthenticationScheme)
                 .RequireAuthenticatedUser().AddRequirements(new AdminRequirement()).Build());
+            options.AddPolicy(SchedulerRequirement.PolicyName, new AuthorizationPolicyBuilder(JwtBearerDefaults.AuthenticationScheme)
+                .RequireAuthenticatedUser().AddRequirements(new SchedulerRequirement()).Build());
             options.FallbackPolicy = policy;
         });
         return services;
@@ -145,9 +176,13 @@ public static class Extensions
             }
             finally
             {
-                app.Logger.LogInformation("HTTP {Method} completed with {StatusCode} in {ElapsedMilliseconds} ms. Trace identifier: {TraceIdentifier}",
-                    context.Request.Method, context.Response.StatusCode,
-                    System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds, context.TraceIdentifier);
+                if (!context.Request.IsHealthCheck() || context.Response.StatusCode != StatusCodes.Status200OK ||
+                    context.RequestAborted.IsCancellationRequested)
+                {
+                    app.Logger.LogInformation("HTTP {Method} completed with {StatusCode} in {ElapsedMilliseconds} ms. Trace identifier: {TraceIdentifier}",
+                        context.Request.Method, context.Response.StatusCode,
+                        System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds, context.TraceIdentifier);
+                }
             }
         });
         app.UseStatusCodePages(async status =>
@@ -181,6 +216,12 @@ public static class Extensions
         }
         return app;
     }
+
+    public static bool IsHealthCheck(this HttpRequest request) =>
+        HttpMethods.IsGet(request.Method) && IsHealthCheckPath(request.Path.Value);
+
+    public static bool IsHealthCheckPath(string? path) =>
+        string.Equals(path?.TrimEnd('/'), "/api/health", StringComparison.OrdinalIgnoreCase);
 
     public static void ValidateRequest<T>(this IValidator<T> validator, T request)
     {

@@ -3,8 +3,6 @@ name: CI/CD
 on:
   push:
     branches: ['**']
-  pull_request:
-    types: [opened, synchronize, reopened]
 
 concurrency:
   group: home-maintenance-cicd-${{ github.event_name }}-${{ github.ref }}
@@ -66,6 +64,9 @@ jobs:
       - name: Test maintainer Azure permissions
         shell: pwsh
         run: ./.github/scripts/Test-MaintainerIdentity.ps1
+      - name: Test container app revision shutdown
+        shell: pwsh
+        run: ./.github/scripts/Test-SetupRevisions.ps1
       - name: Check shell syntax
         run: |
           bash -n Deployment/container-entrypoint.sh .github/scripts/resolve-image-tag.sh .github/scripts/deploy-container-app.sh .github/scripts/test-workflows.sh
@@ -267,4 +268,5 @@ jobs:
           CONTAINER_APP_NAME: ${{ steps.target.outputs.name }}
           APP_URL: ${{ steps.target.outputs.url }}
           IMAGE: ${{ needs.build-and-push.outputs.image }}
+          DEV_MODE: ${{ github.ref_name != 'main' && 'true' || 'false' }}
         run: bash .github/scripts/deploy-container-app.sh

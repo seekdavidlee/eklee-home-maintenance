@@ -9,11 +9,14 @@
     without provisioning infrastructure or changing Entra registrations.
 .PARAMETER ProfilePath
     Consumer target catalog stored under the current user's home directory.
+.PARAMETER EnableEmailReminders
+    Provision hourly reminder dispatch without requesting SMTP credentials.
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [ValidateNotNullOrEmpty()]
-    [string]$ProfilePath = (Join-Path $HOME '.eklee-home-maintenance/setup.json')
+    [string]$ProfilePath = (Join-Path $HOME '.eklee-home-maintenance/setup.json'),
+    [switch]$EnableEmailReminders
 )
 
 $ErrorActionPreference = 'Stop'
@@ -254,28 +257,50 @@ function Invoke-VersionOnlyUpdate {
     $group = Invoke-AzureJson @('group', 'show', '--name', $resourceGroupName, '--subscription', $subscriptionId)
     if ($group.tags['application'] -ne 'eklee-home-maintenance' -or $group.tags['azd-env-name'] -ne $environmentName) { throw 'Selected environment does not own this application resource group.' }
     $containers = @($app.properties.template.containers | Where-Object { $_.name -eq 'home-maintenance' })
-    if ($containers.Count -ne 1 -or $app.properties.template.scale.minReplicas -ne 1 -or $app.properties.template.scale.maxReplicas -ne 1) { throw 'Expected the home-maintenance container with replica limits fixed at one.' }
+    if ($containers.Count -ne 1 -or $app.properties.template.scale.minReplicas -notin @(0, 1) -or $app.properties.template.scale.maxReplicas -ne 1) { throw 'Expected the home-maintenance container with minimum replicas zero or one and maximum replicas one.' }
+    $schedulerArguments = $null
+    if (@($containers[0].env | Where-Object { $_.name -ceq 'EmailReminders__Enabled' -and $_.value -ceq 'true' }).Count -gt 0) {
+        $jobName = [string]$environment['REMINDER_JOB_NAME']
+        if ($jobName -notmatch '^[a-z][a-z0-9-]{0,30}[a-z0-9]$') { throw 'The environment must have a valid reminder job output from full setup.' }
+        $schedulerArguments = @('--name', $jobName, '--resource-group', $resourceGroupName, '--subscription', $subscriptionId)
+        $job = Invoke-AzureJson (@('containerapp', 'job', 'show') + $schedulerArguments)
+        $scheduler = @($job.properties.template.containers | Where-Object { $_.name -ceq 'scheduler' })
+        $hostSettings = @($scheduler.env | Where-Object { $_.name -ceq 'SCHEDULER_API_HOST' })
+        if ($scheduler.Count -ne 1 -or $hostSettings.Count -ne 1 -or
+            $hostSettings[0].value -cne $app.properties.configuration.ingress.fqdn -or
+            $job.properties.configuration.triggerType -cne 'Schedule' -or
+            ($scheduler[0].command -join '|') -cne '/bin/sh' -or
+            ($scheduler[0].args -join '|') -cne '/app/invoke-scheduled-jobs.sh') {
+            throw 'The reminder scheduler does not match the selected application.'
+        }
+    }
     Write-Host "Environment: $environmentName | subscription: $subscriptionId | resource group: $resourceGroupName | Container App: $containerAppName"
-    if ($PSCmdlet.ShouldProcess($containerAppName, 'Select a release, stop old replicas, and update only the application image (downtime)')) {
+    if ($PSCmdlet.ShouldProcess($containerAppName, 'Select a release, stop old replicas, and update application and enabled scheduler images (downtime)')) {
         . "$RepositoryPath/Deployment/resolve-container-image.ps1"
         $image = Resolve-ContainerImage -Path $RepositoryPath
         Stop-SetupRevisions -ContainerAppName $containerAppName -ResourceGroupName $resourceGroupName -SubscriptionId $subscriptionId
         $suffix = "r$([guid]::NewGuid().ToString('N').Substring(0, 20))"
         $null = Invoke-SetupCommand az (@('containerapp', 'update') + $arguments + @('--container-name', 'home-maintenance', '--image', $image, '--revision-suffix', $suffix, '--output', 'none'))
-        Assert-SingleSetupRevision -ContainerAppName $containerAppName -ResourceGroupName $resourceGroupName -SubscriptionId $subscriptionId
-        Write-Host 'Application image updated.'
+        Assert-SingleSetupRevision -ContainerAppName $containerAppName -ResourceGroupName $resourceGroupName -SubscriptionId $subscriptionId -ExpectedMinimumReplicas $app.properties.template.scale.minReplicas
+        if ($null -ne $schedulerArguments) {
+            $null = Invoke-SetupCommand az (@('containerapp', 'job', 'update') + $schedulerArguments + @('--container-name', 'scheduler', '--image', $image, '--output', 'none'))
+        }
+        Write-Host 'Application and enabled scheduler images updated.'
     }
 }
 
 function Invoke-ConsumerSetup {
     [CmdletBinding(SupportsShouldProcess)]
-    param([string]$Path, [string]$RepositoryPath)
+    param([string]$Path, [string]$RepositoryPath, [switch]$EnableEmailReminders)
     $mode = Read-SetupMode
     if ($mode -eq 'Quit') { Write-Host 'Cancelled.'; return }
     foreach ($command in @('az', 'azd', 'git')) { Get-Command $command -ErrorAction Stop | Out-Null }
     Push-Location $RepositoryPath
     try {
-        if ($mode -eq 'VersionOnly') { Invoke-VersionOnlyUpdate -RepositoryPath $RepositoryPath -WhatIf:$WhatIfPreference; return }
+        if ($mode -eq 'VersionOnly') {
+            if ($EnableEmailReminders) { throw 'EnableEmailReminders requires full setup.' }
+            Invoke-VersionOnlyUpdate -RepositoryPath $RepositoryPath -WhatIf:$WhatIfPreference; return
+        }
         $targets = @(Get-TargetCatalog -Path $Path)
         if ($targets.Count -eq 0) {
             Write-Host 'No targets found. Add your tenant and subscription targets.'
@@ -306,6 +331,8 @@ function Invoke-ConsumerSetup {
         Save-TargetCatalog -Path $Path -Targets $targets
         if (-not (Confirm-TargetDeployment $target)) { Write-Host 'Cancelled.'; return }
         if ($PSCmdlet.ShouldProcess($target.environmentName, 'Run azd up')) {
+            $flag = if ($EnableEmailReminders) { 'true' } else { 'false' }
+            $null = Invoke-SetupCommand azd @('env', 'set', 'ENABLE_EMAIL_REMINDERS', $flag)
             Invoke-ConsumerPreProvision -RepositoryPath $RepositoryPath
             & azd up
             if ($LASTEXITCODE -ne 0) { throw "azd failed (exit $LASTEXITCODE). Setup stopped." }
@@ -316,6 +343,6 @@ function Invoke-ConsumerSetup {
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
-    try { Invoke-ConsumerSetup -Path $ProfilePath -RepositoryPath $PSScriptRoot -WhatIf:$WhatIfPreference }
+    try { Invoke-ConsumerSetup -Path $ProfilePath -RepositoryPath $PSScriptRoot -EnableEmailReminders:$EnableEmailReminders -WhatIf:$WhatIfPreference }
     catch { Write-Error "Setup failed: $($_.Exception.Message)"; exit 1 }
 }
