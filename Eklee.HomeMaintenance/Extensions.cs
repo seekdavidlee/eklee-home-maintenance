@@ -10,6 +10,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using OpenTelemetry.Instrumentation.AspNetCore;
 using OpenTelemetry.Logs;
+using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 
 namespace Eklee.HomeMaintenance;
@@ -29,6 +30,9 @@ public static class Extensions
                 options.EnrichWithHttpRequest = (activity, request) =>
                     activity.SetCustomProperty(HealthCheckActivityProcessor.RequestProperty, request.IsHealthCheck()));
             services.AddApplicationInsightsTelemetry(options => options.EnableTraceBasedLogsSampler = true);
+            var serviceName = configuration["OTEL_SERVICE_NAME"];
+            services.AddOpenTelemetry().ConfigureResource(resource => resource.AddService(
+                string.IsNullOrWhiteSpace(serviceName) ? "eklee-home-maintenance" : serviceName));
         }
         services.AddControllers().ConfigureApiBehaviorOptions(options =>
         {
