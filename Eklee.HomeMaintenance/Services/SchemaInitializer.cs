@@ -14,21 +14,7 @@ public static class SchemaInitializer
         await ExecuteAsync(connection, transaction,
             "CREATE TABLE IF NOT EXISTS SchemaMigrations (Version TEXT PRIMARY KEY NOT NULL);", cancellationToken);
         var applied = await ReadHistoryAsync(connection, transaction, directories, cancellationToken);
-        if (devMode)
-        {
-            await ExecuteAsync(connection, transaction,
-                "CREATE TABLE IF NOT EXISTS SchemaMigrationHold (Id INTEGER PRIMARY KEY CHECK (Id = 1));", cancellationToken);
-            using var hold = SqliteDatabase.Command(connection, transaction, "SELECT Id FROM SchemaMigrationHold;");
-            if (await hold.ExecuteScalarAsync(cancellationToken) is not null)
-            {
-                transaction.Commit();
-                return;
-            }
-        }
-        else
-        {
-            await ExecuteAsync(connection, transaction, "DROP TABLE IF EXISTS SchemaMigrationHold;", cancellationToken);
-        }
+        await ExecuteAsync(connection, transaction, "DROP TABLE IF EXISTS SchemaMigrationHold;", cancellationToken);
         foreach (var directory in directories.Skip(applied.Count))
         {
             await PushAsync(connection, transaction, directory, cancellationToken);
@@ -74,9 +60,6 @@ public static class SchemaInitializer
             applied.Add(version);
         }
 
-        await ExecuteAsync(connection, transaction, applied.Count == directories.Length
-            ? "DELETE FROM SchemaMigrationHold;"
-            : "INSERT OR IGNORE INTO SchemaMigrationHold (Id) VALUES (1);", cancellationToken);
         transaction.Commit();
         return Describe(applied, directories);
     }

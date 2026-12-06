@@ -183,10 +183,9 @@ corresponding action is unavailable. An ineligible timestamp returns 409; the
 migration routes return 404 to the Admin when dev mode is off. Script execution
 and migration state changes commit in the same SQLite transaction.
 
-A rollback holds automatic migration application across dev-mode restarts until
-the Admin pushes all pending versions. Starting with dev mode disabled applies
-all pending migrations automatically. Dev-mode readiness checks migration history
-so recovery remains available even when the first migration has been rolled back.
+On every startup, pending migrations are applied automatically, including after
+a rollback in dev mode. Dev-mode readiness checks migration history so recovery
+remains available even when the first migration has been rolled back.
 Back up before rolling back. Older schemas can make app features unavailable,
 and reapplying migrations cannot recover deleted data.
 

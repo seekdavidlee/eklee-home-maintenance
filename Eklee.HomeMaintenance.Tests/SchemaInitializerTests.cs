@@ -128,7 +128,7 @@ public sealed class SchemaInitializerTests : IDisposable
     }
 
     [Fact]
-    public async Task DevModeRollsBackAndPushesOnlyAdjacentMigrationsAcrossInitialization()
+    public async Task DevModeRollsBackAndPushesOnlyAdjacentMigrations()
     {
         var root = Path.Combine(AppContext.BaseDirectory, "database");
         await using var connection = await fixture.OpenAsync();
@@ -139,9 +139,6 @@ public sealed class SchemaInitializerTests : IDisposable
         Assert.Equal(SmtpServerVersion, rolledBack.PushVersion);
         Assert.Equal(SmtpPortVersion, rolledBack.RollbackVersion);
 
-        await SchemaInitializer.InitializeAsync(connection, root, devMode: true);
-        var restarted = await SchemaInitializer.GetStatusAsync(connection, root, default);
-        Assert.Equal(rolledBack.Applied, restarted.Applied);
         Assert.NotNull(await SchemaInitializer.ChangeAsync(connection, root, SmtpPortVersion, true, default));
         Assert.Null(await SchemaInitializer.ChangeAsync(connection, root, SmtpServerVersion, false, default));
         Assert.NotNull(await SchemaInitializer.ChangeAsync(connection, root, SmtpPortVersion, false, default));
@@ -149,6 +146,29 @@ public sealed class SchemaInitializerTests : IDisposable
         Assert.NotNull(restored);
         Assert.Null(restored.PushVersion);
         Assert.Equal(SmtpServerVersion, restored.RollbackVersion);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InitializationRemovesLegacyHoldAndAppliesPendingMigrations(bool devMode)
+    {
+        var root = Path.Combine(AppContext.BaseDirectory, "database");
+        await using var connection = await fixture.OpenAsync();
+        Assert.NotNull(await SchemaInitializer.ChangeAsync(connection, root, SmtpServerVersion, true, default));
+        using (var hold = SqliteDatabase.Command(connection, null,
+            "CREATE TABLE SchemaMigrationHold (Id INTEGER PRIMARY KEY CHECK (Id = 1)); INSERT INTO SchemaMigrationHold VALUES (1);"))
+        {
+            await hold.ExecuteNonQueryAsync();
+        }
+
+        await SchemaInitializer.InitializeAsync(connection, root, devMode: devMode);
+        var status = await SchemaInitializer.GetStatusAsync(connection, root, default);
+        Assert.Null(status.PushVersion);
+        Assert.Equal(SmtpServerVersion, status.RollbackVersion);
+        using var table = SqliteDatabase.Command(connection, null,
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'SchemaMigrationHold';");
+        Assert.Equal(0, Convert.ToInt32(await table.ExecuteScalarAsync()));
     }
 
     [Fact]

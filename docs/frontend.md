@@ -141,7 +141,8 @@ Only the latest applied migration can be rolled back, and a warning dialog
 requires confirmation. After rollback, the new latest row offers both
 **Rollback** for itself and **Push** for the next pending timestamp. When no
 migrations are applied, **Push** appears below the empty list. Back up before
-rolling back; pushing a migration again does not restore deleted data.
+rolling back; pending migrations are applied on restart, but reapplying them
+does not restore deleted data.
 
 Once SMTP is configured, open an active activity to add, edit, or remove up to
 five reminders. Choose the calendar days before the next due date, a whole local
