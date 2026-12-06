@@ -206,9 +206,8 @@ then roll back the old reminder versions in reverse order, stopping at
 `20261204000000` to preserve access requests. This deletes SMTP settings and
 credentials, reminders, delivery records, and job history. Existing activities,
 maintenance entries, equipment, and access requests remain. After deployment,
-push `20261206130611` in **Settings** > **Database** when dev mode is enabled;
-the rollback hold prevents automatic application. With dev mode disabled, startup
-applies it automatically. Reconfigure SMTP and recreate reminders afterward.
+startup applies `20261206130611` automatically, whether or not dev mode is
+enabled. Reconfigure SMTP and recreate reminders afterward.
 Local incremental build or publish output can retain the retired migration
 directories. Remove those directories from generated `bin` and publish output,
 or use a fresh artifacts directory, before running the new version locally.
