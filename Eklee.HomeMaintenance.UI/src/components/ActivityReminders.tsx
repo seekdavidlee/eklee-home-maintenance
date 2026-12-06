@@ -1,8 +1,10 @@
 import { useState } from 'react';
-import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, MenuItem, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, MenuItem, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import Add from '@mui/icons-material/Add';
+import ContentCopyOutlined from '@mui/icons-material/ContentCopyOutlined';
 import DeleteOutline from '@mui/icons-material/DeleteOutlined';
 import EditOutlined from '@mui/icons-material/EditOutlined';
+import ErrorOutline from '@mui/icons-material/ErrorOutlineOutlined';
 import { useRuntime } from '../services/Runtime';
 import { useResource } from '../services/useResource';
 import type { ActivityReminder } from '../types';
@@ -10,21 +12,22 @@ import { Confirmation } from './Confirmation';
 import { Empty, Failure, Loading } from './States';
 
 const zones = { 'America/New_York': 'US Eastern', 'America/Chicago': 'US Central', 'America/Los_Angeles': 'US Pacific' };
-const hours = Array.from({ length: 24 }, (_, hour) => `${String(hour).padStart(2, '0')}:00`);
+const hours = Array.from({ length: 24 }, (_, hour) => `${hour % 12 || 12}:00 ${hour < 12 ? 'AM' : 'PM'}`);
 const initial = { id: null, days: '0', hour: 9, zone: 'America/New_York' };
 const deliveryLabels = { Claimed: 'Delivery in progress or uncertain', Sent: 'Sent', Retry: 'Delivery failed (temporary error)', Failed: 'Delivery failed' };
 
 export function ActivityReminders({ activityId }: { activityId: number }) {
   const { api } = useRuntime();
   const result = useResource(`reminders:${activityId}`, signal => api.listReminders(activityId, signal));
+  const atLimit = (result.data?.length ?? 0) >= 5;
   const [form, setForm] = useState<(Omit<typeof initial, 'id'> & { id: number | null }) | null>(null);
   const [removing, setRemoving] = useState<ActivityReminder | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  function open(reminder?: ActivityReminder) {
+  function open(reminder?: ActivityReminder, duplicate = false) {
     setFailed(false);
-    setForm(reminder ? { id: reminder.id, days: String(reminder.daysBefore), hour: reminder.localHour, zone: reminder.timeZone } : initial);
+    setForm(reminder ? { id: duplicate ? null : reminder.id, days: String(reminder.daysBefore), hour: reminder.localHour, zone: reminder.timeZone } : initial);
   }
 
   async function save() {
@@ -48,7 +51,7 @@ export function ActivityReminders({ activityId }: { activityId: number }) {
   return <Stack component="section" aria-label="Email reminders" spacing={1}>
     <Stack direction="row" sx={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
       <Typography variant="h2">Email reminders</Typography>
-      {result.data && <Button startIcon={<Add />} disabled={result.data.length >= 5} onClick={() => open()}>Add reminder</Button>}
+      {result.data && <Button startIcon={<Add />} disabled={atLimit} onClick={() => open()}>Add reminder</Button>}
     </Stack>
     {result.loading && <Loading label="Loading reminders" />}
     {result.error && <Failure error={result.error} retry={result.retry} />}
@@ -56,8 +59,14 @@ export function ActivityReminders({ activityId }: { activityId: number }) {
     {result.data?.map(reminder => <Stack key={reminder.id} direction="row" sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
       <Stack sx={{ flex: 1, minWidth: 0 }}>
         <Typography>{reminder.daysBefore === 0 ? 'On the due date' : `${reminder.daysBefore} days before`} · {hours[reminder.localHour]} {zones[reminder.timeZone as keyof typeof zones]}</Typography>
-        {reminder.delivery && <Typography variant="body2" color="text.secondary">{deliveryLabels[reminder.delivery.state]} · Due {reminder.delivery.dueDate}</Typography>}
+        {reminder.delivery && (reminder.delivery.state === 'Failed' || reminder.delivery.state === 'Retry'
+          ? <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
+            <Tooltip title={deliveryLabels[reminder.delivery.state]}><Box component="span" role="img" tabIndex={0} aria-label={deliveryLabels[reminder.delivery.state]} sx={{ display: 'inline-flex' }}><ErrorOutline color="error" fontSize="small" /></Box></Tooltip>
+            <Typography variant="body2" color="text.secondary">Due {reminder.delivery.dueDate}</Typography>
+          </Stack>
+          : <Typography variant="body2" color="text.secondary">{deliveryLabels[reminder.delivery.state]} · Due {reminder.delivery.dueDate}</Typography>)}
       </Stack>
+      <Tooltip title={atLimit ? 'An activity can have at most five reminders' : 'Duplicate reminder'}><span><IconButton aria-label="Duplicate reminder" disabled={atLimit} onClick={() => open(reminder, true)}><ContentCopyOutlined /></IconButton></span></Tooltip>
       <Tooltip title={reminder.delivery ? 'Reminders with delivery attempts cannot be edited' : 'Edit reminder'}><span><IconButton aria-label="Edit reminder" disabled={!!reminder.delivery} onClick={() => open(reminder)}><EditOutlined /></IconButton></span></Tooltip>
       <Tooltip title="Remove reminder"><IconButton aria-label="Remove reminder" onClick={() => setRemoving(reminder)}><DeleteOutline /></IconButton></Tooltip>
     </Stack>)}

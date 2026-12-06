@@ -191,6 +191,30 @@ describe('application routes', () => {
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save reminder' }));
     expect(api.saveReminder).toHaveBeenCalledWith(1, null, { daysBefore: 0, localHour: 9, timeZone: 'America/New_York' });
   });
+  it.each([[0, '12:00 AM'], [12, '12:00 PM'], [19, '7:00 PM'], [23, '11:00 PM']] as const)(
+    'shows hour %s as %s in the reminder and selector', async (hour, label) => {
+      const api = testApi();
+      const user = userEvent.setup();
+      api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
+      api.listReminders.mockResolvedValue([{ id: 1, daysBefore: 89, localHour: hour, timeZone: 'America/Chicago', delivery: null }]);
+      render(<TestProviders api={api} path="/activities/1"><AppRoutes /></TestProviders>);
+      expect(await screen.findByText(`89 days before · ${label} US Central`)).toBeVisible();
+      await user.click(screen.getByRole('button', { name: 'Edit reminder' }));
+      expect(within(screen.getByRole('dialog')).getByRole('combobox', { name: 'Local send hour' })).toHaveTextContent(label);
+    },
+  );
+  it('saves the selected 12-hour time as a numeric hour', async () => {
+    const api = testApi();
+    const user = userEvent.setup();
+    api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
+    render(<TestProviders api={api} path="/activities/1"><AppRoutes /></TestProviders>);
+    await user.click(await screen.findByRole('button', { name: 'Add reminder' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Add reminder' }));
+    await user.click(dialog.getByRole('combobox', { name: 'Local send hour' }));
+    await user.click(screen.getByRole('option', { name: '7:00 PM' }));
+    await user.click(dialog.getByRole('button', { name: 'Save reminder' }));
+    expect(api.saveReminder).toHaveBeenCalledWith(1, null, { daysBefore: 0, localHour: 19, timeZone: 'America/New_York' });
+  });
   it.each([
     ['Claimed', 'Delivery in progress or uncertain'],
     ['Sent', 'Sent'],
@@ -202,8 +226,17 @@ describe('application routes', () => {
     api.listReminders.mockResolvedValue([{ id: 1, daysBefore: 89, localHour: 19, timeZone: 'America/Chicago',
       delivery: { dueDate: '2027-03-04', state, attemptHour: '2026-12-06T01:00:00Z' } }]);
     render(<TestProviders api={api} path="/activities/1"><AppRoutes /></TestProviders>);
-    expect(await screen.findByText(`${label} · Due 2027-03-04`)).toBeVisible();
+    if (state === 'Retry' || state === 'Failed') {
+      const icon = await screen.findByRole('img', { name: label });
+      expect(icon).toBeVisible();
+      expect(screen.getByText('Due 2027-03-04')).toBeVisible();
+      await userEvent.setup().hover(icon);
+      expect(await screen.findByRole('tooltip', { name: label })).toBeVisible();
+    } else {
+      expect(await screen.findByText(`${label} · Due 2027-03-04`)).toBeVisible();
+    }
     expect(screen.getByRole('button', { name: 'Edit reminder' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Duplicate reminder' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Remove reminder' })).toBeEnabled();
   });
   it('allows editing a reminder without delivery attempts', async () => {
@@ -214,6 +247,32 @@ describe('application routes', () => {
     render(<TestProviders api={api} path="/activities/1"><AppRoutes /></TestProviders>);
     await user.click(await screen.findByRole('button', { name: 'Edit reminder' }));
     expect(screen.getByRole('dialog', { name: 'Edit reminder' })).toBeVisible();
+  });
+  it('duplicates a locked reminder as a new prefilled reminder', async () => {
+    const api = testApi();
+    const user = userEvent.setup();
+    api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
+    api.listReminders.mockResolvedValue([{ id: 1, daysBefore: 89, localHour: 19, timeZone: 'America/Chicago',
+      delivery: { dueDate: '2027-03-04', state: 'Failed', attemptHour: '2026-12-06T01:00:00Z' } }]);
+    render(<TestProviders api={api} path="/activities/1"><AppRoutes /></TestProviders>);
+    await user.click(await screen.findByRole('button', { name: 'Duplicate reminder' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Add reminder' }));
+    expect(dialog.getByRole('spinbutton', { name: 'Days before due date' })).toHaveValue(89);
+    expect(dialog.getByRole('combobox', { name: 'Local send hour' })).toHaveTextContent('7:00 PM');
+    expect(dialog.getByRole('combobox', { name: 'Time zone' })).toHaveTextContent('US Central');
+    await user.click(dialog.getByRole('button', { name: 'Save reminder' }));
+    expect(api.saveReminder).toHaveBeenCalledWith(1, null, { daysBefore: 89, localHour: 19, timeZone: 'America/Chicago' });
+  });
+  it('disables duplication at the reminder limit', async () => {
+    const api = testApi();
+    api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
+    api.listReminders.mockResolvedValue(Array.from({ length: 5 }, (_, index) => ({
+      id: index + 1, daysBefore: index, localHour: 9, timeZone: 'America/Chicago', delivery: null,
+    })));
+    render(<TestProviders api={api} path="/activities/1"><AppRoutes /></TestProviders>);
+    expect(await screen.findByRole('button', { name: 'Add reminder' })).toBeDisabled();
+    expect(screen.getAllByRole('button', { name: 'Duplicate reminder' })).toHaveLength(5);
+    expect(screen.getAllByRole('button', { name: 'Duplicate reminder' }).every(button => button.hasAttribute('disabled'))).toBe(true);
   });
   it('refreshes delivery status when saving an out-of-date reminder fails', async () => {
     const api = testApi();
