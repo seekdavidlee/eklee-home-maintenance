@@ -220,8 +220,14 @@ For consumer setup:
 Start with **Settings > Jobs**. An SMTP configuration skip means that saved credentials
 are missing or cannot be decrypted. A delivery failure means the API attempted
 delivery. Check the provider credential, verified sender, and outbound TCP 587.
-API logs contain a reminder identifier and safe SMTP status code when available,
-not provider messages, credentials, addresses, or email content.
+API warning logs contain a reminder identifier, SMTP status code when available,
+and exception details, including inner exceptions and stack traces. In Application
+Insights, find the warning trace `Reminder ... delivery failed` and its `Details`
+field. Saved SMTP secrets, usernames, server values, and sender and recipient
+addresses are replaced with `[REDACTED]`. No email body is added to the log.
+Provider messages can contain other sensitive values, so review logs before
+sharing them and restrict telemetry access. Job responses and history retain
+sanitized outcomes without exception details.
 
 Delivery is best effort, not exactly once. SQLite claims each reminder and due
 date before sending, including when manual and scheduled triggers overlap. An

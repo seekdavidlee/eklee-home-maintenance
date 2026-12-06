@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using Eklee.HomeMaintenance.Models;
 using Eklee.HomeMaintenance.Services;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Eklee.HomeMaintenance.Tests;
 
@@ -118,13 +119,52 @@ public sealed class JobsContractTests
         Assert.Equal(2, mailer.Bodies.Count);
     }
 
+    [Fact]
+    public async Task DeliveryFailureLogsRedactedExceptionDetailsWithoutExposingThemInHistory()
+    {
+        var logger = new RecordingLogger();
+        var mailer = new RecordingMailer
+        {
+            Error = new SmtpException("Delivery failed for RECEIVE@example.test and another@example.test",
+                new IOException("Connection closed at mail.example.test; smtp-user fake-password send@example.test"))
+        };
+        using var factory = Factory(mailer, new Clock(), logger);
+        using var client = factory.AuthorizedClient();
+        await ConfigureDueReminderAsync(factory, client);
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync("/api/reminders/smtp",
+            new SmtpSettingsRequest("smtp-user", "send@example.test", "receive@example.test, another@example.test",
+                Secret: null, Server: "mail.example.test"))).StatusCode);
+
+        var result = await RunAsync(client, Manual);
+
+        Assert.Equal("Failed", result.Status);
+        Assert.Equal("Delivered 0; 1 delivery attempts failed.", result.Outcome);
+        Assert.Equal(LogLevel.Warning, logger.Level);
+        Assert.Null(logger.Exception);
+        Assert.Contains("SmtpException, SMTP status -1", logger.Message);
+        Assert.Contains("Delivery failed", logger.Message);
+        Assert.Contains("System.IO.IOException: Connection closed", logger.Message);
+        Assert.Contains(nameof(RecordingMailer.SendAsync), logger.Message);
+        Assert.Contains("[REDACTED]", logger.Message);
+        foreach (var value in new[] { "smtp-user", "fake-password", "send@example.test", "receive@example.test",
+            "another@example.test", "mail.example.test" })
+        {
+            Assert.DoesNotContain(value, logger.Message, StringComparison.OrdinalIgnoreCase);
+        }
+        Assert.DoesNotContain("Connection closed", await client.GetStringAsync(History));
+    }
+
     private static Claim[] SchedulerClaims(string role = "Jobs.Invoke") =>
         [new("tid", ApiFactory.Tenant), new("oid", Scheduler), new("roles", role)];
 
-    private static ApiFactory Factory(RecordingMailer mailer, Clock clock) => new(customize: services =>
+    private static ApiFactory Factory(RecordingMailer mailer, Clock clock, RecordingLogger? logger = null) => new(customize: services =>
     {
         services.AddSingleton<IReminderMailer>(mailer);
         services.AddSingleton<TimeProvider>(clock);
+        if (logger is not null)
+        {
+            services.AddSingleton<ILogger<EmailReminderJob>>(logger);
+        }
     }, overrides: new()
     {
         ["EmailReminders:Enabled"] = "true",
@@ -153,6 +193,24 @@ public sealed class JobsContractTests
     {
         public DateTimeOffset Now { get; set; } = new(2026, 12, 5, 14, 0, 0, TimeSpan.Zero);
         public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class RecordingLogger : ILogger<EmailReminderJob>
+    {
+        public LogLevel Level { get; private set; }
+        public string Message { get; private set; } = "";
+        public Exception? Exception { get; private set; }
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state,
+            Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            Level = logLevel;
+            Message = formatter(state, exception);
+            Exception = exception;
+        }
     }
 
     private sealed class RecordingMailer : IReminderMailer

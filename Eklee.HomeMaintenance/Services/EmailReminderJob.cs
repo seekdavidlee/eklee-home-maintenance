@@ -59,8 +59,17 @@ public sealed class EmailReminderJob(SqliteDatabase database, ReminderSettingsSe
                     var status = (exception as SmtpException)?.StatusCode;
                     state = status is SmtpStatusCode.ServiceNotAvailable or SmtpStatusCode.MailboxBusy
                         or SmtpStatusCode.LocalErrorInProcessing or SmtpStatusCode.InsufficientStorage ? "Retry" : "Failed";
-                    logger.LogWarning("Reminder {ReminderId} delivery failed ({FailureType}, SMTP status {StatusCode}).",
-                        candidate.Id, exception.GetType().Name, (int?)status);
+                    var errorDetails = exception.ToString();
+                    var sensitiveValues = new[] { credentials.Secret, credentials.Settings.Username,
+                        credentials.Settings.Sender, credentials.Settings.Recipient, credentials.Settings.Server }
+                        .Concat(credentials.Settings.Recipient.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                        .Where(value => !string.IsNullOrEmpty(value)).OrderByDescending(value => value.Length);
+                    foreach (var value in sensitiveValues)
+                    {
+                        errorDetails = errorDetails.Replace(value, "[REDACTED]", StringComparison.OrdinalIgnoreCase);
+                    }
+                    logger.LogWarning("Reminder {ReminderId} delivery failed ({FailureType}, SMTP status {StatusCode}). Details: {ErrorDetails}",
+                        candidate.Id, exception.GetType().Name, (int?)status, errorDetails);
                     failed++;
                 }
                 await FinishAsync(candidate, state);
