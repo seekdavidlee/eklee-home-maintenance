@@ -116,6 +116,7 @@ development server or its proxy publicly.
 | `/settings/users` | Admin-only review of pending, approved, and declined access requests (`/users` redirects here) |
 | `/settings/jobs` | Admin-only execution history and manual runs when email reminders are enabled |
 | `/settings/smtp` | Admin-only SMTP configuration when email reminders are enabled |
+| `/settings/database` | Admin-only applied migration history and controls when backend dev mode is enabled |
 
 An unapproved user can select **Request access** and then **Refresh status**.
 Pending and declined users cannot access maintenance records. A declined user
@@ -134,6 +135,13 @@ numbers from `1` to `65535`. Enter the hostname or IP address in **SMTP server**
 After upgrading, existing settings need a server before reminders resume.
 The secret field is blank after saving,
 and leaving it blank on a later edit keeps the existing secret.
+
+In dev mode, **Settings** > **Database** lists applied migrations by timestamp.
+Only the latest applied migration can be rolled back, and a warning dialog
+requires confirmation. After rollback, the new latest row offers both
+**Rollback** for itself and **Push** for the next pending timestamp. When no
+migrations are applied, **Push** appears below the empty list. Back up before
+rolling back; pushing a migration again does not restore deleted data.
 
 Once SMTP is configured, open an active activity to add, edit, or remove up to
 five reminders. Choose the calendar days before the next due date, a whole local

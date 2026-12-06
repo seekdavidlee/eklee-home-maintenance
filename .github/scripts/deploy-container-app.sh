@@ -7,6 +7,8 @@ set -euo pipefail
 : "${IMAGE:?IMAGE is required}"
 : "${GITHUB_RUN_ID:?GITHUB_RUN_ID is required}"
 : "${GITHUB_RUN_ATTEMPT:?GITHUB_RUN_ATTEMPT is required}"
+dev_mode=${DEV_MODE-false}
+[[ "$dev_mode" == true || "$dev_mode" == false ]] || { echo '::error::Expected DEV_MODE to be true or false.'; exit 1; }
 [[ "$IMAGE" =~ ^ghcr\.io/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$ ]] || { echo '::error::Expected a GHCR image digest.'; exit 1; }
 [[ "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+-[0-9]+$ ]] || { echo '::error::Invalid workflow run identifiers.'; exit 1; }
 
@@ -46,6 +48,7 @@ done
 
 revision=$(az containerapp update --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" \
   --container-name home-maintenance --image "$IMAGE" \
+  --set-env-vars "DEV_MODE=$dev_mode" \
   --revision-suffix "ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
   --min-replicas "$min_replicas" --max-replicas 1 --query properties.latestRevisionName -o tsv)
 [[ -n "$revision" && "$revision" != None ]] || { echo '::error::Update returned no revision; app may be offline.'; exit 1; }

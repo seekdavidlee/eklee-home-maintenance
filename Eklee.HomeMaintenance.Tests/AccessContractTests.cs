@@ -11,6 +11,48 @@ public sealed class AccessContractTests
         [new("tid", ApiFactory.Tenant), new("oid", user), new("scp", ApiFactory.Scope),
             .. address is null ? Array.Empty<Claim>() : new[] { new Claim("email", address) }];
 
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("invalid", false)]
+    [InlineData("true", true)]
+    public async Task MigrationManagementRequiresTheDevFlagAndAdminAccess(string? value, bool enabled)
+    {
+        const string endpoint = "/api/database/migrations";
+        using var factory = new ApiFactory(environment: "Production",
+            overrides: new() { ["DEV_MODE"] = value });
+        using var admin = factory.AuthorizedClient();
+        using var anonymous = factory.CreateClient();
+        using var other = factory.AuthorizedClient(factory.Token(ClaimsFor(Guid.NewGuid().ToString())));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(endpoint)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await other.GetAsync(endpoint)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await other.PostAsync($"{endpoint}/20261205235735/rollback", null)).StatusCode);
+        Assert.Equal(new AccessStatus("Admin", null, enabled), await admin.GetFromJsonAsync<AccessStatus>("/api/access/me"));
+        if (!enabled)
+        {
+            Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync(endpoint)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await admin.PostAsync($"{endpoint}/20261205235735/rollback", null)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await admin.PostAsync($"{endpoint}/20261205235735/push", null)).StatusCode);
+            return;
+        }
+
+        var status = (await admin.GetFromJsonAsync<MigrationStatus>(endpoint))!;
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsync($"{endpoint}/20261203000000/rollback", null)).StatusCode);
+        foreach (var version in status.Applied.Reverse())
+        {
+            using var rollback = await admin.PostAsync($"{endpoint}/{version}/rollback", null);
+            rollback.EnsureSuccessStatusCode();
+        }
+        Assert.Empty((await admin.GetFromJsonAsync<MigrationStatus>(endpoint))!.Applied);
+        Assert.Equal(new AccessStatus("Admin", null, true), await admin.GetFromJsonAsync<AccessStatus>("/api/access/me"));
+        Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync("/api/health")).StatusCode);
+        foreach (var version in status.Applied)
+        {
+            using var push = await admin.PostAsync($"{endpoint}/{version}/push", null);
+            push.EnsureSuccessStatusCode();
+        }
+        Assert.Equal(status.Applied, (await admin.GetFromJsonAsync<MigrationStatus>(endpoint))!.Applied);
+    }
+
     [Fact]
     public async Task AdminCanDeclineReconsiderAndRevokeWithoutReissuingUserToken()
     {

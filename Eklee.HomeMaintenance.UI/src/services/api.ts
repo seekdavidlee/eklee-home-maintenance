@@ -1,6 +1,6 @@
 import type { AxiosInstance } from 'axios';
 import type { ActivityReminder, ActivityReminderRequest, JobExecution, ReminderFeatureStatus, SmtpSettings, SmtpSettingsRequest } from '../types';
-import type { AccessRequest, AccessStatus, Activity, ActivityQuery, ActivityRequest, EntryQuery, EntryRequest, Equipment, EquipmentRequest, MaintenanceEntry, PageQuery, PagedResult, RequestStatus } from '../types';
+import type { AccessRequest, AccessStatus, Activity, ActivityQuery, ActivityRequest, EntryQuery, EntryRequest, Equipment, EquipmentRequest, MaintenanceEntry, MigrationStatus, PageQuery, PagedResult, RequestStatus } from '../types';
 
 export function createApi(client: AxiosInstance) {
   const idPath = (id: number) => {
@@ -9,6 +9,10 @@ export function createApi(client: AxiosInstance) {
   };
   return {
     getAccess: async (signal?: AbortSignal) => (await client.get<AccessStatus>('/access/me', { signal })).data,
+    getMigrations: async (signal: AbortSignal) => (await client.get<MigrationStatus>('/database/migrations', { signal })).data,
+    changeMigration: async (version: string, operation: 'push' | 'rollback') => {
+      await client.post<MigrationStatus>(`/database/migrations/${encodeURIComponent(version)}/${operation}`);
+    },
     requestAccess: async () => (await client.post<AccessStatus>('/access/requests')).data,
     listAccessRequests: async (status: RequestStatus, params: PageQuery, signal?: AbortSignal) => (await client.get<PagedResult<AccessRequest>>('/access/requests', { params: { ...params, status }, signal })).data,
     decideAccess: async (id: number, operation: 'approve' | 'decline' | 'revoke') => { await client.post(`/access/requests/${idPath(id)}/${operation}`); },

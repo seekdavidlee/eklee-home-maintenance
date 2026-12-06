@@ -29,10 +29,14 @@ public static class Extensions
         services.AddSingleton<IValidator<ActivityRequest>, ActivityRequestValidator>();
         services.AddSingleton<IValidator<EquipmentRequest>, EquipmentRequestValidator>();
         services.AddSingleton<IValidator<MaintenanceEntryRequest>, MaintenanceEntryRequestValidator>();
-        services.AddSingleton(provider => new SqliteDatabase(
-            provider.GetRequiredService<IConfiguration>().GetConnectionString("HomeMaintenance"),
-            provider.GetRequiredService<IHostEnvironment>().ContentRootPath,
-            logger: provider.GetRequiredService<ILogger<SqliteDatabase>>()));
+        services.AddSingleton(provider =>
+        {
+            var settings = provider.GetRequiredService<IConfiguration>();
+            return new SqliteDatabase(settings.GetConnectionString("HomeMaintenance"),
+                provider.GetRequiredService<IHostEnvironment>().ContentRootPath,
+                logger: provider.GetRequiredService<ILogger<SqliteDatabase>>(),
+                devMode: string.Equals(settings["DEV_MODE"], "true", StringComparison.OrdinalIgnoreCase));
+        });
         services.AddScoped<IActivityService, ActivityService>();
         services.AddScoped<EquipmentService>();
         services.AddScoped<IMaintenanceEntryService, MaintenanceEntryService>();

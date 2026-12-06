@@ -15,7 +15,7 @@ namespace Eklee.HomeMaintenance.Controllers;
 [ProducesResponseType<ErrorEnvelope>(403)]
 [ProducesResponseType<ErrorEnvelope>(500)]
 [ProducesResponseType<ErrorEnvelope>(503)]
-public sealed class AccessController(AccessRequestService service, IOptions<EntraOptions> options) : ControllerBase
+public sealed class AccessController(AccessRequestService service, IOptions<EntraOptions> options, SqliteDatabase database) : ControllerBase
 {
     [HttpGet("me")]
     public async Task<ActionResult<AccessStatus>> Me(CancellationToken cancellationToken)
@@ -23,7 +23,7 @@ public sealed class AccessController(AccessRequestService service, IOptions<Entr
         DelegatedIdentity.TryGet(User, options.Value, out var tenant, out var user);
         if (user == Guid.Parse(options.Value.AllowedUserObjectId))
         {
-            return Ok(new AccessStatus("Admin", null));
+            return Ok(new AccessStatus("Admin", null, database.DevMode));
         }
         var request = await service.FindAsync(tenant, user, cancellationToken);
         return Ok(new AccessStatus(request?.Status == "Approved" ? "Member" : "None", request?.Status));

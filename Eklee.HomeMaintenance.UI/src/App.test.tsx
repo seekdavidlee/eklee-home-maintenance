@@ -8,6 +8,42 @@ import { localToday } from './services/validation';
 import { AccessGate } from './auth/AccessGate';
 
 describe('application routes', () => {
+  it.each([['Admin', false], ['Member', true]] as const)('hides Database for %s without the required access', async (role, devMode) => {
+    const api = testApi();
+    api.getAccess.mockResolvedValue({ role, devMode, status: role === 'Member' ? 'Approved' : null });
+    render(<TestProviders api={api} path="/settings/database"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
+    expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'Database' })).not.toBeInTheDocument();
+    expect(api.getMigrations).not.toHaveBeenCalled();
+  });
+
+  it('requires confirmation and lets the Admin push or roll back from the new tip', async () => {
+    const api = testApi();
+    const user = userEvent.setup();
+    const older = '20261203000000';
+    const latest = '20261204000000';
+    const full = { applied: [older, latest], rollbackVersion: latest, pushVersion: null };
+    api.getAccess.mockResolvedValue({ role: 'Admin', status: null, devMode: true });
+    api.getMigrations.mockResolvedValueOnce(full)
+      .mockResolvedValueOnce({ applied: [older], rollbackVersion: older, pushVersion: latest })
+      .mockResolvedValue(full);
+    render(<TestProviders api={api} path="/settings/database"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
+    expect(await screen.findByRole('link', { name: 'Database', current: 'page' })).toBeVisible();
+    await user.click(within(await screen.findByRole('row', { name: new RegExp(latest) })).getByRole('button', { name: 'Rollback' }));
+    const dialog = within(await screen.findByRole('dialog', { name: `Roll back migration ${latest}?` }));
+    expect(dialog.getByText(/permanently delete data/)).toBeVisible();
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+    expect(api.changeMigration).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Rollback' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Confirm rollback' }));
+    expect(api.changeMigration).toHaveBeenCalledWith(latest, 'rollback');
+
+    const current = within(await screen.findByRole('row', { name: new RegExp(`${older}.*Rollback`) }));
+    await user.click(current.getByRole('button', { name: `Push ${latest}` }));
+    expect(api.changeMigration).toHaveBeenLastCalledWith(latest, 'push');
+    expect(await screen.findByRole('row', { name: new RegExp(`${latest}.*Rollback`) })).toBeVisible();
+  });
+
   it('only exposes Users navigation and route to the Admin', async () => {
     const api = testApi();
     api.getAccess.mockResolvedValue({ role: 'Member', status: 'Approved' });

@@ -17,6 +17,8 @@ export const entry = { id: 12, activityId: 1, maintenanceDate: '2026-11-08', not
 export function testApi() {
   return {
     getAccess: vi.fn().mockResolvedValue({ role: 'Admin', status: null }),
+    getMigrations: vi.fn().mockResolvedValue({ applied: [], rollbackVersion: null, pushVersion: null }),
+    changeMigration: vi.fn().mockResolvedValue(undefined),
     requestAccess: vi.fn().mockResolvedValue({ role: 'None', status: 'Pending' }),
     listAccessRequests: vi.fn().mockResolvedValue({ items: [], page: 1, pageSize: 20, totalCount: 0 }),
     decideAccess: vi.fn().mockResolvedValue(undefined),

@@ -380,6 +380,11 @@ Each `main` run also publishes `run-<run-id>-<attempt>` so promotion uses the ex
 run's image even if the commit is rebuilt later.
 `main` deploys to dev, `release/*` to release, and other branches to the shared
 branch app. Each deployment uses the image digest produced by that run.
+CI sets `DEV_MODE=true` on the branch and release apps and
+`false` on the `main` deploy target. The flag is a runtime setting, not part of
+the published image. It enables [Settings > Database](frontend.md#workflows)
+for the configured Admin. Use it only on test databases and back up before
+rolling back a migration.
 GHCR publication needs package write permission. Make the package public before
 setup or deployment because the app pulls images anonymously.
 

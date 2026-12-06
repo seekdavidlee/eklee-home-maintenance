@@ -259,7 +259,7 @@ public sealed class ApiContractTests
     }
 
     [Fact]
-    public async Task DevelopmentOpenApiContainsAccessMaintenanceAndJobsOperations()
+    public async Task DevelopmentOpenApiContainsAccessMaintenanceJobsAndMigrationOperations()
     {
         using var factory = new ApiFactory();
         using var client = factory.CreateClient();
@@ -270,10 +270,13 @@ public sealed class ApiContractTests
         var paths = json.RootElement.GetProperty("paths");
         var count = paths.EnumerateObject()
             .Sum(path => path.Value.EnumerateObject().Count(operation => methods.Contains(operation.Name)));
-        Assert.Equal(32, count);
+        Assert.Equal(35, count);
         Assert.True(paths.TryGetProperty("/api/access/requests/{id}/approve", out _));
         Assert.True(paths.TryGetProperty("/api/access/requests/{id}/decline", out _));
         Assert.True(paths.TryGetProperty("/api/access/requests/{id}/revoke", out _));
+        Assert.True(paths.GetProperty("/api/database/migrations").TryGetProperty("get", out _));
+        Assert.True(paths.GetProperty("/api/database/migrations/{version}/rollback").TryGetProperty("post", out _));
+        Assert.True(paths.GetProperty("/api/database/migrations/{version}/push").TryGetProperty("post", out _));
         Assert.True(paths.TryGetProperty("/api/activities/{activityId}/reminders/{id}", out _));
         Assert.True(paths.TryGetProperty("/api/reminders/smtp", out _));
         Assert.True(paths.TryGetProperty("/api/jobs/executions", out _));

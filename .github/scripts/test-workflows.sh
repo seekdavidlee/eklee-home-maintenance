@@ -59,7 +59,8 @@ run_case() {
     grep -q '^curl .*https://hm-test.example.com/api/health' "$COMMAND_LOG"
     awk '/^curl / {woken=1} /^containerapp revision list / && updated && !woken {exit 1} /^containerapp update / {updated=1}' "$COMMAND_LOG"
     awk '/^containerapp replica list .*old-inactive/ {stopped=1} /^containerapp update / {if (!stopped) exit 1}' "$COMMAND_LOG"
-    if grep -q -- '--set-env-vars\|--remove-env-vars' "$COMMAND_LOG"; then echo 'Deployment changed provisioned identity settings.' >&2; exit 1; fi
+    grep -q -- "--set-env-vars DEV_MODE=${DEV_MODE-false} --revision-suffix" "$COMMAND_LOG"
+    if grep -q -- '--remove-env-vars\|--replace-env-vars' "$COMMAND_LOG"; then echo 'Deployment changed provisioned environment settings.' >&2; exit 1; fi
   else
     [[ "$2" == failure ]] || { cat "$test_directory/output"; echo "Unexpected failure: $1" >&2; exit 1; }
     if grep -q '^containerapp update ' "$COMMAND_LOG"; then echo "Unsafe update: $1" >&2; exit 1; fi
@@ -67,7 +68,14 @@ run_case() {
   echo "PASS deployment: $1"
 }
 
+unset DEV_MODE
 run_case healthy success
+export DEV_MODE=true
+run_case dev-mode success
+export DEV_MODE=invalid
+run_case invalid-dev-mode failure
+[[ ! -s "$COMMAND_LOG" ]]
+export DEV_MODE=false
 saved_app="$APP_JSON"
 APP_JSON=$(jq '.properties.template.scale.minReplicas = 0' <<< "$saved_app")
 run_case scale-to-zero success

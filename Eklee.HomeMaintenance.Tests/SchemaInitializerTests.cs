@@ -128,6 +128,30 @@ public sealed class SchemaInitializerTests : IDisposable
     }
 
     [Fact]
+    public async Task DevModeRollsBackAndPushesOnlyAdjacentMigrationsAcrossInitialization()
+    {
+        var root = Path.Combine(AppContext.BaseDirectory, "database");
+        await using var connection = await fixture.OpenAsync();
+        await SchemaInitializer.InitializeAsync(connection, root, devMode: true);
+        Assert.Null(await SchemaInitializer.ChangeAsync(connection, root, SmtpPortVersion, true, default));
+        var rolledBack = await SchemaInitializer.ChangeAsync(connection, root, SmtpServerVersion, true, default);
+        Assert.NotNull(rolledBack);
+        Assert.Equal(SmtpServerVersion, rolledBack.PushVersion);
+        Assert.Equal(SmtpPortVersion, rolledBack.RollbackVersion);
+
+        await SchemaInitializer.InitializeAsync(connection, root, devMode: true);
+        var restarted = await SchemaInitializer.GetStatusAsync(connection, root, default);
+        Assert.Equal(rolledBack.Applied, restarted.Applied);
+        Assert.NotNull(await SchemaInitializer.ChangeAsync(connection, root, SmtpPortVersion, true, default));
+        Assert.Null(await SchemaInitializer.ChangeAsync(connection, root, SmtpServerVersion, false, default));
+        Assert.NotNull(await SchemaInitializer.ChangeAsync(connection, root, SmtpPortVersion, false, default));
+        var restored = await SchemaInitializer.ChangeAsync(connection, root, SmtpServerVersion, false, default);
+        Assert.NotNull(restored);
+        Assert.Null(restored.PushVersion);
+        Assert.Equal(SmtpServerVersion, restored.RollbackVersion);
+    }
+
+    [Fact]
     public async Task FailedMigrationRollsBackSchemaAndHistory()
     {
         var root = Path.Combine(fixture.Root, "failed-migrations");

@@ -28,6 +28,7 @@ Register a single-tenant Entra API, expose a delegated scope, and configure thes
 | `Entra__AllowedUserObjectId` | Object GUID of the sole app Admin in the configured tenant |
 | `Entra__RequiredScope` | Exact delegated scope name appearing in `scp` |
 | `ConnectionStrings__HomeMaintenance` | SQLite connection string; default `Data Source=App_Data/home-maintenance.db;Foreign Keys=True` |
+| `DEV_MODE` | Set to `true` to enable Admin database migration management; off by default |
 
 Configure the API registration to issue v2 access tokens. Send an API access token, not an ID token, with `Authorization: Bearer <access-token>`. The bearer middleware validates an RS256 signature against HTTPS Entra metadata, the tenant-specific v2 issuer, audience, and expiration with zero clock skew.
 
@@ -44,7 +45,10 @@ Maintenance routes require Admin or approved-member access. Access request route
 | Method | Path | Contract |
 |--------|------|----------|
 | GET | `/api/health` | Anonymous readiness; 200 healthy or 503 unavailable |
-| GET | `/api/access/me` | Own `{ role, status }`; refreshes status without creating a request |
+| GET | `/api/access/me` | Own `{ role, status, devMode }`; `devMode` is true only for the Admin when enabled |
+| GET | `/api/database/migrations` | Dev-mode Admin only; `{ applied, rollbackVersion, pushVersion }` |
+| POST | `/api/database/migrations/{version}/rollback` | Dev-mode Admin only; rolls back the latest applied migration and returns updated status |
+| POST | `/api/database/migrations/{version}/push` | Dev-mode Admin only; applies the first pending migration and returns updated status |
 | POST | `/api/access/requests` | Submit own request; repeated pending submissions return the existing status |
 | GET | `/api/access/requests` | Admin list; `status=Pending`, `Approved`, or `Declined`, plus `page` and `pageSize` |
 | POST | `/api/access/requests/{id}/approve` | Admin approves a pending or declined request; 204 on success |
@@ -171,7 +175,20 @@ Relative database paths resolve against the application's content root, not the 
 
 [SchemaInitializer.cs](../Eklee.HomeMaintenance/Services/SchemaInitializer.cs) runs migrations once at startup from the [database directory](../Eklee.HomeMaintenance/database/). Each `YYYYMMDDHHMMSS` folder contains `push.sql` and `rollback.sql`. Applied versions are recorded in `SchemaMigrations`; pending scripts run in timestamp order in a single transaction. Unknown or missing migration history prevents startup. No seed records are created.
 
-Create a new, later timestamped folder for each change. Keep existing scripts unchanged and include a rollback script that reverses the schema change and deletes its version from `SchemaMigrations`. Rollbacks are manual, not automatic: stop the application, back up the database, and execute rollback scripts newest first in transactions. Rollbacks can destroy data. Migration scripts are copied to build and publish outputs.
+Create a new, later timestamped folder for each change. Keep existing scripts unchanged and include a rollback script that reverses the schema change and deletes its version from `SchemaMigrations`. Migration scripts are copied to build and publish outputs.
+
+In dev mode, the Admin can roll back or push one migration at a time. `applied`
+is ordered oldest first. `rollbackVersion` and `pushVersion` are null when the
+corresponding action is unavailable. An ineligible timestamp returns 409; the
+migration routes return 404 to the Admin when dev mode is off. Script execution
+and migration state changes commit in the same SQLite transaction.
+
+A rollback holds automatic migration application across dev-mode restarts until
+the Admin pushes all pending versions. Starting with dev mode disabled applies
+all pending migrations automatically. Dev-mode readiness checks migration history
+so recovery remains available even when the first migration has been rolled back.
+Back up before rolling back. Older schemas can make app features unavailable,
+and reapplying migrations cannot recover deleted data.
 
 Use a fresh SQLite database for this migration baseline. Databases created before equipment was folded into the initial migration are not upgraded in place. Stop the application and remove the old database before restarting, or point `ConnectionStrings__HomeMaintenance` at a new database path. Startup creates the schema automatically.
 
