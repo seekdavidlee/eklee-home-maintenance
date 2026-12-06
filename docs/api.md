@@ -28,10 +28,11 @@ Register a single-tenant Entra API, expose a delegated scope, and configure thes
 | `Entra__AllowedUserObjectId` | Object GUID of the sole app Admin in the configured tenant |
 | `Entra__RequiredScope` | Exact delegated scope name appearing in `scp` |
 | `ConnectionStrings__HomeMaintenance` | SQLite connection string; default `Data Source=App_Data/home-maintenance.db;Foreign Keys=True` |
+| `DEV_MODE` | Set to `true` to enable Admin database migration management; off by default |
 
 Configure the API registration to issue v2 access tokens. Send an API access token, not an ID token, with `Authorization: Bearer <access-token>`. The bearer middleware validates an RS256 signature against HTTPS Entra metadata, the tenant-specific v2 issuer, audience, and expiration with zero clock skew.
 
-Authorization additionally requires an authenticated identity with exactly one `tid`, `oid`, and delegated `scp` claim, with the configured tenant and scope. The configured scope must be a complete space-delimited scope token. The configured Admin has access without an approval record. Other identities require an approved request for their exact tenant and object IDs. Tenant membership, application roles, display addresses, and application-only tokens do not grant access. Missing or invalid configuration denies access; there is no production bypass or local login endpoint.
+User authorization additionally requires an authenticated identity with exactly one `tid`, `oid`, and delegated `scp` claim, with the configured tenant and scope. The configured scope must be a complete space-delimited scope token. The configured Admin has access without an approval record. Other identities require an approved request for their exact tenant and object IDs. Tenant membership, application roles, display addresses, and application-only tokens do not grant access to user routes. Missing or invalid configuration denies access; there is no production bypass or local login endpoint.
 
 Invalid or absent authentication returns 401; a valid token failing the relevant policy returns 403. No client secret is needed for API token validation. Keep tokens and secrets out of committed files and chat. The [HTTP request file](../Eklee.HomeMaintenance/Eklee.HomeMaintenance.http) reads its bearer token from the local environment.
 
@@ -44,7 +45,10 @@ Maintenance routes require Admin or approved-member access. Access request route
 | Method | Path | Contract |
 |--------|------|----------|
 | GET | `/api/health` | Anonymous readiness; 200 healthy or 503 unavailable |
-| GET | `/api/access/me` | Own `{ role, status }`; refreshes status without creating a request |
+| GET | `/api/access/me` | Own `{ role, status, devMode }`; `devMode` is true only for the Admin when enabled |
+| GET | `/api/database/migrations` | Dev-mode Admin only; `{ applied, rollbackVersion, pushVersion }` |
+| POST | `/api/database/migrations/{version}/rollback` | Dev-mode Admin only; rolls back the latest applied migration and returns updated status |
+| POST | `/api/database/migrations/{version}/push` | Dev-mode Admin only; applies the first pending migration and returns updated status |
 | POST | `/api/access/requests` | Submit own request; repeated pending submissions return the existing status |
 | GET | `/api/access/requests` | Admin list; `status=Pending`, `Approved`, or `Declined`, plus `page` and `pageSize` |
 | POST | `/api/access/requests/{id}/approve` | Admin approves a pending or declined request; 204 on success |
@@ -87,6 +91,66 @@ Access request identity comes only from validated token claims. Optional name an
 
 Lists return `{ items, page, pageSize, totalCount }`. Defaults are page 1 and page size 20; the maximum page size is 100. Invalid bounds and offset overflow are rejected. Activities sort by identifier ascending; history sorts by maintenance date descending, then identifier descending. Date filters are inclusive; reversed ranges are rejected. Empty pages and activity filters with no matches are valid.
 
+## Email Reminders And Jobs
+
+The API defaults to disabled. `EmailReminders__Enabled=true` enables the feature.
+For local testing, set `EmailReminders__EncryptionKey` through a secure local
+configuration source to a base64-encoded random 32-byte key. Without a usable
+key and stored SMTP credentials, SMTP status stays unconfigured. Azure setup
+supplies the key from [Key Vault](deployment.md#email-reminders).
+
+| Method | Path | Access And Contract |
+|--------|------|---------------------|
+| GET | `/api/reminders/status` | Approved users; `{ enabled, smtpConfigured }`, including when disabled |
+| GET | `/api/reminders/smtp` | Admin; `{ server, username, sender, recipient, port }`, or 204 before settings exist |
+| PUT | `/api/reminders/smtp` | Admin; same fields plus write-only `secret`, required on first save; omit to preserve it |
+| GET | `/api/activities/{activityId}/reminders` | Approved users; array of saved reminder settings and latest delivery attempt |
+| POST | `/api/activities/{activityId}/reminders` | Approved users; create `{ daysBefore, localHour, timeZone }`, returns 201 |
+| GET | `/api/activities/{activityId}/reminders/{id}` | Approved users; retrieve one reminder |
+| PUT | `/api/activities/{activityId}/reminders/{id}` | Approved users; replace reminder settings |
+| DELETE | `/api/activities/{activityId}/reminders/{id}` | Approved users; remove the reminder, returns 204 |
+| GET | `/api/jobs/executions` | Admin; paginated execution history, newest first |
+| POST | `/api/jobs/trigger` | Admin; run enabled handlers immediately and return execution summaries |
+| POST | `/api/jobs/scheduled` | Scheduler identity only; invoke the same enabled handlers |
+
+Feature operations return 404 to authorized callers while disabled, except for
+status. Direct reminder creation or updates return 409 when SMTP is unconfigured
+or the activity is archived. Updating a reminder also returns 409 once any
+delivery has been claimed, including failed attempts. Existing reminders are preserved. Invalid fields or
+a sixth reminder return 422. SMTP `recipient` is a comma-separated string of one
+to five valid email addresses; invalid or excess recipients return 422.
+SMTP `port` is an integer from `1` to `65535`; invalid ports return 422.
+Omitting it on save defaults to `587`. SMTP `server` is required and must be a
+hostname or IP address, not a URL or host and port. Delivery requires STARTTLS.
+Status remains unconfigured until the Admin saves SMTP settings.
+`daysBefore` is a nonnegative integer of calendar
+days: `0` is the due date and `1` the previous day. `localHour` is an integer from
+`0` to `23`. The supported IANA zones are `America/New_York`, `America/Chicago`,
+and `America/Los_Angeles`.
+
+Reminder responses include `delivery`, which is null until an attempt is claimed.
+Otherwise, it contains `dueDate`, `attemptHour` in UTC, and `state`: `Claimed`,
+`Sent`, `Retry`, or `Failed`. It represents the latest attempt across due dates.
+The edit restriction persists across future due dates. Deleting a reminder also
+deletes its delivery records; a new reminder has no delivery history.
+
+Delivery uses each active activity's computed `nextDueDate` and all configured
+recipients in SMTP settings. Unscheduled activities or missing credentials skip
+delivery. A nonexistent local hour at spring-forward is skipped; a repeated
+hour at fall-back uses its earlier occurrence. A job checks the current UTC hour.
+An explicit transient SMTP rejection can be retried once per hour during the
+following two hours. Recipient-specific failures are not retried because some
+recipients may already have received the message. The application does not retry
+ambiguous delivery or replay missed initial hours. See
+[Delivery Troubleshooting](deployment.md#delivery-troubleshooting).
+
+Job records include `id`, `name`, `trigger` (`Scheduled` or `Manual`), `startedAt`,
+`finishedAt`, `status` (`Running`, `Succeeded`, `Failed`, or `Skipped`), and a
+sanitized `outcome`. Missing SMTP does not fail dispatch or prevent other
+handlers. Scheduler authorization requires the configured tenant, the exact
+`EmailReminders__SchedulerObjectId`, `Jobs.Invoke`, and no delegated scope. It
+does not authorize reads of history, activities, or SMTP settings.
+
 ## Error Contract
 
 Errors return `{ error: { code, message, details } }`. Details are null unless safe field-validation information is available. Responses do not include SQL, local paths, configuration, tokens, or internal exception messages.
@@ -110,11 +174,38 @@ Relative database paths resolve against the application's content root, not the 
 
 [SchemaInitializer.cs](../Eklee.HomeMaintenance/Services/SchemaInitializer.cs) runs migrations once at startup from the [database directory](../Eklee.HomeMaintenance/database/). Each `YYYYMMDDHHMMSS` folder contains `push.sql` and `rollback.sql`. Applied versions are recorded in `SchemaMigrations`; pending scripts run in timestamp order in a single transaction. Unknown or missing migration history prevents startup. No seed records are created.
 
-Create a new, later timestamped folder for each change. Keep existing scripts unchanged and include a rollback script that reverses the schema change and deletes its version from `SchemaMigrations`. Rollbacks are manual, not automatic: stop the application, back up the database, and execute rollback scripts newest first in transactions. Rollbacks can destroy data. Migration scripts are copied to build and publish outputs.
+Create a new, later timestamped folder for each change. Keep existing scripts unchanged and include a rollback script that reverses the schema change and deletes its version from `SchemaMigrations`. Migration scripts are copied to build and publish outputs.
+
+In dev mode, the Admin can roll back or push one migration at a time. `applied`
+is ordered oldest first. `rollbackVersion` and `pushVersion` are null when the
+corresponding action is unavailable. An ineligible timestamp returns 409; the
+migration routes return 404 to the Admin when dev mode is off. Script execution
+and migration state changes commit in the same SQLite transaction.
+
+On every startup, pending migrations are applied automatically, including after
+a rollback in dev mode. Dev-mode readiness checks migration history so recovery
+remains available even when the first migration has been rolled back.
+Back up before rolling back. Older schemas can make app features unavailable,
+and reapplying migrations cannot recover deleted data.
 
 Use a fresh SQLite database for this migration baseline. Databases created before equipment was folded into the initial migration are not upgraded in place. Stop the application and remove the old database before restarting, or point `ConnectionStrings__HomeMaintenance` at a new database path. Startup creates the schema automatically.
 
 For databases already on the `20261203000000` baseline, the `20261204000000` migration adds an empty access-request table without changing existing records. Back up the database before upgrading. The configured Admin retains access without an entry; no other user is automatically approved. Rolling back the access migration deletes requests and approvals.
+
+The reminder migration `20261206130611` replaces the three pre-release versions
+`20261205000000`, `20261205233239`, and `20261205235735`. A database that applied
+any of them must be rolled back with the older application before deploying this
+version; otherwise startup rejects the unknown history. Back up the database,
+then roll back the old reminder versions in reverse order, stopping at
+`20261204000000` to preserve access requests. This deletes SMTP settings and
+credentials, reminders, delivery records, and job history. Existing activities,
+maintenance entries, equipment, and access requests remain. After deployment,
+push `20261206130611` in **Settings** > **Database** when dev mode is enabled;
+the rollback hold prevents automatic application. With dev mode disabled, startup
+applies it automatically. Reconfigure SMTP and recreate reminders afterward.
+Local incremental build or publish output can retain the retired migration
+directories. Remove those directories from generated `bin` and publish output,
+or use a fresh artifacts directory, before running the new version locally.
 
 Each operation opens and disposes a connection with foreign keys enabled and a two-second lock timeout. Write transactions keep activity-reference checks and changes atomic; list transactions keep counts and items consistent. The Microsoft.Data.Sqlite async API does not make SQLite's underlying I/O asynchronous; this local SQLite design does not assume database-server concurrency.
 

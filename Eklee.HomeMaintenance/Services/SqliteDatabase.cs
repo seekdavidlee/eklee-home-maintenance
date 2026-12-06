@@ -4,8 +4,11 @@ using Microsoft.Data.Sqlite;
 namespace Eklee.HomeMaintenance.Services;
 
 public sealed class SqliteDatabase(string? connectionString, string contentRoot, int lockTimeoutSeconds = 2,
-    ILogger<SqliteDatabase>? logger = null)
+    ILogger<SqliteDatabase>? logger = null, bool devMode = false)
 {
+    private static readonly string MigrationsRoot = Path.Combine(AppContext.BaseDirectory, "database");
+    public bool DevMode { get; } = devMode;
+
     public async Task<T> ExecuteAsync<T>(Func<SqliteConnection, Task<T>> operation,
         CancellationToken cancellationToken = default)
     {
@@ -49,16 +52,24 @@ public sealed class SqliteDatabase(string? connectionString, string contentRoot,
     {
         return ExecuteAsync(async connection =>
         {
-            await SchemaInitializer.InitializeAsync(connection, Path.Combine(AppContext.BaseDirectory, "database"), cancellationToken);
+            await SchemaInitializer.InitializeAsync(connection, MigrationsRoot, cancellationToken, DevMode);
             return true;
         }, cancellationToken);
     }
+
+    public Task<MigrationStatus> GetMigrationsAsync(CancellationToken cancellationToken) =>
+        ExecuteAsync(connection => SchemaInitializer.GetStatusAsync(connection, MigrationsRoot, cancellationToken), cancellationToken);
+
+    public Task<MigrationStatus?> ChangeMigrationAsync(string version, bool rollback, CancellationToken cancellationToken) =>
+        ExecuteAsync(connection => SchemaInitializer.ChangeAsync(connection, MigrationsRoot, version, rollback, cancellationToken), cancellationToken);
 
     public Task<bool> HealthAsync(CancellationToken cancellationToken = default)
     {
         return ExecuteAsync(async connection =>
         {
-            using var command = Command(connection, null, "SELECT COUNT(*) FROM Activities;");
+            using var command = Command(connection, null, DevMode
+                ? "SELECT Version FROM SchemaMigrations LIMIT 1;"
+                : "SELECT COUNT(*) FROM Activities;");
             await command.ExecuteScalarAsync(cancellationToken);
             return true;
         }, cancellationToken);

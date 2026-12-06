@@ -13,10 +13,9 @@ maintainer environment. Full setup uses [azure.yaml](../azure.yaml) and `azd up`
 consumer version-only updates skip infrastructure provisioning.
 The consumer entry point is `Setup.ps1`, not `Setip.ps1`.
 
-Unlike the reference, every environment has one Container App and its own file
-share. There are no Key Vault resources, test-role bypasses,
-three-target deployments, or hosted E2E provisioning. The configured object ID
-remains the sole app Admin, and other users require approval.
+Consumer environments have one Container App and its own file share. The
+default consumer setup needs no Key Vault or scheduled jobs. The configured
+object ID remains the sole app Admin, and other users require approval.
 
 ## Prerequisites
 
@@ -135,14 +134,121 @@ Use a new resource group; setup refuses groups without matching ownership tags.
 Do not change an existing environment's tenant, resource group, prefix, or
 registration name to repurpose it.
 
+## Email Reminders
+
+Run full consumer setup with the opt-in flag and select an image that includes
+email reminders. Setup never asks for an SMTP username or secret.
+
+```powershell
+./Setup.ps1 -EnableEmailReminders
+```
+
+Opt-in creates an hourly Azure Container Apps Job (`0 * * * *` in UTC), a
+scheduler managed identity, and a separate API identity with read access to the
+SMTP encryption key in a dedicated Key Vault. Setup also adds the application-only
+`Jobs.Invoke` role to the API registration and assigns it to the scheduler only.
+The person running setup needs permission to manage the API registration, grant
+application role assignments in Microsoft Entra, manage the Azure resources, and
+list and set secrets in the dedicated vault. Managed identity role changes can
+take time to propagate. Do not manually replace the vault key if you need to
+retain access to stored SMTP credentials. Back up and recover the database and
+its corresponding vault key together.
+
+Omit the flag for a new deployment with no reminder resources. On an existing
+consumer environment, full setup without the flag removes the scheduler and
+disables the API and UI feature. It preserves the database, Key Vault, and
+identities for re-enabling. A version-only update leaves the selected mode and
+scheduler image unchanged; use full setup to change either.
+
+Full [maintainer setup](../Deployment/Setup-Maintainer.ps1) enables reminders by
+default for main/dev, release, and branch. Each app has its own hourly job,
+scheduler identity, encryption vault, and SMTP settings. Each job calls only
+its matching app. Rerun full maintainer setup with an image that includes the
+scheduler launcher to add these resources to an existing environment. The
+`-E2eOnly` mode and image-only CI updates do not provision or update schedulers.
+
+### Configure SMTP
+
+Choose an SMTP provider that supports authenticated SMTP with STARTTLS, and
+configure a verified sender and SMTP credentials with that provider. Keep the
+credential separate from the maintenance API and scheduler identities. The app
+requires STARTTLS; implicit TLS is not supported. The port defaults to `587`.
+Setup does not create an SMTP provider. The deployed app must be able to reach
+the configured server and TCP port. Only trusted administrators should configure
+the server because the app connects to the specified host.
+
+Sign in as the maintenance Admin. Open **Settings > SMTP settings**, enter the
+provider SMTP server hostname or IP address, username, server port, sender, up to
+five recipients, and secret,
+then save. All configured recipients get reminders, independent of who created the activity. To rotate
+the secret, create a replacement with the provider, save it from **SMTP settings**,
+confirm delivery, and then revoke the old provider credential. Leaving the secret
+blank preserves it.
+
+After upgrading an existing deployment, the server field is blank and reminders
+remain unconfigured until the Admin enters and saves the server. Existing
+credentials and reminders are preserved.
+
+### Deployment Smoke Check
+
+Use an approved test environment and a published image that contains this feature.
+
+For maintainer setup, run `./Deployment/Test-ReminderDeployment.ps1` to verify
+all three app-to-job mappings. After the jobs run, add `-RequireSchedulerSuccess`
+and check **Settings > Jobs** on each app. Before SMTP is configured, each page
+should show its own scheduled execution skipped with `SMTP is not configured.`.
+
+For consumer setup:
+
+1. Run full setup without the flag. Run `./Deployment/Test-ReminderDeployment.ps1`
+  and verify there is no **Settings** link for the Admin.
+2. Run full setup with the flag on a fresh test database. Before configuring SMTP,
+  wait for the next hourly run, then run
+  `./Deployment/Test-ReminderDeployment.ps1 -RequireSchedulerSuccess`.
+  Check **Settings > Jobs** for a `Scheduled` execution with `Skipped` and the outcome
+  `SMTP is not configured.`. Check that **Trigger now** records a `Manual` skip.
+3. Save provider credentials and a test recipient in **Settings > SMTP settings**. Create a scheduled
+  activity with a due date today in the chosen zone. Save an offset-`0` reminder
+  for the current local hour and select **Trigger now** under **Settings > Jobs**. Verify that a single HTML
+  email arrives. Rerun during the same hour to check for no duplicate delivery.
+4. Save a non-secret setting with the secret field blank. Then rotate the provider
+  secret and verify with a separate due reminder. The UI must not prefill the secret;
+  API responses and Jobs history must not contain it.
+
+### Delivery Troubleshooting
+
+Start with **Settings > Jobs**. An SMTP configuration skip means that saved credentials
+are missing or cannot be decrypted. A delivery failure means the API attempted
+delivery. Check the provider credential, verified sender, and outbound TCP 587.
+API warning logs contain a reminder identifier, SMTP status code when available,
+and exception details, including inner exceptions and stack traces. In Application
+Insights, find the warning trace `Reminder ... delivery failed` and its `Details`
+field. Saved SMTP secrets, usernames, server values, and sender and recipient
+addresses are replaced with `[REDACTED]`. No email body is added to the log.
+Provider messages can contain other sensitive values, so review logs before
+sharing them and restrict telemetry access. Job responses and history retain
+sanitized outcomes without exception details.
+
+Delivery is best effort, not exactly once. SQLite claims each reminder and due
+date before sending, including when manual and scheduled triggers overlap. An
+explicit temporary SMTP rejection is eligible for one attempt per hour over the
+next two hours. A timeout, connection loss, or API restart after claiming may
+leave delivery uncertain, so the API does not automatically resend in those
+cases. If the API does not run during the initial send hour, it does not replay
+that missed send. The dispatcher cancels runs after three and a half minutes;
+a process interruption can still leave a job marked `Running`.
+
 ## Custom Domain
 
 Custom subdomains use an Azure Container Apps managed certificate and CNAME
-validation. Setup does not create public DNS records. For a new binding, it
-displays the TXT and CNAME records after provisioning and waits for you to press
-Enter. Add the records at your DNS provider and allow time for public DNS
-propagation before continuing. An unattended run stops with the record values
-instead of waiting for input; rerun interactively to complete the binding.
+validation. Setup does not create public DNS records. After provisioning, it
+skips domain repair when the custom domain returns a healthy API response over
+HTTPS with a valid certificate. Otherwise, it checks the Azure binding and
+attempts to add a missing hostname. If that fails, check the Azure error and
+the displayed TXT and CNAME records, correct the issue, and press Enter to retry.
+Add missing records at your DNS provider and allow time for public DNS
+propagation. An unattended run stops with the record values instead of waiting
+for input. Rerun setup after correcting the issue.
 
 For an existing deployment, you can also get the values for the selected
 subscription and resource group:
@@ -177,9 +283,10 @@ azd env select <environment-name>
 ./Deployment/After-Provision.ps1
 ```
 
-Run this interactively to confirm DNS. It reuses the pending certificate and
+This reuses the pending certificate and
 completes hostname binding and Entra redirect registration without stopping the
-app or reprovisioning infrastructure. Do not delete an in-progress request or
+app or reprovisioning infrastructure. Run it interactively if hostname
+registration needs a retry. Do not delete an in-progress request or
 start overlapping setup runs to work around certificate issuance delays.
 Deployments interrupt service while the old SQLite writer stops.
 
@@ -273,6 +380,11 @@ Each `main` run also publishes `run-<run-id>-<attempt>` so promotion uses the ex
 run's image even if the commit is rebuilt later.
 `main` deploys to dev, `release/*` to release, and other branches to the shared
 branch app. Each deployment uses the image digest produced by that run.
+CI sets `DEV_MODE=true` on the branch and release apps and
+`false` on the `main` deploy target. The flag is a runtime setting, not part of
+the published image. It enables [Settings > Database](frontend.md#workflows)
+for the configured Admin. Use it only on test databases and back up before
+rolling back a migration.
 GHCR publication needs package write permission. Make the package public before
 setup or deployment because the app pulls images anonymously.
 
@@ -411,15 +523,23 @@ This is an infrastructure-only change; it does not require another image build.
 > [!WARNING]
 > SQLite over a network filesystem remains vulnerable to filesystem locking and
 > I/O failures. `nobrl` removes cross-client byte-range lock protection: enforce
-> exactly one API process and one replica, and never open the live database from
+> at most one API process and replica, and never open the live database from
 > another container, app, maintenance job, or SQLite CLI. One replica and rollback
-> journaling do not prove Azure Files is safe for every workload. Validate
+> journaling do not prove Azure Files is safe for every workload. Azure can
+> temporarily exceed the replica target during platform maintenance, so this
+> configuration cannot guarantee a single database writer. Validate
 > persistence, concurrent requests, restarts, and integrity in your Azure
 > environment before relying on this for important data. If multiple database
 > processes or clients are required, use a database architecture designed for them
 > rather than relying on this mount option.
 
-Both minimum and maximum replicas are fixed at one. Multiple-revision mode is
+The minimum replica count is zero and the maximum is one. With the default HTTP
+scale rule, the app can scale to zero after inactivity and starts again on an
+HTTP request. Azure's default cooldown is 300 seconds; actual timing varies.
+The first request after scale-to-zero can take longer while the app starts.
+Hourly reminder requests, when enabled, also wake the app. Storage and other
+Azure resources can still incur charges while the app is scaled to zero.
+Multiple-revision mode is
 used only so the hook can explicitly deactivate all old revisions. Before every
 provision, the hook deactivates old revisions and checks that their replica lists
 are empty. If shutdown is still in progress, setup stops; rerun it after shutdown.
@@ -445,7 +565,8 @@ stops old replicas, and changes only the container image with a new revision
 suffix. It does not run `azd up`, provision resources, or mutate Entra registrations.
 Rechecking replica limits and stopping old writers are necessary SQLite additions
 to the reference's image-only process. If shutdown is still in progress, rerun
-after it completes. Replica limits remain fixed at one.
+after it completes. The existing replica limits are preserved, so an image-only
+update does not enable scale-to-zero on an older deployment.
 
 Choose full setup when infrastructure or identity settings need reconciliation.
 For maintainer setup, change the profile's digest and rerun the maintainer script.

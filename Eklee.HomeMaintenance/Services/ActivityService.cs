@@ -144,7 +144,7 @@ public sealed class ActivityService(SqliteDatabase database, IValidator<Activity
             reader.IsDBNull(8) ? null : reader.GetInt64(8), reader.IsDBNull(9) ? null : reader.GetString(9));
     }
 
-    private static string? NextDueDate(ActivitySchedule? schedule, string? latestCompletion)
+    internal static string? NextDueDate(ActivitySchedule? schedule, string? latestCompletion)
     {
         if (schedule is null || !CalendarDate.TryParse(latestCompletion, out var completed))
         {

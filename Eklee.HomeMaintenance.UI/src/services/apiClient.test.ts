@@ -2,6 +2,7 @@ import axios, { AxiosError, AxiosHeaders } from 'axios';
 import type { AxiosAdapter } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
 import type { Session } from '../auth/session';
+import { createApi } from './api';
 import { createApiClient } from './apiClient';
 import { AccessError, normalizeError } from './errors';
 
@@ -36,6 +37,38 @@ describe('authenticated live client', () => {
     const { client, adapter } = setup();
     await client.get(url);
     expect(adapter.mock.calls[0]![0].headers.get('Authorization')).toBe('Bearer test-access-token');
+  });
+  it.each(['/reminders/status', '/reminders/smtp', '/jobs/executions', '/jobs/trigger', '/activities/1/reminders', '/activities/1/reminders/2'])('authenticates reminder and job path %s', async url => {
+    const { client, adapter } = setup();
+    await client.get(url);
+    const request = adapter.mock.calls[0]![0];
+    expect(axios.getUri(request)).toBe(`/api${url}`);
+    expect(request.headers.get('Authorization')).toBe('Bearer test-access-token');
+  });
+  it('authenticates migration status and actions through the API service', async () => {
+    const { client, adapter } = setup();
+    const api = createApi(client);
+    const version = '20261205235735';
+    await api.getMigrations(new AbortController().signal);
+    await api.changeMigration(version, 'rollback');
+    await api.changeMigration(version, 'push');
+    expect(adapter.mock.calls.map(([request]) => [request.method, axios.getUri(request), request.headers.get('Authorization')])).toEqual([
+      ['get', '/api/database/migrations', 'Bearer test-access-token'],
+      ['post', `/api/database/migrations/${version}/rollback`, 'Bearer test-access-token'],
+      ['post', `/api/database/migrations/${version}/push`, 'Bearer test-access-token'],
+    ]);
+  });
+  it.each(['/database/migrations/../push', '/database/migrations/123/push', '/database/migrations/20261205235735/other', '/database/migrations/20261205235735/push/extra'])('blocks unsupported migration path %s', async url => {
+    const { client, token, adapter } = setup();
+    await expect(client.get(url)).rejects.toThrow();
+    expect(token).not.toHaveBeenCalled();
+    expect(adapter).not.toHaveBeenCalled();
+  });
+  it.each(['/reminders/other', '/reminders/smtp/extra', '/jobs/other', '/jobs/trigger/extra', '/activities/1/reminders/2/extra', '/activities/../reminders'])('blocks unsupported reminder and job path %s', async url => {
+    const { client, token, adapter } = setup();
+    await expect(client.get(url)).rejects.toThrow();
+    expect(token).not.toHaveBeenCalled();
+    expect(adapter).not.toHaveBeenCalled();
   });
   it.each(['/access/requests/1', '/access/requests/1/other', '/access/requests/../activities'])('blocks unsupported access path %s', async url => {
     const { client, token } = setup();

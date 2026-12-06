@@ -113,14 +113,45 @@ development server or its proxy publicly.
 | `/equipment` | Paginated inventory with links to view and edit equipment |
 | `/equipment/new` | Add equipment |
 | `/equipment/:id` | View and edit saved equipment |
-| `/users` | Admin-only review of pending, approved, and declined access requests |
+| `/settings/users` | Admin-only review of pending, approved, and declined access requests (`/users` redirects here) |
+| `/settings/jobs` | Admin-only execution history and manual runs when email reminders are enabled |
+| `/settings/smtp` | Admin-only SMTP configuration when email reminders are enabled |
+| `/settings/database` | Admin-only applied migration history and controls when backend dev mode is enabled |
 
 An unapproved user can select **Request access** and then **Refresh status**.
 Pending and declined users cannot access maintenance records. A declined user
 cannot submit again; the Admin can approve the original request from **Declined**.
 Once approved, refresh enters the app without another sign-in. The Admin can
-revoke an approved user from **Users**; a revoked user can request access again.
+revoke an approved user from **Settings** > **Users**; a revoked user can request access again.
 The configured Admin is not listed as an approval and cannot be revoked there.
+
+The Admin can open **Settings** even when reminders are disabled. It opens
+**Users** by default, or **Jobs** when reminders are enabled. **Trigger now**
+runs the same handlers as the scheduler and refreshes
+history, including skipped and failed executions. Select **SMTP settings** to
+configure SMTP or replace its secret. Add up to five recipient email addresses
+individually, and remove addresses using the delete button. **SMTP server port** defaults to `587` and accepts whole
+numbers from `1` to `65535`. Enter the hostname or IP address in **SMTP server**.
+The secret field is blank after saving,
+and leaving it blank on a later edit keeps the existing secret.
+
+In dev mode, **Settings** > **Database** lists applied migrations by timestamp.
+Only the latest applied migration can be rolled back, and a warning dialog
+requires confirmation. After rollback, the new latest row offers both
+**Rollback** for itself and **Push** for the next pending timestamp. When no
+migrations are applied, **Push** appears below the empty list. Back up before
+rolling back; pending migrations are applied on restart, but reapplying them
+does not restore deleted data.
+
+Once SMTP is configured, open an active activity to add, edit, or remove up to
+five reminders. Choose the calendar days before the next due date, a whole local
+hour, and US Eastern, Central, or Pacific time. A reminder shows its latest
+delivery outcome and due date once an attempt is claimed. It cannot be edited
+after an attempt, including a failed attempt, even for later due dates. Duplicate
+it to create a new reminder with the same settings, subject to the five-reminder
+limit. Removing a reminder deletes its delivery records. Reminder controls are hidden if
+SMTP is unconfigured; saved reminders are retained. See the
+[deployment guide](deployment.md#email-reminders) for provider and delivery details.
 
 The dashboard lists active activities by next due date, soonest first. Activities
 with the same due date are ordered by identifier; unscheduled activities appear

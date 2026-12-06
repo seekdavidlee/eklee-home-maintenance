@@ -29,14 +29,23 @@ public static class Extensions
         services.AddSingleton<IValidator<ActivityRequest>, ActivityRequestValidator>();
         services.AddSingleton<IValidator<EquipmentRequest>, EquipmentRequestValidator>();
         services.AddSingleton<IValidator<MaintenanceEntryRequest>, MaintenanceEntryRequestValidator>();
-        services.AddSingleton(provider => new SqliteDatabase(
-            provider.GetRequiredService<IConfiguration>().GetConnectionString("HomeMaintenance"),
-            provider.GetRequiredService<IHostEnvironment>().ContentRootPath,
-            logger: provider.GetRequiredService<ILogger<SqliteDatabase>>()));
+        services.AddSingleton(provider =>
+        {
+            var settings = provider.GetRequiredService<IConfiguration>();
+            return new SqliteDatabase(settings.GetConnectionString("HomeMaintenance"),
+                provider.GetRequiredService<IHostEnvironment>().ContentRootPath,
+                logger: provider.GetRequiredService<ILogger<SqliteDatabase>>(),
+                devMode: string.Equals(settings["DEV_MODE"], "true", StringComparison.OrdinalIgnoreCase));
+        });
         services.AddScoped<IActivityService, ActivityService>();
         services.AddScoped<EquipmentService>();
         services.AddScoped<IMaintenanceEntryService, MaintenanceEntryService>();
         services.AddScoped<AccessRequestService>();
+        services.AddScoped<ReminderSettingsService>();
+        services.AddSingleton(TimeProvider.System);
+        services.AddScoped<JobsService>();
+        services.AddScoped<IJobHandler, EmailReminderJob>();
+        services.AddSingleton<IReminderMailer, ReminderMailer>();
         services.Configure<EntraOptions>(configuration.GetSection(EntraOptions.SectionName));
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
         services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme).Configure<IOptions<EntraOptions>>((options, configured) =>
@@ -92,6 +101,7 @@ public static class Extensions
         services.AddScoped<IAuthorizationHandler, SingleUserAuthorizationHandler>();
         services.AddSingleton<IAuthorizationHandler, DelegatedIdentityAuthorizationHandler>();
         services.AddSingleton<IAuthorizationHandler, AdminAuthorizationHandler>();
+        services.AddSingleton<IAuthorizationHandler, SchedulerAuthorizationHandler>();
         services.AddAuthorization(options =>
         {
             var policy = new AuthorizationPolicyBuilder(JwtBearerDefaults.AuthenticationScheme)
@@ -101,6 +111,8 @@ public static class Extensions
                 .RequireAuthenticatedUser().AddRequirements(new DelegatedIdentityRequirement()).Build());
             options.AddPolicy(AdminRequirement.PolicyName, new AuthorizationPolicyBuilder(JwtBearerDefaults.AuthenticationScheme)
                 .RequireAuthenticatedUser().AddRequirements(new AdminRequirement()).Build());
+            options.AddPolicy(SchedulerRequirement.PolicyName, new AuthorizationPolicyBuilder(JwtBearerDefaults.AuthenticationScheme)
+                .RequireAuthenticatedUser().AddRequirements(new SchedulerRequirement()).Build());
             options.FallbackPolicy = policy;
         });
         return services;

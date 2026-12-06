@@ -391,3 +391,64 @@ foreach ($scenario in @('fresh', 'existing', 'legacy-policy', 'unrestricted', 'u
     }
     Write-Host "PASS runner-e2e identity: $scenario"
 }
+
+$reminderRole = @{
+    id = '283f2a31-6b75-4a19-9159-a150c42d0bb8'; value = 'Jobs.Invoke'; isEnabled = $true
+    allowedMemberTypes = @('Application')
+}
+$reminderApi = @{ appId = [guid]::NewGuid().ToString(); appRoles = @($reminderRole) }
+$reminderApiPrincipal = [guid]::NewGuid().ToString()
+$schedulerIds = @(1..3 | ForEach-Object { [guid]::NewGuid().ToString() })
+
+function Get-SetupServicePrincipal {
+    param([string]$ClientId)
+    if ($ClientId -ne $reminderApi.appId) { throw 'Unexpected reminder API registration.' }
+    return @{ id = $reminderApiPrincipal }
+}
+
+function Invoke-AzureJson {
+    param([string[]]$Arguments)
+    if (($Arguments -join ' ') -ceq "ad app show --id $($reminderApi.appId)") { return $reminderApi }
+    if (($Arguments -join ' ') -cmatch '^rest --method GET --url https://graph\.microsoft\.com/v1\.0/servicePrincipals/([^/]+)/appRoleAssignments$' -and
+        $Matches[1] -in $schedulerIds) {
+        $readIds.Add($Matches[1])
+        if ($scenario -eq 'existing') { return @{ value = @(@{ resourceId = $reminderApiPrincipal; appRoleId = $reminderRole.id }) } }
+        return @{ value = @() }
+    }
+    throw "Unexpected scheduler role lookup: $Arguments"
+}
+
+foreach ($scenario in @('consumer', 'maintainer', 'existing', 'duplicate', 'missing')) {
+    $graphCalls = [System.Collections.Generic.List[object]]::new()
+    $readIds = [System.Collections.Generic.List[string]]::new()
+    $configuration = @{
+        SETUP_PURPOSE = if ($scenario -eq 'consumer') { 'consumer' } else { 'maintainer' }
+        API_CLIENT_ID = $reminderApi.appId
+        REMINDER_SCHEDULER_OBJECT_ID = $schedulerIds[0]
+        RELEASE_REMINDER_SCHEDULER_OBJECT_ID = $schedulerIds[1]
+        BRANCH_REMINDER_SCHEDULER_OBJECT_ID = $schedulerIds[2]
+    }
+    if ($scenario -eq 'duplicate') { $configuration.BRANCH_REMINDER_SCHEDULER_OBJECT_ID = $schedulerIds[1] }
+    if ($scenario -eq 'missing') { $configuration.Remove('BRANCH_REMINDER_SCHEDULER_OBJECT_ID') }
+    $failure = $null
+    try { Grant-ReminderSchedulerRole -Environment $configuration } catch { $failure = $_ }
+    if ($scenario -in @('duplicate', 'missing')) {
+        $expected = if ($scenario -eq 'duplicate') { '*distinct managed identity*' } else { '*valid scheduler identity*' }
+        if ($failure.Exception.Message -notlike $expected -or $graphCalls.Count -or $readIds.Count) {
+            throw "Invalid scheduler configuration was not rejected before calling Graph: $scenario"
+        }
+    } else {
+        $expectedIds = if ($scenario -eq 'consumer') { @($schedulerIds[0]) } else { $schedulerIds }
+        if ($failure -or ($readIds -join ',') -cne ($expectedIds -join ',')) { throw "Unexpected scheduler role lookup: $scenario $failure" }
+        if ($scenario -eq 'existing') { $expectedIds = @() }
+        $assignedIds = @(foreach ($call in $graphCalls) {
+            if ($call.method -cne 'POST' -or $call.uri -cne "https://graph.microsoft.com/v1.0/servicePrincipals/$reminderApiPrincipal/appRoleAssignedTo" -or
+                $call.body.resourceId -ne $reminderApiPrincipal -or $call.body.appRoleId -ne $reminderRole.id) {
+                throw 'Unexpected reminder role assignment.'
+            }
+            $call.body.principalId
+        })
+        if (($assignedIds -join ',') -cne ($expectedIds -join ',')) { throw "Unexpected scheduler assignments: $scenario" }
+    }
+    Write-Host "PASS reminder scheduler identity: $scenario"
+}
