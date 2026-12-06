@@ -1,2 +1,0 @@
-ALTER TABLE ReminderSmtp DROP COLUMN Port;
-DELETE FROM SchemaMigrations WHERE Version = '20261205233239';

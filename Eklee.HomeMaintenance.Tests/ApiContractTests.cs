@@ -231,7 +231,7 @@ public sealed class ApiContractTests
         await using var connection = await factory.Storage.OpenAsync();
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT MAX(Version) FROM SchemaMigrations;";
-        Assert.Equal("20261205235735", await command.ExecuteScalarAsync());
+        Assert.Equal("20261206130611", await command.ExecuteScalarAsync());
     }
 
     [Fact]

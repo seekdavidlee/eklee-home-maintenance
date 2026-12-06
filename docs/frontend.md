@@ -132,7 +132,6 @@ history, including skipped and failed executions. Select **SMTP settings** to
 configure SMTP or replace its secret. Add up to five recipient email addresses
 individually, and remove addresses using the delete button. **SMTP server port** defaults to `587` and accepts whole
 numbers from `1` to `65535`. Enter the hostname or IP address in **SMTP server**.
-After upgrading, existing settings need a server before reminders resume.
 The secret field is blank after saving,
 and leaving it blank on a later edit keeps the existing secret.
 

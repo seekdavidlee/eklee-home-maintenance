@@ -122,8 +122,7 @@ to five valid email addresses; invalid or excess recipients return 422.
 SMTP `port` is an integer from `1` to `65535`; invalid ports return 422.
 Omitting it on save defaults to `587`. SMTP `server` is required and must be a
 hostname or IP address, not a URL or host and port. Delivery requires STARTTLS.
-Existing SMTP settings retain their credentials but have a blank server after
-upgrade. Status remains unconfigured until the Admin saves a server.
+Status remains unconfigured until the Admin saves SMTP settings.
 `daysBefore` is a nonnegative integer of calendar
 days: `0` is the due date and `1` the previous day. `localHour` is an integer from
 `0` to `23`. The supported IANA zones are `America/New_York`, `America/Chicago`,
@@ -192,6 +191,21 @@ and reapplying migrations cannot recover deleted data.
 Use a fresh SQLite database for this migration baseline. Databases created before equipment was folded into the initial migration are not upgraded in place. Stop the application and remove the old database before restarting, or point `ConnectionStrings__HomeMaintenance` at a new database path. Startup creates the schema automatically.
 
 For databases already on the `20261203000000` baseline, the `20261204000000` migration adds an empty access-request table without changing existing records. Back up the database before upgrading. The configured Admin retains access without an entry; no other user is automatically approved. Rolling back the access migration deletes requests and approvals.
+
+The reminder migration `20261206130611` replaces the three pre-release versions
+`20261205000000`, `20261205233239`, and `20261205235735`. A database that applied
+any of them must be rolled back with the older application before deploying this
+version; otherwise startup rejects the unknown history. Back up the database,
+then roll back the old reminder versions in reverse order, stopping at
+`20261204000000` to preserve access requests. This deletes SMTP settings and
+credentials, reminders, delivery records, and job history. Existing activities,
+maintenance entries, equipment, and access requests remain. After deployment,
+push `20261206130611` in **Settings** > **Database** when dev mode is enabled;
+the rollback hold prevents automatic application. With dev mode disabled, startup
+applies it automatically. Reconfigure SMTP and recreate reminders afterward.
+Local incremental build or publish output can retain the retired migration
+directories. Remove those directories from generated `bin` and publish output,
+or use a fresh artifacts directory, before running the new version locally.
 
 Each operation opens and disposes a connection with foreign keys enabled and a two-second lock timeout. Write transactions keep activity-reference checks and changes atomic; list transactions keep counts and items consistent. The Microsoft.Data.Sqlite async API does not make SQLite's underlying I/O asynchronous; this local SQLite design does not assume database-server concurrency.
 

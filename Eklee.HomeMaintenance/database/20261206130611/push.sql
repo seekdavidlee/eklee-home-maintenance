@@ -3,7 +3,9 @@ CREATE TABLE ReminderSmtp (
     Username TEXT NOT NULL,
     Sender TEXT NOT NULL,
     Recipient TEXT NOT NULL,
-    ProtectedSecret BLOB NOT NULL
+    ProtectedSecret BLOB NOT NULL,
+    Port INTEGER NOT NULL DEFAULT 587 CHECK (Port BETWEEN 1 AND 65535),
+    Server TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE ActivityReminders (
