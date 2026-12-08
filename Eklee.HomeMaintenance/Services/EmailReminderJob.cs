@@ -36,7 +36,7 @@ public sealed class EmailReminderJob(SqliteDatabase database, ReminderSettingsSe
                 cursor = candidate.Id;
                 if (!CalendarDate.TryParse(candidate.DueDate, out var dueDate)
                     || ReminderTiming.GetSendTime(dueDate, candidate.DaysBefore, candidate.LocalHour, candidate.Zone) is not { } sendTime
-                    || hour < sendTime || hour - sendTime >= TimeSpan.FromHours(3))
+                    || hour < sendTime || hour - sendTime >= TimeSpan.FromHours(36))
                 {
                     continue;
                 }
@@ -136,7 +136,7 @@ public sealed class EmailReminderJob(SqliteDatabase database, ReminderSettingsSe
                     AttemptHour = excluded.AttemptHour, State = 'Claimed'
                 WHERE State = 'Retry' AND Attempt < 3 AND AttemptHour < excluded.AttemptHour;
                 """, ("$id", candidate.Id), ("$date", candidate.DueDate), ("$hour", JobsService.Stamp(hour)),
-                ("$first", hour == sendTime), ("$days", candidate.DaysBefore), ("$localHour", candidate.LocalHour), ("$zone", candidate.Zone));
+                ("$first", hour - sendTime < TimeSpan.FromHours(12)), ("$days", candidate.DaysBefore), ("$localHour", candidate.LocalHour), ("$zone", candidate.Zone));
             var claimed = await command.ExecuteNonQueryAsync(cancellationToken) > 0;
             transaction.Commit();
             return claimed;

@@ -39,8 +39,12 @@ param releaseDomainName string = ''
 @description('Branch custom subdomain.')
 param branchDomainName string = ''
 
-@description('Provision the hourly reminder job and enable API endpoints.')
+@description('Provision the reminder job and enable API endpoints.')
 param emailReminders bool = false
+
+@description('UTC reminder job interval in hours.')
+@allowed(['1', '3', '6', '12'])
+param reminderCadenceHours string = '1'
 
 @description('Existing Key Vault with the persisted SMTP encryption key.')
 param reminderVaultName string = ''
@@ -59,6 +63,7 @@ var targets = concat([
 ] : [])
 
 var reminderTargets = emailReminders ? targets : []
+var reminderCron = reminderCadenceHours == '1' ? '0 * * * *' : '0 */${reminderCadenceHours} * * *'
 
 resource reminderVault 'Microsoft.KeyVault/vaults@2024-11-01' existing = [for target in reminderTargets: {
   name: target.vault
@@ -263,7 +268,7 @@ resource reminderScheduler 'Microsoft.App/jobs@2025-07-01' = [for (target, index
       triggerType: 'Schedule'
       replicaTimeout: 300
       replicaRetryLimit: 0
-      scheduleTriggerConfig: { cronExpression: '0 * * * *', parallelism: 1, replicaCompletionCount: 1 }
+      scheduleTriggerConfig: { cronExpression: reminderCron, parallelism: 1, replicaCompletionCount: 1 }
     }
     template: {
       containers: [{

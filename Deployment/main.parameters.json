@@ -18,6 +18,7 @@
     "releaseDomainName": { "value": "${CUSTOM_RELEASE_DOMAIN_NAME}" },
     "branchDomainName": { "value": "${CUSTOM_BRANCH_DOMAIN_NAME}" },
     "emailReminders": { "value": "${ENABLE_EMAIL_REMINDERS}" },
+    "reminderCadenceHours": { "value": "${REMINDER_CADENCE_HOURS}" },
     "reminderVaultName": { "value": "${REMINDER_VAULT_NAME}" },
     "releaseReminderVaultName": { "value": "${RELEASE_REMINDER_VAULT_NAME}" },
     "branchReminderVaultName": { "value": "${BRANCH_REMINDER_VAULT_NAME}" }

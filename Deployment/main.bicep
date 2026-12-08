@@ -50,8 +50,12 @@ param releaseDomainName string = ''
 @description('Branch custom subdomain for maintainer setup.')
 param branchDomainName string = ''
 
-@description('Enable hourly email reminder dispatch for a consumer environment.')
+@description('Enable email reminder dispatch for a consumer environment.')
 param emailReminders string = 'false'
+
+@description('UTC reminder job interval in hours.')
+@allowed(['1', '3', '6', '12'])
+param reminderCadenceHours string = '1'
 
 @description('Existing Key Vault used to retain the SMTP encryption key.')
 param reminderVaultName string = ''
@@ -89,6 +93,7 @@ module application './resources.bicep' = {
     releaseDomainName: releaseDomainName
     branchDomainName: branchDomainName
     emailReminders: setupPurpose == 'maintainer' || emailReminders == 'true'
+    reminderCadenceHours: reminderCadenceHours
     reminderVaultName: reminderVaultName
     releaseReminderVaultName: releaseReminderVaultName
     branchReminderVaultName: branchReminderVaultName

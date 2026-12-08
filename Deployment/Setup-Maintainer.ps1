@@ -28,6 +28,9 @@ if ($E2eOnly) {
     return
 }
 $changed = -not $exists -or -not $target['purpose']
+$cadence = Read-ReminderCadence $target['reminderCadenceHours']
+if ([string]$target['reminderCadenceHours'] -cne $cadence) { $changed = $true }
+$target['reminderCadenceHours'] = $cadence
 $target['purpose'] = 'maintainer'
 $account = $null
 if (-not $target['tenantId'] -or -not $target['subscriptionId'] -or -not $target['allowedUserObjectId']) {
