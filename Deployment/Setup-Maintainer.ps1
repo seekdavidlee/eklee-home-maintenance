@@ -60,12 +60,11 @@ foreach ($field in @(
     @{ name = 'prefix'; label = 'Dedicated resource prefix' },
     @{ name = 'resourceGroupName'; label = 'Dedicated resource group name' },
     @{ name = 'appRegistrationName'; label = 'Dedicated app registration name' },
-    @{ name = 'allowedUserObjectId'; label = 'Allowed user object ID in this tenant' },
-    @{ name = 'containerImage'; label = 'Public GHCR image pinned by SHA-256 digest' }
+    @{ name = 'allowedUserObjectId'; label = 'Allowed user object ID in this tenant' }
 )) {
     if ([string]::IsNullOrWhiteSpace([string]$target[$field.name])) {
         $matches = @($consumers | Where-Object { $_['tenantId'] -eq $target['tenantId'] -and $_['subscriptionId'] -eq $target['subscriptionId'] })
-        if ($matches.Count -eq 1 -and $field.name -in @('location', 'allowedUserObjectId', 'containerImage')) {
+        if ($matches.Count -eq 1 -and $field.name -in @('location', 'allowedUserObjectId')) {
             $field['default'] = $matches[0][$field.name]
         }
         if ($field.name -eq 'resourceGroupName' -and $target['prefix']) { $field['default'] = "$($target['prefix'])-rg" }
@@ -106,7 +105,6 @@ $domains = @('customDevDomainName', 'customReleaseDomainName', 'customBranchDoma
 if (@($domains | Select-Object -Unique).Count -ne 3) { throw 'Maintainer custom subdomains must be distinct.' }
 if ($target['customDomainName'] -cne $domains[0]) { $changed = $true }
 $target['customDomainName'] = $domains[0]
-Assert-SetupTarget -Target $target -Purpose maintainer
 foreach ($consumer in $consumers) {
     if ($consumer['environmentName'] -eq $target['environmentName'] -or
         ($consumer['subscriptionId'] -eq $target['subscriptionId'] -and $consumer['resourceGroupName'] -eq $target['resourceGroupName']) -or
@@ -115,6 +113,15 @@ foreach ($consumer in $consumers) {
         throw 'Maintainer setup must use a separate environment, resource group, prefix, and app registration from consumer targets.'
     }
 }
+if (-not $WhatIfPreference) {
+    . "$PSScriptRoot/resolve-container-image.ps1"
+    $resolvedImage = Resolve-LatestStableContainerImage -Path $repositoryPath
+    $imageChanged = $target['containerImage'] -cne $resolvedImage.Image
+    Write-Host "Latest stable release: $($resolvedImage.Version). Image digest changed: $imageChanged."
+    if ($imageChanged) { $changed = $true }
+    $target['containerImage'] = $resolvedImage.Image
+}
+Assert-SetupTarget -Target $target -Purpose maintainer -AllowMissingImage:$WhatIfPreference
 if ($changed -and $PSCmdlet.ShouldProcess($ProfilePath, 'Save maintainer profile')) {
     $parent = Split-Path -Parent $ProfilePath
     if ($parent) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }

@@ -69,8 +69,8 @@ docker buildx imagetools inspect ghcr.io/<owner>/eklee-home-maintenance:<version
 Make the package public. Consumer setup lists the five recent stable GitHub
 releases or accepts a manual image tag, then resolves the GHCR manifest digest.
 The package path comes from the checkout's GitHub `origin`; no Key Vault image
-or arbitrary registry is used. Maintainer profiles still specify a published
-digest. Building requires Node 24 and .NET 10 inside the
+or arbitrary registry is used. Maintainer setup resolves the latest stable
+release automatically. Building requires Node 24 and .NET 10 inside the
 build stages; the frontend uses the repository's lockfile and npm registry.
 The image serves the SPA and proxies `/api` to the API. Browser configuration is
 generated as JSON from public container environment variables at startup and
@@ -342,15 +342,25 @@ No registration client secret is needed. Setup does not register localhost redir
 Maintainer setup prompts for missing profile values and saves one target object
 in `$HOME/.eklee-home-maintenance/setup-dev.json`. Tenant and subscription
 prompts default to the active Azure CLI account when available. If exactly one
-consumer target matches that tenant and subscription, its location, allowed user,
-and image are offered as defaults. Otherwise, setup can use the signed-in user's
+consumer target matches that tenant and subscription, its location and allowed
+user are offered as defaults. Otherwise, setup can use the signed-in user's
 object ID for the selected tenant. Resource group and registration names default
-to the entered prefix. Specify a published GHCR image digest and use distinct
-environment, prefix, resource group, and registration values. Setup rejects values
+to the entered prefix. Use distinct environment, prefix, resource group, and
+registration values. Setup rejects values
 that conflict with a saved consumer target. Never target consumer or production data. An existing
 profile must be a single target object with `purpose` set to `maintainer`, not
-the consumer catalog. `-WhatIf` prompts and validates without saving the profile
-or deploying resources.
+the consumer catalog.
+
+Each normal run uses GitHub's latest-release endpoint for the checkout's origin.
+GitHub selects the most recent published, non-draft, non-prerelease release by
+its release commit's creation time, not the highest version number. Its tag must
+be bare `MAJOR.MINOR.PATCH`, and its matching GHCR package must be public. Setup
+resolves the tag to a SHA-256 digest, reports the version and whether the digest
+changed, and saves a changed digest in the profile before deployment. Lookup or
+digest errors stop setup; check the release, package visibility, connectivity,
+and GitHub API rate limits before retrying. No saved digest is used as a fallback.
+`-WhatIf` prompts and validates without looking up an image, saving the profile,
+or deploying resources. `-E2eOnly` does not look up an image.
 
 Enter three distinct custom subdomains for `main`/dev, `release/*`, and all other
 branches. They are saved as `customDevDomainName`, `customReleaseDomainName`,
