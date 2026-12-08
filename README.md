@@ -143,10 +143,10 @@ covers publishing the first image, dry runs, custom domains, and recovery.
 ## Maintainer Deployment
 
 Use [Setup-Maintainer.ps1](Deployment/Setup-Maintainer.ps1) with a dedicated
-non-production profile and a published image digest. It provisions the dev app
-and configures GitHub OIDC for image deployment. Do not point maintainer CI at
-consumer data. Configure branch restrictions and required reviewers in the
-GitHub `dev` environment before using it.
+non-production profile. It resolves the latest stable release to a published
+image digest, provisions the dev app, and configures GitHub OIDC for image
+deployment. Do not point maintainer CI at consumer data. Configure branch
+restrictions and required reviewers in the GitHub `dev` environment before using it.
 
 See [maintainer setup and releases](docs/deployment.md#maintainer-profile) for
 the profile, GitHub variables, release promotion, and health-check behavior.

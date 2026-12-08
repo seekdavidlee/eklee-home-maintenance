@@ -80,6 +80,28 @@ function Get-ContainerImageDigest {
     return [string]$digests[0]
 }
 
+function Resolve-LatestStableContainerImage {
+    param([string]$Path)
+    $origin = & git -C $Path remote get-url origin 2>$null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not read the Git origin remote.' }
+    $repository = ConvertFrom-GitHubOrigin ($origin -join "`n")
+    $headers = @{ Accept = 'application/vnd.github+json'; 'User-Agent' = 'eklee-home-maintenance-setup'; 'X-GitHub-Api-Version' = '2022-11-28' }
+    try { $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$repository/releases/latest" -Headers $headers }
+    catch {
+        try {
+            $releaseJson = & gh api "repos/$repository/releases/latest" 2>$null
+            if ($LASTEXITCODE -ne 0 -or -not $releaseJson) { throw 'GitHub CLI release request failed.' }
+            $release = ($releaseJson -join "`n") | ConvertFrom-Json
+        } catch { throw 'Could not retrieve the latest stable GitHub Release. Check that a release exists, connectivity, API rate limits, and GitHub CLI authentication and repository access.' }
+    }
+    if ($null -eq $release -or @('draft', 'prerelease', 'tag_name' | Where-Object { $_ -notin $release.PSObject.Properties.Name }).Count -gt 0 -or
+        $release.draft -ne $false -or $release.prerelease -ne $false -or $release.tag_name -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') {
+        throw 'The latest stable GitHub Release must have a bare MAJOR.MINOR.PATCH tag and must not be a draft or prerelease. Publish a valid stable release and retry.'
+    }
+    $digest = Get-ContainerImageDigest -Repository $repository -Tag $release.tag_name
+    return @{ Version = [string]$release.tag_name; Image = "ghcr.io/$repository@$digest" }
+}
+
 function Resolve-ContainerImage {
     param([string]$Path, [string]$ExplicitVersion)
     $origin = & git -C $Path remote get-url origin 2>$null
