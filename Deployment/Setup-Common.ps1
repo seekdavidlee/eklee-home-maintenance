@@ -1,5 +1,32 @@
 Set-StrictMode -Version Latest
 
+function Get-ReminderCadence {
+    param([AllowNull()][object]$Value)
+    if ($null -eq $Value -or [string]$Value -eq '') { return '1' }
+    $cadence = [string]$Value
+    if ($cadence -cnotin @('1', '3', '6', '12')) { throw 'Reminder cadence must be 1, 3, 6, or 12 hours.' }
+    return $cadence
+}
+
+function Read-ReminderCadence {
+    param([AllowNull()][object]$Value)
+    $default = Get-ReminderCadence $Value
+    Write-Host 'Reminder job cadence: 1, 3, 6, or 12 hours (UTC).'
+    while ($true) {
+        $selection = (Read-Host "Hours [$default]").Trim()
+        if (-not $selection) { return $default }
+        if ($selection -cin @('1', '3', '6', '12')) { return $selection }
+        Write-Warning 'Choose 1, 3, 6, or 12 hours.'
+    }
+}
+
+function Get-ReminderCron {
+    param([AllowNull()][object]$Value)
+    $cadence = Get-ReminderCadence $Value
+    if ($cadence -eq '1') { return '0 * * * *' }
+    return "0 */$cadence * * *"
+}
+
 function Invoke-SetupCommand {
     param([string]$Command, [string[]]$Arguments, [switch]$StreamOutput)
     if ($StreamOutput) { & $Command @Arguments }
@@ -249,6 +276,7 @@ function Set-AzdEnvironment {
             CUSTOM_DOMAIN_NAME = ConvertTo-SetupCustomDomain $Target['customDomainName']
             CUSTOM_RELEASE_DOMAIN_NAME = ConvertTo-SetupCustomDomain $Target['customReleaseDomainName']
             CUSTOM_BRANCH_DOMAIN_NAME = ConvertTo-SetupCustomDomain $Target['customBranchDomainName']
+            REMINDER_CADENCE_HOURS = Get-ReminderCadence $Target['reminderCadenceHours']
         }
         if ($Target['containerImage']) { $values['CONTAINER_IMAGE'] = $Target.containerImage }
         foreach ($entry in $values.GetEnumerator()) { $null = Invoke-SetupCommand azd @('env', 'set', $entry.Key, $entry.Value) }

@@ -10,6 +10,120 @@ public sealed class EmailReminderJobTests
 {
     private static readonly DateTimeOffset Start = new(2026, 12, 5, 14, 0, 0, TimeSpan.Zero);
 
+    [Fact]
+    public async Task ReminderFirstEncounteredSixHoursAfterSendTimeIsDeliveredOnce()
+    {
+        using var fixture = new SqliteFixture();
+        var settings = CreateSettings(fixture);
+        await ConfigureReminderAsync(fixture, settings);
+        var mailer = new RecordingMailer();
+        var job = new EmailReminderJob(fixture.Database, settings, mailer, NullLogger<EmailReminderJob>.Instance);
+
+        await job.RunAsync(Start.AddHours(6), CancellationToken.None);
+        await job.RunAsync(Start.AddHours(6), CancellationToken.None);
+
+        Assert.Equal(1, mailer.Attempts);
+    }
+
+    [Theory]
+    [InlineData(1, 0)]
+    [InlineData(3, 1)]
+    [InlineData(6, 4)]
+    [InlineData(12, 10)]
+    public async Task ReminderIsDeliveredAtNextAlignedSchedule(int cadence, int delay)
+    {
+        using var fixture = new SqliteFixture();
+        var settings = CreateSettings(fixture);
+        await ConfigureReminderAsync(fixture, settings);
+        var mailer = new RecordingMailer();
+        var job = new EmailReminderJob(fixture.Database, settings, mailer, NullLogger<EmailReminderJob>.Instance);
+
+        await job.RunAsync(Start.AddHours(-1), CancellationToken.None);
+        Assert.Equal(0, mailer.Attempts);
+        var scheduled = Start.AddHours(delay);
+        Assert.Equal(0, scheduled.Hour % cadence);
+        await job.RunAsync(scheduled, CancellationToken.None);
+        await job.RunAsync(scheduled.AddHours(cadence), CancellationToken.None);
+        Assert.Equal(1, mailer.Attempts);
+    }
+
+    [Theory]
+    [InlineData(11, 1)]
+    [InlineData(12, 0)]
+    public async Task InitialAttemptHasBoundedCatchUpWindow(int delay, int expectedAttempts)
+    {
+        using var fixture = new SqliteFixture();
+        var settings = CreateSettings(fixture);
+        await ConfigureReminderAsync(fixture, settings);
+        var mailer = new RecordingMailer();
+        var job = new EmailReminderJob(fixture.Database, settings, mailer, NullLogger<EmailReminderJob>.Instance);
+
+        await job.RunAsync(Start.AddHours(delay), CancellationToken.None);
+
+        Assert.Equal(expectedAttempts, mailer.Attempts);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    [InlineData(6)]
+    [InlineData(12)]
+    public async Task TransientFailuresHaveAtMostThreeAttemptsAcrossCadences(int cadence)
+    {
+        using var fixture = new SqliteFixture();
+        var settings = CreateSettings(fixture);
+        await ConfigureReminderAsync(fixture, settings);
+        var mailer = new RecordingMailer { Error = new SmtpException(SmtpStatusCode.MailboxBusy, "temporary") };
+        var job = new EmailReminderJob(fixture.Database, settings, mailer, NullLogger<EmailReminderJob>.Instance);
+
+        await job.RunAsync(Start, CancellationToken.None);
+        await job.RunAsync(Start, CancellationToken.None);
+        await job.RunAsync(Start.AddHours(cadence), CancellationToken.None);
+        await job.RunAsync(Start.AddHours(cadence * 2), CancellationToken.None);
+        await job.RunAsync(Start.AddHours(cadence * 3), CancellationToken.None);
+
+        Assert.Equal(3, mailer.Attempts);
+    }
+
+    [Fact]
+    public async Task RetryExpiresThirtySixHoursAfterSendTime()
+    {
+        using var fixture = new SqliteFixture();
+        var settings = CreateSettings(fixture);
+        await ConfigureReminderAsync(fixture, settings);
+        var mailer = new RecordingMailer { Error = new SmtpException(SmtpStatusCode.MailboxBusy, "temporary") };
+        var job = new EmailReminderJob(fixture.Database, settings, mailer, NullLogger<EmailReminderJob>.Instance);
+
+        await job.RunAsync(Start.AddHours(11), CancellationToken.None);
+        await job.RunAsync(Start.AddHours(35), CancellationToken.None);
+        await job.RunAsync(Start.AddHours(36), CancellationToken.None);
+
+        Assert.Equal(2, mailer.Attempts);
+    }
+
+    [Fact]
+    public async Task ConcurrentTriggersDoNotDuplicateLateDelivery()
+    {
+        using var fixture = new SqliteFixture();
+        var settings = CreateSettings(fixture);
+        await ConfigureReminderAsync(fixture, settings);
+        var mailer = new RecordingMailer { Pause = true };
+        var job = new EmailReminderJob(fixture.Database, settings, mailer, NullLogger<EmailReminderJob>.Instance);
+
+        var first = job.RunAsync(Start.AddHours(6), CancellationToken.None);
+        try
+        {
+            await mailer.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal("Skipped", (await job.RunAsync(Start.AddHours(6), CancellationToken.None)).Status);
+            Assert.Equal(1, mailer.Attempts);
+        }
+        finally
+        {
+            mailer.Release.TrySetResult();
+        }
+        Assert.Equal("Succeeded", (await first).Status);
+    }
+
     [Theory]
     [InlineData("single", "Failed", 1)]
     [InlineData("multiple", "Failed", 1)]
