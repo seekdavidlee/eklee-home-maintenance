@@ -379,3 +379,221 @@ foreach ($updateScenario in @('enabled', 'disabled', 'wrong-host', 'job-failure'
     }
 }
 Write-Output 'Consumer scheduler image update checks passed.'
+
+$cadences = @{
+    '1' = '0 * * * *'; '3' = '0 */3 * * *'; '6' = '0 */6 * * *'; '12' = '0 */12 * * *'
+}
+foreach ($cadence in $cadences.Keys) {
+    if ((Get-ReminderCron $cadence) -cne $cadences[$cadence]) { throw "Incorrect cron for $cadence hours." }
+}
+if ((Get-ReminderCadence $null) -cne '1' -or (Get-ReminderCron '') -cne $cadences['1']) { throw 'Older profiles must default to hourly.' }
+foreach ($invalid in @('0', '2', '4', '24', '01', '-1', '1.0')) {
+    $rejected = $false
+    try { $null = Get-ReminderCadence $invalid } catch { $rejected = $true }
+    if (-not $rejected) { throw "Unsupported cadence $invalid was accepted." }
+}
+$script:answers = [System.Collections.Generic.Queue[string]]::new()
+$script:prompts = [System.Collections.Generic.List[string]]::new()
+function Read-Host {
+    param([string]$Prompt)
+    $script:prompts.Add($Prompt)
+    if ($script:answers.Count -eq 0) { throw "Unexpected prompt: $Prompt" }
+    return $script:answers.Dequeue()
+}
+$script:answers.Enqueue('2')
+$script:answers.Enqueue('6')
+if ((Read-ReminderCadence $null) -cne '6' -or $script:prompts.Count -ne 2 -or $script:prompts[0] -cne 'Hours [1]') {
+    throw 'Cadence prompt did not reject invalid input or default older profiles to hourly.'
+}
+$script:prompts.Clear()
+$script:answers.Enqueue('')
+if ((Read-ReminderCadence '12') -cne '12' -or $script:prompts[0] -cne 'Hours [12]') { throw 'Saved cadence was not the default.' }
+Write-Output 'Reminder cadence selection and validation checks passed.'
+
+$script:environmentWrites = @{}
+function Invoke-SetupCommand {
+    param([string]$Command, [string[]]$Arguments)
+    if ($Command -eq 'azd' -and ($Arguments[0..1] -join ' ') -eq 'env list') { return '[]' }
+    if ($Command -eq 'azd' -and ($Arguments[0..1] -join ' ') -eq 'env new') { return }
+    if ($Command -eq 'azd' -and ($Arguments[0..1] -join ' ') -eq 'env set') { $script:environmentWrites[$Arguments[2]] = $Arguments[3]; return }
+    throw "Unexpected azd command: $Command $Arguments"
+}
+$testTarget = @{
+    tenantId = 'tenant'; subscriptionId = 'subscription'; environmentName = 'test'; location = 'eastus'
+    prefix = 'test'; resourceGroupName = 'test-rg'; appRegistrationName = 'test-app'
+    allowedUserObjectId = 'user'; purpose = 'maintainer'
+}
+foreach ($cadence in @($null, '1', '3', '6', '12')) {
+    $testTarget['reminderCadenceHours'] = $cadence
+    Set-AzdEnvironment -Target $testTarget -RepositoryPath "$PSScriptRoot/../.."
+    if ($script:environmentWrites['REMINDER_CADENCE_HOURS'] -cne (Get-ReminderCadence $cadence)) { throw 'Cadence did not reach azd.' }
+}
+Write-Output 'Reminder cadence azd propagation checks passed.'
+
+foreach ($name in @('Get-TargetCatalog', 'Save-TargetCatalog', 'Invoke-ConsumerSetup')) {
+    $definition = $setupAst.Find({ param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
+    }, $true)
+    $source = $definition.Extent.Text.Replace('. "$RepositoryPath/Deployment/resolve-container-image.ps1"', '')
+    . ([scriptblock]::Create($source))
+}
+function Get-Command { param($Name, $ErrorAction) return $Name }
+function Read-SetupMode { return $script:setupMode }
+function Select-Target { param($Targets) return $Targets[$script:selectedTarget] }
+function Complete-ConsumerTarget { param($Target) return $Target }
+function Assert-SetupTarget { }
+function Resolve-TargetResourceGroupName { param($Target, $RepositoryPath) return $Target }
+function Connect-ToTarget { }
+function Set-AzdEnvironment { param($Target, $RepositoryPath) $script:deployedCadence = Get-ReminderCadence $Target['reminderCadenceHours'] }
+function Confirm-TargetDeployment { return $false }
+function Invoke-VersionOnlyUpdate { $script:versionOnlyCalled = $true }
+function Resolve-LatestStableContainerImage { return @{ Version = '1.0.0'; Image = 'image' } }
+function Invoke-SetupDeployment { param($Target, $RepositoryPath) $script:deployedCadence = $Target['reminderCadenceHours'] }
+function Set-MaintainerIdentity { }
+function Set-MaintainerE2eIdentity { $script:e2eCalled = $true }
+
+$script:testDirectory = Join-Path ([IO.Path]::GetTempPath()) "reminder-cadence-$([guid]::NewGuid().ToString('N'))"
+New-Item -ItemType Directory -Path $script:testDirectory | Out-Null
+try {
+    $consumerPath = Join-Path $script:testDirectory 'consumer.json'
+    $consumer = @{
+        displayName = 'Home'; purpose = 'consumer'; tenantId = 'tenant'; subscriptionId = 'subscription'
+        environmentName = 'home'; prefix = 'home'; resourceGroupName = 'home-rg'
+    }
+    $otherConsumer = @{
+        displayName = 'Other'; purpose = 'consumer'; tenantId = 'tenant'; subscriptionId = 'subscription'
+        environmentName = 'other'; prefix = 'other'; resourceGroupName = 'other-rg'; reminderCadenceHours = '12'
+    }
+    Save-TargetCatalog -Path $consumerPath -Targets @($consumer, $otherConsumer)
+    $script:selectedTarget = 0
+    $script:setupMode = 'Full'
+    $script:prompts.Clear()
+    $script:answers.Enqueue('6')
+    Invoke-ConsumerSetup -Path $consumerPath -RepositoryPath "$PSScriptRoot/../.." -EnableEmailReminders
+    if (@(Get-TargetCatalog $consumerPath)[0]['reminderCadenceHours'] -cne '6' -or $script:deployedCadence -cne '6' -or $script:prompts[0] -cne 'Hours [1]') {
+        throw 'Consumer full setup did not persist and propagate cadence from a legacy profile.'
+    }
+    $script:prompts.Clear()
+    $script:answers.Enqueue('')
+    Invoke-ConsumerSetup -Path $consumerPath -RepositoryPath "$PSScriptRoot/../.." -EnableEmailReminders
+    if ($script:prompts[0] -cne 'Hours [6]' -or @(Get-TargetCatalog $consumerPath)[0]['reminderCadenceHours'] -cne '6') {
+        throw 'Consumer full setup did not retain the saved default.'
+    }
+    $script:prompts.Clear()
+    $script:selectedTarget = 1
+    $script:answers.Enqueue('3')
+    Invoke-ConsumerSetup -Path $consumerPath -RepositoryPath "$PSScriptRoot/../.." -EnableEmailReminders
+    $savedConsumers = @(Get-TargetCatalog $consumerPath)
+    if ($script:prompts[0] -cne 'Hours [12]' -or $savedConsumers[0]['reminderCadenceHours'] -cne '6' -or
+        $savedConsumers[1]['reminderCadenceHours'] -cne '3' -or $script:deployedCadence -cne '3') {
+        throw 'Consumer cadence changes must affect only the selected target.'
+    }
+    $script:selectedTarget = 0
+    $script:prompts.Clear()
+    Invoke-ConsumerSetup -Path $consumerPath -RepositoryPath "$PSScriptRoot/../.."
+    if ($script:prompts.Count -ne 0 -or @(Get-TargetCatalog $consumerPath)[0]['reminderCadenceHours'] -cne '6') {
+        throw 'Disabled consumer reminders must not prompt for or change cadence.'
+    }
+    $script:setupMode = 'VersionOnly'
+    $script:versionOnlyCalled = $false
+    Invoke-ConsumerSetup -Path $consumerPath -RepositoryPath "$PSScriptRoot/../.."
+    if (-not $script:versionOnlyCalled -or $script:prompts.Count -ne 0 -or @(Get-TargetCatalog $consumerPath)[0]['reminderCadenceHours'] -cne '6') {
+        throw 'Version-only setup must not prompt for or change cadence.'
+    }
+
+    $maintainerPath = Join-Path $script:testDirectory 'maintainer.json'
+    @{
+        purpose = 'maintainer'; tenantId = 'tenant'; subscriptionId = 'subscription'; environmentName = 'dev'
+        location = 'eastus'; prefix = 'dev'; resourceGroupName = 'dev-rg'; appRegistrationName = 'dev-app'
+        allowedUserObjectId = 'user'; customDevDomainName = 'dev.example.com'; customDomainName = 'dev.example.com'
+        customReleaseDomainName = 'release.example.com'; customBranchDomainName = 'branch.example.com'; containerImage = 'image'
+    } | ConvertTo-Json | Set-Content -LiteralPath $maintainerPath
+    $maintainerSource = Get-Content -Raw "$PSScriptRoot/../../Deployment/Setup-Maintainer.ps1"
+    $maintainerSource = $maintainerSource.Replace('. "$PSScriptRoot/Setup-Common.ps1"', '')
+    $maintainerSource = $maintainerSource.Replace('. "$PSScriptRoot/resolve-container-image.ps1"', '')
+    $maintainerSource = $maintainerSource.Replace('$repositoryPath = Split-Path -Parent $PSScriptRoot', '$repositoryPath = (Get-Location).Path')
+    $maintainerSource = $maintainerSource.Replace('$consumerPath = Join-Path $HOME ''.eklee-home-maintenance/setup.json''', '$consumerPath = Join-Path $script:testDirectory ''missing-consumers.json''')
+    $maintainer = [scriptblock]::Create($maintainerSource)
+    $script:prompts.Clear()
+    $script:answers.Enqueue('12')
+    & $maintainer -ProfilePath $maintainerPath -GitHubRepository 'example/test' -Confirm:$false
+    $profile = Get-Content -Raw $maintainerPath | ConvertFrom-Json -AsHashtable
+    if ($profile['reminderCadenceHours'] -cne '12' -or $script:deployedCadence -cne '12' -or $script:prompts[0] -cne 'Hours [1]') {
+        throw 'Maintainer full setup did not persist and propagate cadence from a legacy profile.'
+    }
+    $script:prompts.Clear()
+    $script:answers.Enqueue('3')
+    & $maintainer -ProfilePath $maintainerPath -GitHubRepository 'example/test' -Confirm:$false
+    $profile = Get-Content -Raw $maintainerPath | ConvertFrom-Json -AsHashtable
+    if ($profile['reminderCadenceHours'] -cne '3' -or $script:prompts[0] -cne 'Hours [12]' -or $script:deployedCadence -cne '3') {
+        throw 'Maintainer full setup did not offer and update the saved default.'
+    }
+    $script:prompts.Clear()
+    $script:e2eCalled = $false
+    & $maintainer -ProfilePath $maintainerPath -GitHubRepository 'example/test' -E2eOnly -Confirm:$false
+    $profile = Get-Content -Raw $maintainerPath | ConvertFrom-Json -AsHashtable
+    if (-not $script:e2eCalled -or $script:prompts.Count -ne 0 -or $profile['reminderCadenceHours'] -cne '3') {
+        throw 'E2E-only setup must not prompt for or change cadence.'
+    }
+} finally {
+    Remove-Item -LiteralPath $script:testDirectory -Recurse -Force
+}
+Write-Output 'Consumer and maintainer cadence profile flow checks passed.'
+
+function Get-SetupEnvironment {
+    $result = @{
+        SETUP_PURPOSE = $script:purpose; ENABLE_EMAIL_REMINDERS = 'true'; AZURE_SUBSCRIPTION_ID = 'test-sub'
+        AZURE_TENANT_ID = 'test-tenant'; RESOURCE_GROUP = 'test-rg'; REMINDER_CADENCE_HOURS = $script:configuredCadence
+    }
+    foreach ($slot in @('', 'RELEASE_', 'BRANCH_')) {
+        $number = switch ($slot) { '' { 1 } 'RELEASE_' { 2 } 'BRANCH_' { 3 } }
+        $result["${slot}CONTAINER_APP_NAME"] = "app$number"
+        $result["${slot}REMINDER_JOB_NAME"] = "job$number"
+        $result["${slot}REMINDER_SCHEDULER_OBJECT_ID"] = "11111111-1111-1111-1111-11111111111$number"
+    }
+    return $result
+}
+function Invoke-AzureJson {
+    param([string[]]$Arguments)
+    switch (($Arguments | Select-Object -First 2) -join ' ') {
+        'account show' { return @{ id = 'test-sub'; tenantId = 'test-tenant' } }
+        'containerapp job' {
+            foreach ($number in 1..3) {
+                $cron = if ($script:wrongCron -and $number -eq 3) { 'invalid' } else { Get-ReminderCron $script:configuredCadence }
+                @{ name = "job$number"; properties = @{
+                    configuration = @{ triggerType = 'Schedule'; scheduleTriggerConfig = @{ cronExpression = $cron } }
+                    template = @{ containers = @(@{ name = 'scheduler'; image = 'current-image'; env = @(@{
+                        name = 'SCHEDULER_API_HOST'; value = 'test.azurecontainerapps.io'
+                    }) }) }
+                } }
+            }
+        }
+        'containerapp show' {
+            $number = ($Arguments[[array]::IndexOf($Arguments, '--name') + 1] -replace '^app', '')
+            return @{ properties = @{
+                template = @{ containers = @(@{ name = 'home-maintenance'; image = 'current-image'; env = @(
+                    @{ name = 'EmailReminders__Enabled'; value = 'true' }
+                    @{ name = 'EmailReminders__EncryptionKey'; secretRef = 'reminder-encryption-key' }
+                    @{ name = 'EmailReminders__SchedulerObjectId'; value = "11111111-1111-1111-1111-11111111111$number" }
+                ) }) }
+                configuration = @{ ingress = @{ fqdn = 'test.azurecontainerapps.io' } }
+            } }
+        }
+        default { throw "Unexpected query: $Arguments" }
+    }
+}
+foreach ($purpose in @('consumer', 'maintainer')) {
+    foreach ($configuredCadence in @($null, '1', '3', '6', '12')) {
+        $script:wrongCron = $false
+        $result = @(& ([scriptblock]::Create($smokeCheck)))
+        $expectedCount = if ($purpose -eq 'consumer') { 1 } else { 3 }
+        if ($result.Count -ne $expectedCount) { throw 'Deployment verification did not check every expected job.' }
+    }
+}
+$script:purpose = 'maintainer'
+$script:configuredCadence = '6'
+$script:wrongCron = $true
+$rejected = $false
+try { $null = & ([scriptblock]::Create($smokeCheck)) } catch { $rejected = $_.Exception.Message -like '*scheduler cadence*' }
+if (-not $rejected) { throw 'Deployment verification must reject a mismatched branch scheduler.' }
+Write-Output 'Consumer and maintainer scheduler cadence verification checks passed.'

@@ -11,6 +11,8 @@ if ($environment['SETUP_PURPOSE'] -notin @('consumer', 'maintainer') -or $accoun
 $group = $environment['RESOURCE_GROUP']
 $maintainer = $environment['SETUP_PURPOSE'] -eq 'maintainer'
 $enabled = $maintainer -or $environment['ENABLE_EMAIL_REMINDERS'] -ceq 'true'
+$cadence = Get-ReminderCadence $environment['REMINDER_CADENCE_HOURS']
+$expectedCron = Get-ReminderCron $cadence
 if (-not $enabled -and $RequireSchedulerSuccess) { throw 'Scheduler execution is not expected while reminders are disabled.' }
 $slots = @('')
 if ($maintainer) { $slots += @('RELEASE_', 'BRANCH_') }
@@ -50,16 +52,16 @@ foreach ($slot in $slots) {
     $jobHost = @($job[0].properties.template.containers.env | Where-Object { $_.name -ceq 'SCHEDULER_API_HOST' })
     if ($jobHost.Count -ne 1 -or $jobHost[0].value -cne $fqdn -or
         $job[0].properties.configuration.triggerType -cne 'Schedule' -or
-        $job[0].properties.configuration.scheduleTriggerConfig.cronExpression -cne '0 * * * *' -or
+        $job[0].properties.configuration.scheduleTriggerConfig.cronExpression -cne $expectedCron -or
         $settings['EmailReminders__Enabled'].value -cne 'true' -or
         $settings['EmailReminders__EncryptionKey'].secretRef -cne 'reminder-encryption-key' -or
         $settings['EmailReminders__SchedulerObjectId'].value -ne $schedulerId.ToString()) {
-        throw "The deployed reminder settings or hourly scheduler do not match $appName."
+        throw "The deployed reminder settings or scheduler cadence do not match $appName."
     }
     if ($RequireSchedulerSuccess) {
         $runs = @(Invoke-AzureJson @('containerapp', 'job', 'execution', 'list', '--name', $jobName, '--resource-group', $group))
         $latest = $runs | Sort-Object { $_.properties.startTime } -Descending | Select-Object -First 1
         if ($latest.properties.status -cne 'Succeeded') { throw "The latest scheduler execution did not succeed for $appName." }
     }
-    Write-Output "${appName}: ready with email reminders enabled and an hourly scheduler."
+    Write-Output "${appName}: ready with email reminders enabled and a $cadence-hour scheduler ($expectedCron UTC)."
 }

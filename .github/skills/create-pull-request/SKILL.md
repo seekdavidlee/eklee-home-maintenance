@@ -72,6 +72,29 @@ wrong reference blocks publication, including `-WhatIf`. Report the offending
 SHA and request separate approval before rewriting any existing history; do not
 automatically amend, rebase, or force-push. Resolve remains routing-only.
 
+## Release Issue Closure
+
+For a `release/*` PR targeting `main`, verify that `main` is the repository's
+default branch. GitHub honors PR closing keywords only for the default branch.
+If `main` is not the default branch, stop and report that merging this PR
+will not automatically close the issues.
+
+1. Inspect the published source-only commits in
+  `origin/main..origin/<release-branch>`. Use exact `Refs #<issue-number>`
+  markers and the corresponding merged issue PRs to identify the issues whose
+  work ships in this release. Verify each number in the repository as an issue,
+  not a PR. Do not infer closure from milestone membership or incidental
+  mentions. Resolve ambiguous associations before requesting approval.
+2. Add an `Issues Closed On Merge` section to the approved PR body with one
+  `Closes #<issue-number>` per distinct verified issue, outside code blocks and
+  comments. Use `None` when no issues ship. Keep issue PRs targeting `release/*`
+  non-closing (`Refs #<issue-number>`).
+3. Check that Preview's body contains exactly the verified closing references
+  before requesting PR-write approval. After Create or Reuse, check the live
+  PR body. If an existing PR is missing the references or has extra ones,
+  obtain approval to update its body before reusing it. Do not close issues
+  directly; GitHub closes linked open issues when the release PR merges.
+
 ## Release Version Gate
 
 For `release/MAJOR.MINOR.PATCH` targeting `main`, Preview and Create,

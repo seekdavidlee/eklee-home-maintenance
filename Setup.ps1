@@ -10,7 +10,7 @@
 .PARAMETER ProfilePath
     Consumer target catalog stored under the current user's home directory.
 .PARAMETER EnableEmailReminders
-    Provision hourly reminder dispatch without requesting SMTP credentials.
+    Provision scheduled reminder dispatch without requesting SMTP credentials.
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
@@ -315,6 +315,7 @@ function Invoke-ConsumerSetup {
         Assert-SetupTarget -Target $target -Purpose consumer -AllowMissingImage
         $target = Resolve-TargetResourceGroupName -Target $target -RepositoryPath $RepositoryPath
         Assert-SetupTarget -Target $target -Purpose consumer -AllowMissingImage
+        if ($EnableEmailReminders) { $target['reminderCadenceHours'] = Read-ReminderCadence $target['reminderCadenceHours'] }
         if (@($targets | Where-Object { $_.tenantId -eq $target.tenantId -and $_.subscriptionId -eq $target.subscriptionId -and $_.environmentName -eq $target.environmentName }).Count -eq 0) { $targets += $target }
         if ($WhatIfPreference) {
             $null = $PSCmdlet.ShouldProcess($target.environmentName, 'Prepare azd, select a release, confirm, and run azd up')

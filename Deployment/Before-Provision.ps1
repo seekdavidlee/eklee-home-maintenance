@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 $environment = Get-SetupEnvironment
 $maintainer = $environment['SETUP_PURPOSE'] -eq 'maintainer'
 $remindersEnabled = $maintainer -or $environment['ENABLE_EMAIL_REMINDERS'] -ceq 'true'
+$cadence = Get-ReminderCadence $environment['REMINDER_CADENCE_HOURS']
 $target = @{
     purpose = $environment.SETUP_PURPOSE
     tenantId = $environment.AZURE_TENANT_ID
@@ -65,6 +66,7 @@ if ($remindersEnabled) {
     }
 }
 $null = Invoke-SetupCommand azd @('env', 'set', 'ENABLE_EMAIL_REMINDERS', $(if ($remindersEnabled) { 'true' } else { 'false' }))
+$null = Invoke-SetupCommand azd @('env', 'set', 'REMINDER_CADENCE_HOURS', $cadence)
 $null = Invoke-SetupCommand azd @('env', 'set', 'REMINDER_VAULT_NAME', $vaultName)
 $null = Invoke-SetupCommand azd @('env', 'set', 'RELEASE_REMINDER_VAULT_NAME', $releaseVaultName)
 $null = Invoke-SetupCommand azd @('env', 'set', 'BRANCH_REMINDER_VAULT_NAME', $branchVaultName)

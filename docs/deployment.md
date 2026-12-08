@@ -69,8 +69,8 @@ docker buildx imagetools inspect ghcr.io/<owner>/eklee-home-maintenance:<version
 Make the package public. Consumer setup lists the five recent stable GitHub
 releases or accepts a manual image tag, then resolves the GHCR manifest digest.
 The package path comes from the checkout's GitHub `origin`; no Key Vault image
-or arbitrary registry is used. Maintainer profiles still specify a published
-digest. Building requires Node 24 and .NET 10 inside the
+or arbitrary registry is used. Maintainer setup resolves the latest stable
+release automatically. Building requires Node 24 and .NET 10 inside the
 build stages; the frontend uses the repository's lockfile and npm registry.
 The image serves the SPA and proxies `/api` to the API. Browser configuration is
 generated as JSON from public container environment variables at startup and
@@ -143,8 +143,19 @@ email reminders. Setup never asks for an SMTP username or secret.
 ./Setup.ps1 -EnableEmailReminders
 ```
 
-Opt-in creates an hourly Azure Container Apps Job (`0 * * * *` in UTC), a
-scheduler managed identity, and a separate API identity with read access to the
+Full setup prompts for a reminder job cadence of 1, 3, 6, or 12 hours and saves
+`reminderCadenceHours` in the selected consumer target. Reruns show the saved
+choice as the default. Older profiles default to 1 hour; disabled consumer
+reminders do not prompt for a cadence. Version-only updates leave it unchanged.
+
+| Interval | UTC schedule |
+|----------|--------------|
+| 1 hour | `0 * * * *` |
+| 3 hours | `0 */3 * * *` |
+| 6 hours | `0 */6 * * *` |
+| 12 hours | `0 */12 * * *` |
+
+Opt-in creates an Azure Container Apps Job, a scheduler managed identity, and a separate API identity with read access to the
 SMTP encryption key in a dedicated Key Vault. Setup also adds the application-only
 `Jobs.Invoke` role to the API registration and assigns it to the scheduler only.
 The person running setup needs permission to manage the API registration, grant
@@ -162,8 +173,10 @@ infrastructure unchanged but updates an enabled scheduler to the same image as
 the app. Use full setup to change the reminder mode.
 
 Full [maintainer setup](../Deployment/Setup-Maintainer.ps1) enables reminders by
-default for main/dev, release, and branch. Each app has its own hourly job,
-scheduler identity, encryption vault, and SMTP settings. Each job calls only
+default for main/dev, release, and branch. Full setup stores one
+`reminderCadenceHours` value in the maintainer profile and applies it to all three
+jobs. Reruns show the saved choice; older profiles default to 1 hour. Each app has
+its own job, scheduler identity, encryption vault, and SMTP settings. Each job calls only
 its matching app. Rerun full maintainer setup with an image that includes the
 scheduler launcher to add these resources to an existing environment. The
 `-E2eOnly` mode and image-only CI updates do not provision schedulers. Image-only
@@ -209,7 +222,7 @@ For consumer setup:
   Verify that the Admin can open **Settings > Users**, but that **Jobs** and
   **SMTP settings** are not available.
 2. Run full setup with the flag on a fresh test database. Before configuring SMTP,
-  wait for the next hourly run, then run
+  wait for the next scheduled run, then run
   `./Deployment/Test-ReminderDeployment.ps1 -RequireSchedulerSuccess`.
   Check **Settings > Jobs** for a `Scheduled` execution with `Skipped` and the outcome
   `SMTP is not configured.`. Check that **Trigger now** records a `Manual` skip.
@@ -238,7 +251,7 @@ az containerapp job update --name $jobName --resource-group $resourceGroup --con
 if ($LASTEXITCODE -ne 0) { throw 'Scheduler image update failed.' }
 ```
 
-Select the correct Azure subscription first. Wait for the next hourly run and
+Select the correct Azure subscription first. Wait for the next scheduled run and
 rerun the deployment smoke check with `-RequireSchedulerSuccess`.
 
 Start with **Settings > Jobs**. An SMTP configuration skip means that saved credentials
@@ -254,12 +267,15 @@ sharing them and restrict telemetry access. Job responses and history retain
 sanitized outcomes without exception details.
 
 Delivery is best effort, not exactly once. SQLite claims each reminder and due
-date before sending, including when manual and scheduled triggers overlap. An
-explicit temporary SMTP rejection is eligible for one attempt per hour over the
-next two hours. A timeout, connection loss, or API restart after claiming may
-leave delivery uncertain, so the API does not automatically resend in those
-cases. If the API does not run during the initial send hour, it does not replay
-that missed send. The dispatcher cancels runs after three and a half minutes;
+date before sending, including when manual and scheduled triggers overlap. The
+configured local send time is the earliest eligible time; a scheduled run can
+deliver up to one cadence later. A first attempt must occur less than 12 hours
+after that time, so extended outages can miss a reminder. An explicit temporary
+SMTP rejection can be retried at most twice, no more than once per UTC hour,
+and only less than 36 hours after the configured send time. Retries occur on
+subsequent scheduled or manual runs. Recipient-specific failures are not retried.
+A timeout, connection loss, or API restart after claiming may leave delivery
+uncertain, so the API does not automatically resend in those cases. The dispatcher cancels runs after three and a half minutes;
 a process interruption can still leave a job marked `Running`.
 
 ## Custom Domain
@@ -342,15 +358,25 @@ No registration client secret is needed. Setup does not register localhost redir
 Maintainer setup prompts for missing profile values and saves one target object
 in `$HOME/.eklee-home-maintenance/setup-dev.json`. Tenant and subscription
 prompts default to the active Azure CLI account when available. If exactly one
-consumer target matches that tenant and subscription, its location, allowed user,
-and image are offered as defaults. Otherwise, setup can use the signed-in user's
+consumer target matches that tenant and subscription, its location and allowed
+user are offered as defaults. Otherwise, setup can use the signed-in user's
 object ID for the selected tenant. Resource group and registration names default
-to the entered prefix. Specify a published GHCR image digest and use distinct
-environment, prefix, resource group, and registration values. Setup rejects values
+to the entered prefix. Use distinct environment, prefix, resource group, and
+registration values. Setup rejects values
 that conflict with a saved consumer target. Never target consumer or production data. An existing
 profile must be a single target object with `purpose` set to `maintainer`, not
-the consumer catalog. `-WhatIf` prompts and validates without saving the profile
-or deploying resources.
+the consumer catalog.
+
+Each normal run uses GitHub's latest-release endpoint for the checkout's origin.
+GitHub selects the most recent published, non-draft, non-prerelease release by
+its release commit's creation time, not the highest version number. Its tag must
+be bare `MAJOR.MINOR.PATCH`, and its matching GHCR package must be public. Setup
+resolves the tag to a SHA-256 digest, reports the version and whether the digest
+changed, and saves a changed digest in the profile before deployment. Lookup or
+digest errors stop setup; check the release, package visibility, connectivity,
+and GitHub API rate limits before retrying. No saved digest is used as a fallback.
+`-WhatIf` prompts and validates without looking up an image, saving the profile,
+or deploying resources. `-E2eOnly` does not look up an image.
 
 Enter three distinct custom subdomains for `main`/dev, `release/*`, and all other
 branches. They are saved as `customDevDomainName`, `customReleaseDomainName`,
@@ -589,7 +615,7 @@ The minimum replica count is zero and the maximum is one. With the default HTTP
 scale rule, the app can scale to zero after inactivity and starts again on an
 HTTP request. Azure's default cooldown is 300 seconds; actual timing varies.
 The first request after scale-to-zero can take longer while the app starts.
-Hourly reminder requests, when enabled, also wake the app. Storage and other
+Scheduled reminder requests, when enabled, also wake the app. Storage and other
 Azure resources can still incur charges while the app is scaled to zero.
 Multiple-revision mode is
 used only so the hook can explicitly deactivate all old revisions. Before every
