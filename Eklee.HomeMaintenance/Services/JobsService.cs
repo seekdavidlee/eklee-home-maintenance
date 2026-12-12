@@ -14,6 +14,8 @@ public sealed record JobOutcome(string Status, string Message);
 public sealed class JobsService(SqliteDatabase database, ReminderSettingsService settings, IEnumerable<IJobHandler> handlers,
     TimeProvider clock, IHostApplicationLifetime lifetime, ILogger<JobsService> logger, JobExecutionGate jobs)
 {
+    internal static readonly TimeSpan CleanupTimeout = TimeSpan.FromSeconds(5);
+
     public async Task<IReadOnlyList<JobExecution>> RunAsync(string trigger)
     {
         settings.RequireEnabled();
@@ -32,7 +34,7 @@ public sealed class JobsService(SqliteDatabase database, ReminderSettingsService
                     VALUES ($name, $trigger, $started, 'Running') RETURNING Id;
                     """, ("$name", handler.Name), ("$trigger", trigger), ("$started", Stamp(started)));
                 return Convert.ToInt64(await command.ExecuteScalarAsync(token));
-            });
+            }, token);
             JobOutcome outcome;
             try
             {
@@ -49,13 +51,14 @@ public sealed class JobsService(SqliteDatabase database, ReminderSettingsService
                 outcome = new("Failed", "The job could not complete.");
             }
             var finished = clock.GetUtcNow();
+            using var cleanup = new CancellationTokenSource(CleanupTimeout);
             await database.ExecuteAsync(async connection =>
             {
                 using var command = SqliteDatabase.Command(connection, null, """
                     UPDATE JobExecutions SET FinishedAt = $finished, Status = $status, Outcome = $outcome WHERE Id = $id;
                     """, ("$id", id), ("$finished", Stamp(finished)), ("$status", outcome.Status), ("$outcome", outcome.Message));
-                return await command.ExecuteNonQueryAsync();
-            });
+                return await command.ExecuteNonQueryAsync(cleanup.Token);
+            }, cleanup.Token);
             results.Add(new(id, handler.Name, trigger, started, finished, outcome.Status, outcome.Message));
         }
         return results;

@@ -2,6 +2,7 @@ using System.Net.Mail;
 using Eklee.HomeMaintenance.Models;
 using Eklee.HomeMaintenance.Services;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Eklee.HomeMaintenance.Tests;
@@ -68,6 +69,96 @@ public sealed class EmailReminderJobTests
         Assert.Equal(1, mailer.Attempts);
         var reminder = Assert.Single(await settings.ListAsync(activity.Id, CancellationToken.None));
         Assert.Equal("2026-12-05", reminder.Delivery!.DueDate);
+    }
+
+    [Fact]
+    public async Task OneTimeReminderCannotClaimNewDueDateWhileEarlierRetryIsSending()
+    {
+        using var fixture = new SqliteFixture();
+        var settings = CreateSettings(fixture);
+        var activity = await ConfigureReminderAsync(fixture, settings);
+        var rejected = new RecordingMailer { Error = new SmtpException(SmtpStatusCode.MailboxBusy, "temporary") };
+        var firstJob = new EmailReminderJob(fixture.Database, settings, rejected, NullLogger<EmailReminderJob>.Instance);
+        Assert.Equal("Failed", (await firstJob.RunAsync(Start, CancellationToken.None)).Status);
+
+        var mailer = new RecordingMailer { Pause = true };
+        var job = new EmailReminderJob(fixture.Database, settings, mailer, NullLogger<EmailReminderJob>.Instance);
+        var retry = job.RunAsync(Start.AddDays(1), CancellationToken.None);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        try
+        {
+            await mailer.Entered.Task.WaitAsync(timeout.Token);
+            await fixture.Entries.CreateAsync(new(activity.Id, "2026-11-06", null));
+            Assert.Equal("Skipped", (await job.RunAsync(Start.AddDays(1), timeout.Token)).Status);
+        }
+        finally
+        {
+            mailer.Release.TrySetResult();
+        }
+        Assert.Equal("Succeeded", (await retry).Status);
+        Assert.Equal(1, mailer.Attempts);
+        Assert.Equal("2026-12-05", Assert.Single(await settings.ListAsync(activity.Id, CancellationToken.None)).Delivery!.DueDate);
+    }
+
+    [Fact]
+    public async Task ShutdownCancelsQueuedJobAndReleasesItsRestoreLease()
+    {
+        using var fixture = new SqliteFixture();
+        var settings = CreateSettings(fixture);
+        using var stopping = new CancellationTokenSource();
+        var gate = new JobExecutionGate();
+        var job = new EmailReminderJob(fixture.Database, settings, new RecordingMailer(), NullLogger<EmailReminderJob>.Instance);
+        var jobs = new JobsService(fixture.Database, settings, [job], TimeProvider.System,
+            new TestLifetime(stopping), NullLogger<JobsService>.Instance, gate);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var holding = fixture.Database.ExecuteAsync(async _ =>
+        {
+            await release.Task;
+            return true;
+        });
+        var queued = jobs.RunAsync("Manual");
+        try
+        {
+            Assert.Throws<ApiException>(() => gate.EnterRestore());
+            await stopping.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => queued.WaitAsync(TimeSpan.FromSeconds(10)));
+            using var restore = gate.EnterRestore();
+        }
+        finally
+        {
+            release.TrySetResult();
+            await holding;
+        }
+        Assert.Empty((await jobs.ListAsync(1, 10, CancellationToken.None)).Items);
+    }
+
+    [Fact]
+    public async Task ShutdownStillFinalizesInFlightDeliveryAndJobHistory()
+    {
+        using var fixture = new SqliteFixture();
+        var settings = CreateSettings(fixture);
+        var activity = await ConfigureReminderAsync(fixture, settings);
+        using var stopping = new CancellationTokenSource();
+        var mailer = new RecordingMailer { Pause = true };
+        var job = new EmailReminderJob(fixture.Database, settings, mailer, NullLogger<EmailReminderJob>.Instance);
+        var jobs = new JobsService(fixture.Database, settings, [job], new FixedClock(Start),
+            new TestLifetime(stopping), NullLogger<JobsService>.Instance, new JobExecutionGate());
+
+        var running = jobs.RunAsync("Manual");
+        try
+        {
+            await mailer.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            await stopping.CancelAsync();
+        }
+
+        var result = Assert.Single(await running.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal("Failed", result.Status);
+        Assert.NotNull(result.FinishedAt);
+        Assert.Equal("Failed", Assert.Single((await jobs.ListAsync(1, 10, CancellationToken.None)).Items).Status);
+        Assert.Equal("Failed", Assert.Single(await settings.ListAsync(activity.Id, CancellationToken.None)).Delivery!.State);
     }
 
     [Theory]
@@ -359,6 +450,20 @@ public sealed class EmailReminderJobTests
             "test-secret", Server: "mail.example.test"), CancellationToken.None);
         await settings.SaveAsync(activity.Id, null, new(0, 9, "America/New_York"), CancellationToken.None);
         return activity;
+    }
+
+    private sealed class TestLifetime(CancellationTokenSource stopping) : IHostApplicationLifetime
+    {
+        public CancellationToken ApplicationStarted => CancellationToken.None;
+        public CancellationToken ApplicationStopping => stopping.Token;
+        public CancellationToken ApplicationStopped => CancellationToken.None;
+
+        public void StopApplication() => stopping.Cancel();
+    }
+
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
     }
 
     private sealed class RecordingMailer : IReminderMailer
