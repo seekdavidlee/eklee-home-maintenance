@@ -134,7 +134,7 @@ public sealed class EmailReminderJob(SqliteDatabase database, ReminderSettingsSe
                     AND ($first OR EXISTS (SELECT 1 FROM ReminderDeliveries WHERE ReminderId = $id AND DueDate = $date))
                     AND ((Recurring = 1 AND RearmedDueDate = $date)
                         OR NOT EXISTS (SELECT 1 FROM ReminderDeliveries WHERE ReminderId = $id AND State = 'Sent')
-                        OR EXISTS (SELECT 1 FROM ReminderDeliveries WHERE ReminderId = $id AND DueDate = $date))
+                        OR (Recurring = 1 AND EXISTS (SELECT 1 FROM ReminderDeliveries WHERE ReminderId = $id AND DueDate = $date)))
                 ON CONFLICT (ReminderId, DueDate) DO UPDATE SET Attempt = Attempt + 1,
                     AttemptHour = excluded.AttemptHour, State = 'Claimed'
                 WHERE State = 'Retry' AND Attempt < 3 AND AttemptHour < excluded.AttemptHour;

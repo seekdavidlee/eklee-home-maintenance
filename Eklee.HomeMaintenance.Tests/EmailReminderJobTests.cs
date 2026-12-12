@@ -70,6 +70,29 @@ public sealed class EmailReminderJobTests
         Assert.Equal("2026-12-05", reminder.Delivery!.DueDate);
     }
 
+    [Theory]
+    [InlineData(false, "Skipped", 2)]
+    [InlineData(true, "Succeeded", 3)]
+    public async Task EarlierRetryAfterLaterSuccessfulDeliveryRequiresRecurringReminder(bool recurring, string expectedStatus, int expectedAttempts)
+    {
+        using var fixture = new SqliteFixture();
+        var settings = CreateSettings(fixture);
+        var activity = await ConfigureReminderAsync(fixture, settings);
+        var reminder = Assert.Single(await settings.ListAsync(activity.Id, CancellationToken.None));
+        await settings.SaveAsync(activity.Id, reminder.Id, new(0, 9, "America/New_York", recurring), CancellationToken.None);
+        var mailer = new RecordingMailer { Error = new SmtpException(SmtpStatusCode.MailboxBusy, "temporary") };
+        var job = new EmailReminderJob(fixture.Database, settings, mailer, NullLogger<EmailReminderJob>.Instance);
+
+        Assert.Equal("Failed", (await job.RunAsync(Start, CancellationToken.None)).Status);
+        var completion = await fixture.Entries.CreateAsync(new(activity.Id, "2026-11-06", null));
+        mailer.Error = null;
+        Assert.Equal("Succeeded", (await job.RunAsync(Start.AddDays(1), CancellationToken.None)).Status);
+        await fixture.Entries.DeleteAsync(completion.Id);
+
+        Assert.Equal(expectedStatus, (await job.RunAsync(Start.AddHours(25), CancellationToken.None)).Status);
+        Assert.Equal(expectedAttempts, mailer.Attempts);
+    }
+
     [Fact]
     public async Task RecurringRemindersReusePacificSendTimesAndKeepDeliveryHistory()
     {
