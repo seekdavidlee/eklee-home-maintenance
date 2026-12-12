@@ -117,6 +117,7 @@ development server or its proxy publicly.
 | `/settings/jobs` | Admin-only execution history and manual runs when email reminders are enabled |
 | `/settings/smtp` | Admin-only SMTP configuration when email reminders are enabled |
 | `/settings/database` | Admin-only applied migration history and controls when backend dev mode is enabled |
+| `/settings/backups` | Admin-only backup creation, listing, and confirmed restore or deletion |
 
 An unapproved user can select **Request access** and then **Refresh status**.
 Pending and declined users cannot access maintenance records. A declined user
@@ -134,6 +135,15 @@ individually, and remove addresses using the delete button. **SMTP server port**
 numbers from `1` to `65535`. Enter the hostname or IP address in **SMTP server**.
 The secret field is blank after saving,
 and leaving it blank on a later edit keeps the existing secret.
+
+Under **Settings** > **Backups**, the Admin can create a backup, refresh the
+list, or restore or delete a selected copy after confirming. Backups from a different
+major or minor release remain listed, but show their restore series (for example,
+**Restore on 0.4.x**) instead of a **Restore** button. If the version is unknown,
+the row shows **Restore version unknown**. Both kinds of backup can still be deleted.
+A successful restore also creates a **Before restore** copy of the previous data. A restore is rejected
+while a background job is running. The app must be running with a healthy,
+compatible database; see [recovery limitations](deployment.md#database-backup-and-recovery).
 
 In dev mode, **Settings** > **Database** lists applied migrations by timestamp.
 Only the latest applied migration can be rolled back, and a warning dialog

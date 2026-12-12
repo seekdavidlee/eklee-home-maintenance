@@ -29,6 +29,7 @@ description: Repository scope and confirmed development constraints for Eklee.Ho
 ## Validation and Documentation
 
 - Keep changes focused and preserve existing user changes.
+- For issue-work commit and push requests, use the [commit-and-push skill](skills/commit-and-push/SKILL.md) to include the verified issue reference.
 - Use actual project paths and installed tooling once source projects exist. Do not claim a test harness or validation configuration exists without checking.
 - Cover validation, persistence and history, pagination, and authorization denial cases with focused tests as these behaviors are implemented.
 - Record confirmed decisions and setup guidance in `docs/` as needed; distinguish proposed behavior from approved requirements.

@@ -12,11 +12,12 @@ public interface IJobHandler
 public sealed record JobOutcome(string Status, string Message);
 
 public sealed class JobsService(SqliteDatabase database, ReminderSettingsService settings, IEnumerable<IJobHandler> handlers,
-    TimeProvider clock, IHostApplicationLifetime lifetime, ILogger<JobsService> logger)
+    TimeProvider clock, IHostApplicationLifetime lifetime, ILogger<JobsService> logger, JobExecutionGate jobs)
 {
     public async Task<IReadOnlyList<JobExecution>> RunAsync(string trigger)
     {
         settings.RequireEnabled();
+        using var execution = jobs.EnterJob();
         using var runBudget = CancellationTokenSource.CreateLinkedTokenSource(lifetime.ApplicationStopping);
         runBudget.CancelAfter(TimeSpan.FromSeconds(210));
         var token = runBudget.Token;

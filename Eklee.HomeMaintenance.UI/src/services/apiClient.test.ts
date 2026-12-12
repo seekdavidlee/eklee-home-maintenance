@@ -58,6 +58,27 @@ describe('authenticated live client', () => {
       ['post', `/api/database/migrations/${version}/push`, 'Bearer test-access-token'],
     ]);
   });
+  it('authenticates backup operations through the API service', async () => {
+    const { client, adapter } = setup();
+    const api = createApi(client);
+    const id = '1234567890123456789-0123456789abcdef0123456789abcdef.db';
+    await api.listBackups(new AbortController().signal);
+    await api.createBackup();
+    await api.restoreBackup(id);
+    await api.deleteBackup(id);
+    expect(adapter.mock.calls.map(([request]) => [request.method, axios.getUri(request), request.headers.get('Authorization')])).toEqual([
+      ['get', '/api/database/backups', 'Bearer test-access-token'],
+      ['post', '/api/database/backups', 'Bearer test-access-token'],
+      ['post', `/api/database/backups/${id}/restore`, 'Bearer test-access-token'],
+      ['delete', `/api/database/backups/${id}`, 'Bearer test-access-token'],
+    ]);
+  });
+  it.each(['/database/backups/../restore', '/database/backups/not-a-backup/restore', '/database/backups/not-a-backup', '/database/backups/extra'])('blocks unsupported backup path %s', async url => {
+    const { client, token, adapter } = setup();
+    await expect(client.post(url)).rejects.toThrow();
+    expect(token).not.toHaveBeenCalled();
+    expect(adapter).not.toHaveBeenCalled();
+  });
   it.each(['/database/migrations/../push', '/database/migrations/123/push', '/database/migrations/20261205235735/other', '/database/migrations/20261205235735/push/extra'])('blocks unsupported migration path %s', async url => {
     const { client, token, adapter } = setup();
     await expect(client.get(url)).rejects.toThrow();

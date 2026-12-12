@@ -22,6 +22,7 @@ import { Users } from './pages/Users';
 import { Jobs, SmtpSettingsPanel } from './pages/Jobs';
 import { Settings } from './pages/Settings';
 import { Database } from './pages/Database';
+import { Backups } from './pages/Backups';
 import { theme } from './theme';
 
 export function App({ session }: { session: Session }) {
@@ -70,6 +71,7 @@ export function AppRoutes() {
       <Route path="settings" element={admin ? <Settings showReminders={jobsEnabled} showDatabase={showDatabase} /> : <NotFound />}>
         <Route index element={feature.loading ? <Loading label="Loading settings" /> : <Navigate to={jobsEnabled ? 'jobs' : 'users'} replace />} />
         <Route path="users" element={<Users />} />
+        <Route path="backups" element={<Backups />} />
         <Route path="jobs" element={reminderSettings(<Jobs />)} />
         <Route path="smtp" element={reminderSettings(<SmtpSettingsPanel />)} />
         <Route path="database" element={showDatabase ? <Database /> : <NotFound />} />

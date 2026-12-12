@@ -331,6 +331,7 @@ function Invoke-SetupCommand {
     param([string]$Command, [string[]]$Arguments)
     if ($Command -eq 'azd' -and $Arguments[1] -eq 'list') { return '[{"Name":"test-env"}]' }
     if ($Command -eq 'azd' -and $Arguments[1] -eq 'select') { return }
+    if ($Command -eq 'azd' -and $Arguments[1] -eq 'set') { $script:imageSaved = $true; return }
     if ($Command -ne 'az') { throw "Unexpected command: $Command" }
     $script:imageUpdates.Add($Arguments -join ' ')
     if ($script:updateScenario -eq 'job-failure' -and $Arguments[1] -eq 'job') { throw 'Scheduler update failed.' }
@@ -338,13 +339,18 @@ function Invoke-SetupCommand {
 function Invoke-AzureJson {
     param([string[]]$Arguments)
     switch (($Arguments | Select-Object -First 3) -join ' ') {
-        'group show --name' { return @{ tags = @{ application = 'eklee-home-maintenance'; 'azd-env-name' = 'test-env' } } }
+        'group show --name' {
+            $tags = @{ application = 'eklee-home-maintenance'; 'azd-env-name' = 'test-env' }
+            if ($script:updateScenario -ne 'untagged') { $tags['infraRevision'] = '1' }
+            return @{ tags = $tags }
+        }
         'containerapp show --name' {
             $enabled = if ($script:updateScenario -eq 'disabled') { 'false' } else { 'true' }
             return @{ properties = @{
                 configuration = @{ ingress = @{ fqdn = 'test.azurecontainerapps.io' } }
                 template = @{ scale = @{ minReplicas = 0; maxReplicas = 1 }; containers = @(@{
-                    name = 'home-maintenance'; env = @(@{ name = 'EmailReminders__Enabled'; value = $enabled })
+                    name = 'home-maintenance'; image = 'ghcr.io/example/home-maintenance:0.3.1'
+                    env = @(@{ name = 'EmailReminders__Enabled'; value = $enabled })
                 }) }
             } }
         }
@@ -364,21 +370,84 @@ function Invoke-AzureJson {
     }
 }
 function Resolve-ContainerImage { return "ghcr.io/example/home-maintenance@sha256:$('a' * 64)" }
-function Stop-SetupRevisions { }
+function Get-ContainerImageLabels {
+    param([string]$Image)
+    if (-not $Image) { return $null }
+    if ($script:updateScenario -eq 'no-metadata') { return @{} }
+    $revision = if ($script:updateScenario -eq 'old-infra') { '2' } else { '1' }
+    return @{ 'io.eklee.home-maintenance.minimum-infra-revision' = $revision }
+}
+function Stop-SetupRevisions { $script:shutdownCalled = $true }
 function Assert-SingleSetupRevision { }
-foreach ($updateScenario in @('enabled', 'disabled', 'wrong-host', 'job-failure')) {
+$blockedUpdates = @('wrong-host', 'untagged', 'old-infra', 'no-metadata')
+foreach ($updateScenario in (@('enabled', 'disabled', 'job-failure', 'whatif') + $blockedUpdates)) {
     $script:imageUpdates = [System.Collections.Generic.List[string]]::new()
+    $script:shutdownCalled = $false
+    $script:imageSaved = $false
     $failure = $null
-    try { Invoke-VersionOnlyUpdate -RepositoryPath "$PSScriptRoot/../.." -Confirm:$false }
+    try { Invoke-VersionOnlyUpdate -RepositoryPath "$PSScriptRoot/../.." -Confirm:$false -WhatIf:($updateScenario -eq 'whatif') }
     catch { $failure = $_ }
-    if (($null -ne $failure) -ne ($updateScenario -in @('wrong-host', 'job-failure'))) { throw "Unexpected update result: $updateScenario" }
-    $expectedUpdates = if ($updateScenario -eq 'wrong-host') { 0 } elseif ($updateScenario -eq 'disabled') { 1 } else { 2 }
+    if (($null -ne $failure) -ne ($updateScenario -in ($blockedUpdates + 'job-failure'))) { throw "Unexpected update result: $updateScenario ($failure)" }
+    if ($updateScenario -in @('untagged', 'old-infra') -and $failure.Exception.Message -notlike '*Run Full setup*') { throw $failure }
+    $expectedUpdates = if ($updateScenario -in ($blockedUpdates + 'whatif')) { 0 } elseif ($updateScenario -eq 'disabled') { 1 } else { 2 }
     if ($script:imageUpdates.Count -ne $expectedUpdates) { throw "Unexpected image updates: $updateScenario" }
+    if ($script:shutdownCalled -ne ($expectedUpdates -gt 0) -or $script:imageSaved -ne ($updateScenario -in @('enabled', 'disabled'))) { throw "Unexpected side effects: $updateScenario" }
     if ($expectedUpdates -eq 2 -and ($script:imageUpdates[1] -notlike 'containerapp job update *--name test-scheduler *--container-name scheduler --image ghcr.io/example/home-maintenance@sha256:*')) {
         throw 'Scheduler must be updated with the selected application image.'
     }
 }
 Write-Output 'Consumer scheduler image update checks passed.'
+
+& {
+    . "$PSScriptRoot/../../Deployment/resolve-container-image.ps1"
+    $rootDigest = "sha256:$('a' * 64)"
+    $platformDigest = "sha256:$('b' * 64)"
+    $configDigest = "sha256:$('c' * 64)"
+    function Invoke-RestMethod {
+        param([string]$Uri, [hashtable]$Headers)
+        switch -Wildcard ($Uri) {
+            'https://ghcr.io/token?scope=*' { return [pscustomobject]@{ token = 'test' } }
+            "*/manifests/$rootDigest" {
+                if ($useIndex) {
+                    return [pscustomobject]@{ manifests = @(@{ digest = $platformDigest; platform = @{ os = 'linux'; architecture = 'amd64' } }) }
+                }
+                return [pscustomobject]@{ config = @{ digest = $configDigest } }
+            }
+            "*/manifests/$platformDigest" { return [pscustomobject]@{ config = @{ digest = $configDigest } } }
+            "*/blobs/$configDigest" { return '{"config":{"Labels":{"io.eklee.home-maintenance.minimum-infra-revision":"1","org.opencontainers.image.version":"0.4.0"}}}' }
+            default { throw "Unexpected registry request: $Uri" }
+        }
+    }
+    foreach ($useIndex in @($false, $true)) {
+        $labels = Get-ContainerImageLabels -Image "ghcr.io/example/home-maintenance@$rootDigest"
+        if ($labels['io.eklee.home-maintenance.minimum-infra-revision'] -cne '1' -or
+            $labels['org.opencontainers.image.version'] -cne '0.4.0') { throw 'Could not read the pinned image configuration.' }
+    }
+}
+
+& {
+    $target = @{ resourceGroupName = 'test-rg'; subscriptionId = '11111111-1111-1111-1111-111111111111'; environmentName = 'test-env' }
+    $resourceId = "/subscriptions/$($target.subscriptionId)/resourceGroups/test-rg"
+    $writes = [System.Collections.Generic.List[string]]::new()
+    function Invoke-AzureJson {
+        param([string[]]$Arguments)
+        if (($Arguments -join ' ') -ne "group show --name test-rg --subscription $($target.subscriptionId)") { throw 'Unscoped resource-group lookup.' }
+        return @{ id = $resourceId; tags = @{ application = 'eklee-home-maintenance'; 'azd-env-name' = $owner } }
+    }
+    function Invoke-SetupCommand {
+        param([string]$Command, [string[]]$Arguments)
+        $writes.Add("$Command $($Arguments -join ' ')")
+    }
+    $owner = 'test-env'
+    Set-SetupInfraRevision -Target $target -RepositoryPath "$PSScriptRoot/../.."
+    if ($writes.Count -ne 1 -or $writes[0] -notlike "az tag update --resource-id $resourceId --operation Merge --tags infraRevision=* --subscription $($target.subscriptionId) --output none") {
+        throw 'Expected an infrastructure tag merge on the exact resource group.'
+    }
+    $owner = 'other-env'
+    $rejected = $false
+    try { Set-SetupInfraRevision -Target $target -RepositoryPath "$PSScriptRoot/../.." } catch { $rejected = $true }
+    if (-not $rejected -or $writes.Count -ne 1) { throw 'Cannot stamp a resource group owned by another environment.' }
+}
 
 $cadences = @{
     '1' = '0 * * * *'; '3' = '0 */3 * * *'; '6' = '0 */6 * * *'; '12' = '0 */12 * * *'
@@ -451,6 +520,7 @@ function Resolve-LatestStableContainerImage { return @{ Version = '1.0.0'; Image
 function Invoke-SetupDeployment { param($Target, $RepositoryPath) $script:deployedCadence = $Target['reminderCadenceHours'] }
 function Set-MaintainerIdentity { }
 function Set-MaintainerE2eIdentity { $script:e2eCalled = $true }
+function Set-SetupInfraRevision { }
 
 $script:testDirectory = Join-Path ([IO.Path]::GetTempPath()) "reminder-cadence-$([guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Path $script:testDirectory | Out-Null

@@ -18,6 +18,7 @@ COPY Directory.Packages.props global.json ./
 COPY Eklee.HomeMaintenance/Eklee.HomeMaintenance.csproj Eklee.HomeMaintenance/
 RUN dotnet restore Eklee.HomeMaintenance/Eklee.HomeMaintenance.csproj
 COPY Eklee.HomeMaintenance/ Eklee.HomeMaintenance/
+COPY Eklee.HomeMaintenance.UI/package.json Eklee.HomeMaintenance.UI/
 
 FROM backend-source AS backend
 RUN dotnet publish Eklee.HomeMaintenance/Eklee.HomeMaintenance.csproj -c Release --no-restore -o /out
@@ -45,5 +46,9 @@ COPY --from=backend-e2e /out/ ./
 COPY --from=frontend-e2e --chown=app:app /src/Eklee.HomeMaintenance.UI/dist/ /srv/www/
 
 FROM runtime-base AS runtime
+ARG INFRA_REVISION
+ARG APP_VERSION
+LABEL io.eklee.home-maintenance.minimum-infra-revision="$INFRA_REVISION" \
+	org.opencontainers.image.version="$APP_VERSION"
 COPY --from=backend /out/ ./
 COPY --from=frontend --chown=app:app /src/Eklee.HomeMaintenance.UI/dist/ /srv/www/

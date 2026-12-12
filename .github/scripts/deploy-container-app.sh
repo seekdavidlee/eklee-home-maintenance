@@ -12,6 +12,22 @@ dev_mode=${DEV_MODE-false}
 [[ "$IMAGE" =~ ^ghcr\.io/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$ ]] || { echo '::error::Expected a GHCR image digest.'; exit 1; }
 [[ "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+-[0-9]+$ ]] || { echo '::error::Invalid workflow run identifiers.'; exit 1; }
 
+if ! group=$(az group show --name "$RESOURCE_GROUP" -o json); then
+  echo '::error::Could not read the resource group. Check the Azure deployment identity and its permissions.'
+  exit 1
+fi
+infra_revision=$(jq -r '.tags.infraRevision // empty' <<< "$group")
+[[ "$infra_revision" =~ ^[1-9][0-9]{0,8}$ ]] || { echo '::error::Missing or invalid infraRevision tag. Run full maintainer setup before deploying images.'; exit 1; }
+if ! minimum_revision=$(docker buildx imagetools inspect "$IMAGE" --format '{{json .Image}}' | jq -er '.config.Labels["io.eklee.home-maintenance.minimum-infra-revision"]'); then
+  echo '::error::Could not verify the target image infrastructure requirement. Check GHCR access and image metadata.'
+  exit 1
+fi
+[[ "$minimum_revision" =~ ^[1-9][0-9]{0,8}$ ]] || { echo '::error::Invalid infrastructure requirement on the target image.'; exit 1; }
+if (( infra_revision < minimum_revision )); then
+  echo "::error::Image requires infrastructure revision $minimum_revision; deployed revision is $infra_revision. Run full maintainer setup."
+  exit 1
+fi
+
 app=$(az containerapp show --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" -o json)
 host=$(jq -r '.properties.configuration.ingress.fqdn' <<< "$app")
 [[ "$APP_URL" == "https://$host" && "$host" != null ]] || { echo '::error::APP_URL does not match the provisioned app.'; exit 1; }

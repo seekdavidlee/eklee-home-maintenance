@@ -80,6 +80,37 @@ function Get-ContainerImageDigest {
     return [string]$digests[0]
 }
 
+function Get-ContainerImageLabels {
+    param([string]$Image)
+    if ($Image -cnotmatch '\Aghcr\.io/(?<repository>[a-z0-9-]+/[a-z0-9._-]+)@(?<digest>sha256:[a-f0-9]{64})\z') {
+        throw 'Expected an immutable GHCR image reference.'
+    }
+    $repository = $Matches['repository']
+    $digest = $Matches['digest']
+    $scope = [uri]::EscapeDataString("repository:${repository}:pull")
+    $token = Invoke-RestMethod -Uri "https://ghcr.io/token?scope=$scope"
+    if (-not $token.token) { throw 'Missing GHCR pull token.' }
+    $headers = @{
+        Authorization = "Bearer $($token.token)"
+        Accept = 'application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json,application/vnd.docker.distribution.manifest.list.v2+json'
+    }
+    $manifest = Invoke-RestMethod -Uri "https://ghcr.io/v2/$repository/manifests/$digest" -Headers $headers
+    if ($manifest.PSObject.Properties['manifests']) {
+        $platform = @($manifest.manifests | Where-Object { $_.platform.os -ceq 'linux' -and $_.platform.architecture -ceq 'amd64' })
+        if ($platform.Count -ne 1 -or $platform[0].digest -cnotmatch '\Asha256:[a-f0-9]{64}\z') { throw 'Expected one linux/amd64 image manifest.' }
+        $manifest = Invoke-RestMethod -Uri "https://ghcr.io/v2/$repository/manifests/$($platform[0].digest)" -Headers $headers
+    }
+    if (-not $manifest.PSObject.Properties['config'] -or $manifest.config.digest -cnotmatch '\Asha256:[a-f0-9]{64}\z') { throw 'Expected an image configuration digest.' }
+    $headers.Remove('Accept')
+    $config = Invoke-RestMethod -Uri "https://ghcr.io/v2/$repository/blobs/$($manifest.config.digest)" -Headers $headers
+    if ($config -is [string]) { $config = $config | ConvertFrom-Json }
+    $labels = @{}
+    if ($config.PSObject.Properties['config'] -and $config.config.PSObject.Properties['Labels'] -and $config.config.Labels) {
+        foreach ($label in $config.config.Labels.PSObject.Properties) { $labels[$label.Name] = $label.Value }
+    }
+    return $labels
+}
+
 function Resolve-LatestStableContainerImage {
     param([string]$Path)
     $origin = & git -C $Path remote get-url origin 2>$null
@@ -103,18 +134,20 @@ function Resolve-LatestStableContainerImage {
 }
 
 function Resolve-ContainerImage {
-    param([string]$Path, [string]$ExplicitVersion)
+    param([string]$Path, [string]$ExplicitVersion, [switch]$ReadOnly)
     $origin = & git -C $Path remote get-url origin 2>$null
     if ($LASTEXITCODE -ne 0) { throw 'Could not read the Git origin remote.' }
     $repository = ConvertFrom-GitHubOrigin ($origin -join "`n")
     $tag = Read-ReleaseVersion -Repository $repository -ExplicitVersion $ExplicitVersion
     if ($tag -eq ':build-initial:') {
+        if ($ReadOnly) { throw 'Publish an image before selecting a version-only update.' }
         $tag = '0.1'
         $imageTag = "ghcr.io/${repository}:$tag"
         Write-Host "This will build and push $imageTag and may replace an existing tag. Docker must be running and authenticated to GHCR with package write access."
         if ((Read-Host 'Publish this image? (y/N)').Trim() -notmatch '^(?i)y(es)?$') { throw 'Image publication cancelled.' }
         Get-Command docker -ErrorAction Stop | Out-Null
-        Invoke-SetupCommand docker @('build', '--platform', 'linux/amd64', '--target', 'runtime', '--tag', $imageTag, $Path) | Out-Host
+        $revision = (Get-Content -LiteralPath "$Path/Deployment/infra-revision.txt" -Raw).Trim()
+        Invoke-SetupCommand docker @('build', '--platform', 'linux/amd64', '--target', 'runtime', '--build-arg', "INFRA_REVISION=$revision", '--build-arg', "APP_VERSION=$tag", '--tag', $imageTag, $Path) | Out-Host
         Invoke-SetupCommand docker @('push', $imageTag) | Out-Host
         while ($true) {
             try {
@@ -130,7 +163,8 @@ function Resolve-ContainerImage {
         $digest = Get-ContainerImageDigest -Repository $repository -Tag $tag
     }
     $image = "ghcr.io/$repository@$digest"
-    $null = Invoke-SetupCommand azd @('env', 'set', 'CONTAINER_IMAGE', $image)
+    Write-Host "Selected image tag: $tag ($digest)"
+    if (-not $ReadOnly) { $null = Invoke-SetupCommand azd @('env', 'set', 'CONTAINER_IMAGE', $image) }
     return $image
 }
 
