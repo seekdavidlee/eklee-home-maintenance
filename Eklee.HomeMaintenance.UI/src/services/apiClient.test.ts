@@ -65,13 +65,15 @@ describe('authenticated live client', () => {
     await api.listBackups(new AbortController().signal);
     await api.createBackup();
     await api.restoreBackup(id);
+    await api.deleteBackup(id);
     expect(adapter.mock.calls.map(([request]) => [request.method, axios.getUri(request), request.headers.get('Authorization')])).toEqual([
       ['get', '/api/database/backups', 'Bearer test-access-token'],
       ['post', '/api/database/backups', 'Bearer test-access-token'],
       ['post', `/api/database/backups/${id}/restore`, 'Bearer test-access-token'],
+      ['delete', `/api/database/backups/${id}`, 'Bearer test-access-token'],
     ]);
   });
-  it.each(['/database/backups/../restore', '/database/backups/not-a-backup/restore', '/database/backups/extra'])('blocks unsupported backup path %s', async url => {
+  it.each(['/database/backups/../restore', '/database/backups/not-a-backup/restore', '/database/backups/not-a-backup', '/database/backups/extra'])('blocks unsupported backup path %s', async url => {
     const { client, token, adapter } = setup();
     await expect(client.post(url)).rejects.toThrow();
     expect(token).not.toHaveBeenCalled();

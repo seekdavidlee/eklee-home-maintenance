@@ -38,9 +38,15 @@ public sealed class DatabaseBackupServiceTests : IDisposable
         Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync("/api/database/backups")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await member.PostAsync("/api/database/backups", null)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await member.PostAsync("/api/database/backups/123/restore", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await member.DeleteAsync("/api/database/backups/123")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.DeleteAsync("/api/database/backups/123")).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync("/api/database/backups", null)).StatusCode);
         var backup = Assert.Single((await admin.GetFromJsonAsync<DatabaseBackup[]>("/api/database/backups"))!);
         Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/database/backups/{backup.Id}/restore", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.DeleteAsync("/api/database/backups/invalid")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync($"/api/database/backups/{backup.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.DeleteAsync($"/api/database/backups/{backup.Id}")).StatusCode);
+        Assert.DoesNotContain((await admin.GetFromJsonAsync<DatabaseBackup[]>("/api/database/backups"))!, item => item.Id == backup.Id);
     }
 
     [Fact]
@@ -113,6 +119,8 @@ public sealed class DatabaseBackupServiceTests : IDisposable
         var id = Assert.Single(store.Items).Key;
         var missing = await Assert.ThrowsAsync<ApiException>(() => service.RestoreAsync(id, default));
         Assert.Equal(404, missing.StatusCode);
+        var deleteMissing = await Assert.ThrowsAsync<ApiException>(() => service.DeleteAsync(id, default));
+        Assert.Equal(404, deleteMissing.StatusCode);
     }
 
     [Fact]
@@ -244,6 +252,14 @@ public sealed class DatabaseBackupServiceTests : IDisposable
         public Task MarkVerifiedAsync(string id, string version, CancellationToken cancellationToken)
         {
             Verified.Add(id);
+            return Task.CompletedTask;
+        }
+
+        public Task DeleteAsync(string id, CancellationToken cancellationToken)
+        {
+            if (!Verified.Remove(id) || !Items.Remove(id))
+                throw new ApiException(404, ErrorCode.NOT_FOUND, "Backup not found.");
+            ApplicationVersions.Remove(id);
             return Task.CompletedTask;
         }
 

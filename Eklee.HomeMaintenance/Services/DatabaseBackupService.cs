@@ -33,6 +33,7 @@ public interface IDatabaseBackupStore
     Task<string> UploadAsync(string id, string kind, string applicationVersion, Stream content, CancellationToken cancellationToken);
     Task MarkVerifiedAsync(string id, string version, CancellationToken cancellationToken);
     Task<string?> DownloadAsync(string id, Stream destination, string? version, CancellationToken cancellationToken);
+    Task DeleteAsync(string id, CancellationToken cancellationToken);
 }
 
 public sealed class DatabaseBackupService(SqliteDatabase database, IDatabaseBackupStore store, TimeProvider clock, JobExecutionGate jobs,
@@ -41,6 +42,12 @@ public sealed class DatabaseBackupService(SqliteDatabase database, IDatabaseBack
     private static readonly string MigrationsRoot = Path.Combine(AppContext.BaseDirectory, "database");
 
     public Task<IReadOnlyList<DatabaseBackup>> ListAsync(CancellationToken cancellationToken) => store.ListAsync(cancellationToken);
+
+    public Task DeleteAsync(string id, CancellationToken cancellationToken)
+    {
+        ValidateId(id);
+        return store.DeleteAsync(id, cancellationToken);
+    }
 
     public async Task CreateAsync(CancellationToken cancellationToken)
     {
@@ -68,10 +75,7 @@ public sealed class DatabaseBackupService(SqliteDatabase database, IDatabaseBack
 
     public async Task RestoreAsync(string id, CancellationToken cancellationToken)
     {
-        if (!Regex.IsMatch(id, @"\A[0-9]{19}-[a-f0-9]{32}\.db\z", RegexOptions.CultureInvariant))
-        {
-            throw new ApiException(400, ErrorCode.BAD_REQUEST, "Invalid backup identifier.");
-        }
+        ValidateId(id);
         using var restore = jobs.EnterRestore();
         var directory = Directory.CreateTempSubdirectory("home-maintenance-restore-");
         try
@@ -117,6 +121,14 @@ public sealed class DatabaseBackupService(SqliteDatabase database, IDatabaseBack
         finally
         {
             directory.Delete(recursive: true);
+        }
+    }
+
+    private static void ValidateId(string id)
+    {
+        if (!Regex.IsMatch(id, @"\A[0-9]{19}-[a-f0-9]{32}\.db\z", RegexOptions.CultureInvariant))
+        {
+            throw new ApiException(400, ErrorCode.BAD_REQUEST, "Invalid backup identifier.");
         }
     }
 

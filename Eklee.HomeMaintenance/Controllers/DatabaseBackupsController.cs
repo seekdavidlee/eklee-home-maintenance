@@ -27,6 +27,15 @@ public sealed class DatabaseBackupsController(DatabaseBackupService backups) : C
         return NoContent();
     }
 
+    [HttpDelete("{id}")]
+    [ProducesResponseType<ErrorEnvelope>(400)]
+    [ProducesResponseType<ErrorEnvelope>(404)]
+    public async Task<IActionResult> Delete(string id, CancellationToken cancellationToken)
+    {
+        await backups.DeleteAsync(id, cancellationToken);
+        return NoContent();
+    }
+
     [HttpPost("{id}/restore")]
     [ProducesResponseType<ErrorEnvelope>(400)]
     [ProducesResponseType<ErrorEnvelope>(404)]

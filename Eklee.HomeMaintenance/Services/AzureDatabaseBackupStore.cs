@@ -104,6 +104,28 @@ public sealed class AzureDatabaseBackupStore(IConfiguration configuration, IHost
         }
     }
 
+    public async Task DeleteAsync(string id, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var blob = CreateContainer().GetBlobClient(id);
+            var properties = await blob.GetPropertiesAsync(cancellationToken: cancellationToken);
+            if (!properties.Value.Metadata.TryGetValue("verified", out var verified) || verified != "true")
+            {
+                throw new ApiException(404, ErrorCode.NOT_FOUND, "Backup not found.");
+            }
+            await blob.DeleteAsync(conditions: new BlobRequestConditions { IfMatch = properties.Value.ETag }, cancellationToken: cancellationToken);
+        }
+        catch (RequestFailedException exception) when (exception.Status == 404)
+        {
+            throw new ApiException(404, ErrorCode.NOT_FOUND, "Backup not found.");
+        }
+        catch (Exception exception) when (exception is RequestFailedException or AuthenticationFailedException or CredentialUnavailableException)
+        {
+            throw SqliteDatabase.Unavailable();
+        }
+    }
+
     private BlobContainerClient CreateContainer()
     {
         var value = configuration["Backups:ContainerUri"];

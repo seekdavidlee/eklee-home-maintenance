@@ -59,6 +59,7 @@ Maintenance routes require Admin or approved-member access. Access request route
 | POST | `/api/database/migrations/{version}/push` | Dev-mode Admin only; applies the first pending migration and returns updated status |
 | GET | `/api/database/backups` | Admin only; list up to 100 verified backups, newest first |
 | POST | `/api/database/backups` | Admin only; create a verified snapshot, returning 204 |
+| DELETE | `/api/database/backups/{id}` | Admin only; delete a verified backup, returning 204 or 404 if not found |
 | POST | `/api/database/backups/{id}/restore` | Admin only; validate and restore a backup, returning 204 |
 | POST | `/api/access/requests` | Submit own request; repeated pending submissions return the existing status |
 | GET | `/api/access/requests` | Admin list; `status=Pending`, `Approved`, or `Declined`, plus `page` and `pageSize` |

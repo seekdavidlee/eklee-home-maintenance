@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Alert, Button, IconButton, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tooltip, Typography } from '@mui/material';
 import BackupOutlined from '@mui/icons-material/BackupOutlined';
+import DeleteOutline from '@mui/icons-material/DeleteOutlined';
 import RefreshOutlined from '@mui/icons-material/RefreshOutlined';
 import RestoreOutlined from '@mui/icons-material/RestoreOutlined';
 import { Confirmation } from '../components/Confirmation';
@@ -14,7 +15,7 @@ export function Backups() {
   const { api, changed, revision } = useRuntime();
   const backups = useResource(`backups:${revision}`, api.listBackups);
   const create = useMutation();
-  const [selected, setSelected] = useState<DatabaseBackup | null>(null);
+  const [selected, setSelected] = useState<{ backup: DatabaseBackup; action: 'restore' | 'delete' } | null>(null);
   const [message, setMessage] = useState('');
   return <Stack spacing={2}>
     <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
@@ -38,13 +39,20 @@ export function Backups() {
           <TableCell>{new Date(backup.createdAt).toLocaleString()}</TableCell>
           <TableCell>{backup.kind === 'rollback' ? 'Before restore' : 'Manual'}</TableCell>
           <TableCell>{(backup.size / 1024).toFixed(1)} KB</TableCell>
-          <TableCell><Button size="small" startIcon={<RestoreOutlined />} disabled={create.pending} onClick={() => setSelected(backup)}>Restore</Button></TableCell>
+          <TableCell><Stack direction="row" sx={{ alignItems: 'center' }}>
+            <Button size="small" startIcon={<RestoreOutlined />} disabled={create.pending} onClick={() => { setMessage(''); setSelected({ backup, action: 'restore' }); }}>Restore</Button>
+            <Tooltip title="Delete backup"><span><IconButton aria-label="Delete backup" size="small" disabled={create.pending} onClick={() => { setMessage(''); setSelected({ backup, action: 'delete' }); }}><DeleteOutline /></IconButton></span></Tooltip>
+          </Stack></TableCell>
         </TableRow>)}</TableBody>
       </Table>
     </TableContainer>)}
-    {selected && <Confirmation title="Restore this backup?" label="Restore backup" icon={<RestoreOutlined />}
-      write={() => api.restoreBackup(selected.id)} done={() => { setSelected(null); setMessage('Backup restored.'); changed(true); }} close={() => setSelected(null)}>
+    {selected?.action === 'restore' && <Confirmation title="Restore this backup?" label="Restore backup" icon={<RestoreOutlined />}
+      write={() => api.restoreBackup(selected.backup.id)} done={() => { setSelected(null); setMessage('Backup restored.'); changed(true); }} close={() => setSelected(null)}>
       Current data will be replaced. A backup of the current database will be saved before restoring.
+    </Confirmation>}
+    {selected?.action === 'delete' && <Confirmation title="Delete this backup?" label="Delete backup" icon={<DeleteOutline />}
+      write={() => api.deleteBackup(selected.backup.id)} done={() => { setSelected(null); setMessage('Backup deleted.'); changed(); }} close={() => setSelected(null)}>
+      Delete the {selected.backup.kind === 'rollback' ? 'Before restore' : 'Manual'} backup from {new Date(selected.backup.createdAt).toLocaleString()}? This action cannot be undone.
     </Confirmation>}
   </Stack>;
 }

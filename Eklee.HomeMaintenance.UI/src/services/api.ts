@@ -13,6 +13,7 @@ export function createApi(client: AxiosInstance) {
     listBackups: async (signal: AbortSignal) => (await client.get<DatabaseBackup[]>('/database/backups', { signal })).data,
     createBackup: async () => { await client.post('/database/backups', undefined, { timeout: 230000 }); },
     restoreBackup: async (id: string) => { await client.post(`/database/backups/${encodeURIComponent(id)}/restore`, undefined, { timeout: 230000 }); },
+    deleteBackup: async (id: string) => { await client.delete(`/database/backups/${encodeURIComponent(id)}`); },
     changeMigration: async (version: string, operation: 'push' | 'rollback') => {
       await client.post<MigrationStatus>(`/database/migrations/${encodeURIComponent(version)}/${operation}`);
     },
