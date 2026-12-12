@@ -744,13 +744,13 @@ and preserved files: they contain the complete database.
    and chosen blob name. This example requires Bash and `jq`:
 
    ```bash
-   umask 077
-   RECOVERY_DIR=$(mktemp -d)
+   umask 077 &&
+   RECOVERY_DIR=$(mktemp -d) &&
    az storage blob show --account-name "$ACCOUNT" --container-name "$CONTAINER" \
-     --name "$BACKUP_ID" --auth-mode login --output json > "$RECOVERY_DIR/metadata.json"
-   jq -e '.metadata.verified == "true" and (.metadata.applicationversion | type == "string") and (.properties.etag | type == "string")' "$RECOVERY_DIR/metadata.json"
-   BACKUP_VERSION=$(jq -er '.metadata.applicationversion' "$RECOVERY_DIR/metadata.json")
-   BACKUP_ETAG=$(jq -er '.properties.etag' "$RECOVERY_DIR/metadata.json")
+     --name "$BACKUP_ID" --auth-mode login --output json > "$RECOVERY_DIR/metadata.json" &&
+   jq -e '.metadata.verified == "true" and (.metadata.applicationversion | type == "string") and (.properties.etag | type == "string")' "$RECOVERY_DIR/metadata.json" &&
+   BACKUP_VERSION=$(jq -er '.metadata.applicationversion' "$RECOVERY_DIR/metadata.json") &&
+   BACKUP_ETAG=$(jq -er '.properties.etag' "$RECOVERY_DIR/metadata.json") &&
    az storage blob download --account-name "$ACCOUNT" --container-name "$CONTAINER" \
      --name "$BACKUP_ID" --auth-mode login --if-match "$BACKUP_ETAG" \
      --file "$RECOVERY_DIR/backup.db" --overwrite false
