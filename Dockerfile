@@ -46,5 +46,9 @@ COPY --from=backend-e2e /out/ ./
 COPY --from=frontend-e2e --chown=app:app /src/Eklee.HomeMaintenance.UI/dist/ /srv/www/
 
 FROM runtime-base AS runtime
+ARG INFRA_REVISION
+ARG APP_VERSION
+LABEL io.eklee.home-maintenance.minimum-infra-revision="$INFRA_REVISION" \
+	org.opencontainers.image.version="$APP_VERSION"
 COPY --from=backend /out/ ./
 COPY --from=frontend --chown=app:app /src/Eklee.HomeMaintenance.UI/dist/ /srv/www/

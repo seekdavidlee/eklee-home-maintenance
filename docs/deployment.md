@@ -61,7 +61,9 @@ You can also publish [Dockerfile](../Dockerfile) manually. With Docker and GHCR
 authentication already configured, replace the owner and version:
 
 ```powershell
-docker build --platform linux/amd64 -t ghcr.io/<owner>/eklee-home-maintenance:<version> .
+$infraRevision = (Get-Content Deployment/infra-revision.txt -Raw).Trim()
+docker build --platform linux/amd64 --target runtime --build-arg "INFRA_REVISION=$infraRevision" `
+  --build-arg 'APP_VERSION=<version>' -t ghcr.io/<owner>/eklee-home-maintenance:<version> .
 docker push ghcr.io/<owner>/eklee-home-maintenance:<version>
 docker buildx imagetools inspect ghcr.io/<owner>/eklee-home-maintenance:<version>
 ```
@@ -648,6 +650,31 @@ update does not enable scale-to-zero on an older deployment.
 
 Choose full setup when infrastructure or identity settings need reconciliation.
 For maintainer setup, change the profile's digest and rerun the maintainer script.
+
+### Infrastructure Compatibility
+
+Full consumer and maintainer setup record the completed infrastructure revision
+in the Azure resource group's `infraRevision` tag after provisioning and setup
+checks succeed. Maintainer `-E2eOnly` neither provisions nor writes the tag.
+
+Consumer version-only setup and maintainer CI compare that tag with the minimum
+revision on the selected image digest before stopping any replicas. Consumer
+setup displays the current image and, when the image carries version metadata,
+its version; `-WhatIf` runs the same compatibility check without changing the
+Azure deployment. Stable releases also publish `deployment-manifest.json` with
+the release version, image digest reference, and minimum revision.
+
+An untagged environment requires one full setup even if the application version
+is unchanged. For the `0.4.0` backup rollout, use the checkout with the backup
+infrastructure and revision `1`. Maintainers should complete full maintainer setup
+before retrying blocked CI deployments. Don't add or raise the tag manually.
+If the image lacks revision metadata, select a published image that includes it;
+if Azure can't read the tag, check sign-in, subscription, and permissions.
+
+When a new image requires infrastructure changes, increment
+[the infrastructure revision](../Deployment/infra-revision.txt) in the same
+change. Image-only releases that do not need new infrastructure keep the same
+revision.
 
 Share soft-delete retention protects deleted shares for seven days; it is not a
 database backup. Do not run `azd down` unless you intend to remove the environment

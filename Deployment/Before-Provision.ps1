@@ -1,6 +1,7 @@
 #Requires -Version 7.4
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/Setup-Common.ps1"
+$traceSetupCommands = $true
 $environment = Get-SetupEnvironment
 $maintainer = $environment['SETUP_PURPOSE'] -eq 'maintainer'
 $remindersEnabled = $maintainer -or $environment['ENABLE_EMAIL_REMINDERS'] -ceq 'true'
@@ -47,6 +48,7 @@ $vaultName = ''
 $releaseVaultName = ''
 $branchVaultName = ''
 if ($remindersEnabled) {
+    Write-Host 'Preparing reminder Key Vaults...'
     if (-not $groupExists) {
         $null = Invoke-SetupCommand az @('group', 'create', '--name', $target.resourceGroupName,
             '--location', $target.location, '--subscription', $target.subscriptionId, '--tags',
@@ -70,6 +72,7 @@ $null = Invoke-SetupCommand azd @('env', 'set', 'REMINDER_CADENCE_HOURS', $caden
 $null = Invoke-SetupCommand azd @('env', 'set', 'REMINDER_VAULT_NAME', $vaultName)
 $null = Invoke-SetupCommand azd @('env', 'set', 'RELEASE_REMINDER_VAULT_NAME', $releaseVaultName)
 $null = Invoke-SetupCommand azd @('env', 'set', 'BRANCH_REMINDER_VAULT_NAME', $branchVaultName)
+Write-Host 'Preparing Microsoft Entra application registrations...'
 $api = Get-SetupApplication "$($target.appRegistrationName)-api"
 $spa = Get-SetupApplication "$($target.appRegistrationName)-spa"
 foreach ($application in @($api, $spa)) {

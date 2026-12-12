@@ -114,6 +114,8 @@ jobs:
           printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           tested_digest=$(docker buildx imagetools inspect "$IMAGE:$TESTED_RUN_TAG" --format '{{.Manifest.Digest}}')
           [[ "$tested_digest" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo '::error::Tested image digest is unavailable.'; exit 1; }
+          infra_revision=$(docker buildx imagetools inspect "$IMAGE@$tested_digest" --format '{{json .Image}}' | jq -er '.config.Labels["io.eklee.home-maintenance.minimum-infra-revision"]')
+          [[ "$infra_revision" =~ ^[1-9][0-9]{0,8}$ ]] || { echo '::error::Invalid infrastructure requirement on the tested image.'; exit 1; }
           docker manifest inspect "$IMAGE:$VERSION" >/dev/null 2>&1 && image_exists=true || image_exists=false
           if [[ "$image_exists" == true ]]; then
             release_digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{.Manifest.Digest}}')
@@ -143,8 +145,18 @@ jobs:
             [[ "$release_digest" == "$tested_digest" ]] || { echo '::error::Published image digest changed.'; exit 1; }
           fi
 
+          manifest_dir=$(mktemp -d)
+          trap 'rm -rf "$manifest_dir"' EXIT
+          manifest="$manifest_dir/deployment-manifest.json"
+          jq -n --arg version "$VERSION" --arg image "$IMAGE@$tested_digest" --argjson minimumInfraRevision "$infra_revision" \
+            '{version: $version, image: $image, minimumInfraRevision: $minimumInfraRevision}' > "$manifest"
           if [[ "$release_exists" == false ]]; then
-            gh release create "$VERSION" --target "$MERGE_SHA" --title "$VERSION" --generate-notes
+            gh release create "$VERSION" "$manifest" --target "$MERGE_SHA" --title "$VERSION" --generate-notes
+          elif gh release view "$VERSION" --json assets | jq -e 'any(.assets[]; .name == "deployment-manifest.json")' >/dev/null; then
+            gh release download "$VERSION" --pattern deployment-manifest.json --output "$manifest_dir/existing.json"
+            cmp "$manifest" "$manifest_dir/existing.json"
+          else
+            gh release upload "$VERSION" "$manifest"
           fi
 
   cleanup-release-image:
