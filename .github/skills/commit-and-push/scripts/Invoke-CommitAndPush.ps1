@@ -59,7 +59,7 @@ try {
     $Staged = @((Invoke-SkillCommand git @('diff', '--cached', '--name-only', '-z', '--no-renames')) -split "`0" | Where-Object { $_ })
     if (-not $Staged.Count) { throw 'No selected changes were staged.' }
     if (@($Staged | Where-Object { $_ -cnotin $TaskFiles }).Count) { throw 'Staged files exceed the approved scope; stop without committing.' }
-    $null = Invoke-SkillCommand git @('commit', '-m', $FinalMessage)
+    $null = Invoke-SkillCommand git @('commit', '--cleanup=verbatim', '-m', $FinalMessage)
     $Commit = (Invoke-SkillCommand git @('rev-parse', 'HEAD')).Trim()
     $CommittedMessage = (Invoke-SkillCommand git @('show', '-s', '--format=%B', $Commit)).TrimEnd() -replace "`r`n", "`n"
     $Parent = (Invoke-SkillCommand git @('rev-parse', 'HEAD^')).Trim()
