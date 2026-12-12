@@ -9,7 +9,7 @@ export function createApiClient(session: Session, adapter?: AxiosAdapter) {
   const client = axios.create({ baseURL, timeout: 30000, adapter });
   client.interceptors.request.use(async request => {
     if (request.signal?.aborted) throw new axios.CanceledError();
-    if (!request.url || !/^\/(?:(?:activities|maintenance-entries)(?:\/\d+(?:\/archive)?)?|activities\/\d+\/reminders(?:\/\d+)?|equipment(?:\/\d+)?|access\/(?:me|requests(?:\/\d+\/(?:approve|decline|revoke))?)|reminders\/(?:status|smtp)|jobs\/(?:executions|trigger)|database\/migrations(?:\/\d{14}\/(?:push|rollback))?)$/.test(request.url)) {
+    if (!request.url || !/^\/(?:(?:activities|maintenance-entries)(?:\/\d+(?:\/archive)?)?|activities\/\d+\/reminders(?:\/\d+)?|equipment(?:\/\d+)?|access\/(?:me|requests(?:\/\d+\/(?:approve|decline|revoke))?)|reminders\/(?:status|smtp)|jobs\/(?:executions|trigger)|database\/migrations(?:\/\d{14}\/(?:push|rollback))?|database\/backups(?:\/[0-9]{19}-[a-f0-9]{32}\.db\/restore)?)$/.test(request.url)) {
       throw new Error('Unsupported API path.');
     }
     request.baseURL = baseURL;

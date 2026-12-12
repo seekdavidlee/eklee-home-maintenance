@@ -12,6 +12,25 @@ public sealed class SchemaInitializerTests : IDisposable
     private readonly SqliteFixture fixture = new();
 
     [Fact]
+    public async Task DatabaseOperationsWaitForEarlierOperations()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = fixture.Database.ExecuteAsync(async connection =>
+        {
+            entered.SetResult();
+            await release.Task;
+            return true;
+        });
+        await entered.Task;
+        var second = fixture.Database.HealthAsync();
+        Assert.False(second.IsCompleted);
+        release.SetResult();
+        Assert.True(await first);
+        Assert.True(await second);
+    }
+
+    [Fact]
     public async Task AccessRequestMigrationPreservesExistingRecordsAndStartsEmpty()
     {
         var activity = await fixture.Activities.CreateAsync(new("Existing", null));

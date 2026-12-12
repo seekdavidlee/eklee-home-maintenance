@@ -1,0 +1,258 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Eklee.HomeMaintenance.Models;
+using Eklee.HomeMaintenance.Services;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Eklee.HomeMaintenance.Tests;
+
+public sealed class DatabaseBackupServiceTests : IDisposable
+{
+    private readonly SqliteFixture fixture = new();
+    private readonly FakeBackupStore store = new();
+    private readonly JobExecutionGate jobs = new();
+    private readonly BackupApplicationVersion version = new(new Version(0, 4, 0));
+
+    [Fact]
+    public void EmbeddedBackupVersionMatchesReleaseManifest()
+    {
+        var path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../Eklee.HomeMaintenance.UI/package.json"));
+        using var manifest = JsonDocument.Parse(File.ReadAllText(path));
+        Assert.Equal(manifest.RootElement.GetProperty("version").GetString(), BackupApplicationVersion.FromReleaseManifest().Value.ToString());
+    }
+
+    [Fact]
+    public async Task BackupEndpointsRequireAdminAndWorkOutsideDevMode()
+    {
+        using var factory = new ApiFactory(environment: "Production", customize: services => services.AddSingleton<IDatabaseBackupStore>(store));
+        using var anonymous = factory.CreateClient();
+        using var admin = factory.AuthorizedClient();
+        var memberId = Guid.NewGuid().ToString();
+        using var member = factory.AuthorizedClient(factory.Token([new("tid", ApiFactory.Tenant), new("oid", memberId), new("scp", ApiFactory.Scope)]));
+        await member.PostAsync("/api/access/requests", null);
+        var request = Assert.Single((await admin.GetFromJsonAsync<PagedResult<AccessRequest>>("/api/access/requests"))!.Items);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/access/requests/{request.Id}/approve", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/database/backups")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync("/api/database/backups")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await member.PostAsync("/api/database/backups", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await member.PostAsync("/api/database/backups/123/restore", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync("/api/database/backups", null)).StatusCode);
+        var backup = Assert.Single((await admin.GetFromJsonAsync<DatabaseBackup[]>("/api/database/backups"))!);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/database/backups/{backup.Id}/restore", null)).StatusCode);
+    }
+
+    [Fact]
+    public async Task RestoreRecoversRecordsAndPreservesCurrentDatabase()
+    {
+        var service = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs, version);
+        var activity = await fixture.Activities.CreateAsync(new("Before", null));
+        await fixture.Entries.CreateAsync(new(activity.Id, "2026-12-12", "Original"));
+        await service.CreateAsync(default);
+        var backup = Assert.Single(await service.ListAsync(default));
+        await fixture.Activities.UpdateAsync(activity.Id, new("After", null));
+
+        await service.RestoreAsync(backup.Id, default);
+
+        Assert.Equal("Before", (await fixture.Activities.GetAsync(activity.Id)).Name);
+        Assert.Equal("Original", Assert.Single((await fixture.Entries.ListAsync(new())).Items).Notes);
+        Assert.True(await fixture.Database.HealthAsync());
+        var rollback = Assert.Single(await service.ListAsync(default), item => item.Kind == "rollback");
+        await service.RestoreAsync(rollback.Id, default);
+        Assert.Equal("After", (await fixture.Activities.GetAsync(activity.Id)).Name);
+    }
+
+    [Fact]
+    public async Task CorruptBackupAndFailedRollbackDoNotReplaceLiveData()
+    {
+        var service = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs, version);
+        var activity = await fixture.Activities.CreateAsync(new("Current", null));
+        await service.CreateAsync(default);
+        var backup = Assert.Single(await service.ListAsync(default));
+        store.Items[backup.Id] = ("manual", [1, 2, 3]);
+        var error = await Assert.ThrowsAsync<ApiException>(() => service.RestoreAsync(backup.Id, default));
+        Assert.Equal(422, error.StatusCode);
+        Assert.Equal("Current", (await fixture.Activities.GetAsync(activity.Id)).Name);
+
+        await service.CreateAsync(default);
+        var valid = (await service.ListAsync(default)).First(item => item.Id != backup.Id);
+        store.FailUploads = true;
+        var unavailable = await Assert.ThrowsAsync<ApiException>(() => service.RestoreAsync(valid.Id, default));
+        Assert.Equal(503, unavailable.StatusCode);
+        Assert.Equal("Current", (await fixture.Activities.GetAsync(activity.Id)).Name);
+    }
+
+    [Fact]
+    public async Task RestoreAndBackgroundJobsCannotOverlap()
+    {
+        var service = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs, version);
+        await service.CreateAsync(default);
+        var backup = Assert.Single(await service.ListAsync(default));
+        using (jobs.EnterJob())
+        {
+            var error = await Assert.ThrowsAsync<ApiException>(() => service.RestoreAsync(backup.Id, default));
+            Assert.Equal(409, error.StatusCode);
+        }
+        using (jobs.EnterRestore())
+        {
+            var error = Assert.Throws<ApiException>(() => jobs.EnterJob());
+            Assert.Equal(409, error.StatusCode);
+        }
+        await service.RestoreAsync(backup.Id, default);
+    }
+
+    [Fact]
+    public async Task FailedUploadVerificationDoesNotExposeBackup()
+    {
+        var service = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs, version);
+        store.CorruptVerification = true;
+        var error = await Assert.ThrowsAsync<ApiException>(() => service.CreateAsync(default));
+        Assert.Equal(503, error.StatusCode);
+        Assert.Empty(await service.ListAsync(default));
+        var id = Assert.Single(store.Items).Key;
+        var missing = await Assert.ThrowsAsync<ApiException>(() => service.RestoreAsync(id, default));
+        Assert.Equal(404, missing.StatusCode);
+    }
+
+    [Fact]
+    public async Task RestoreDoesNotReplaceInvalidLiveDatabase()
+    {
+        var service = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs, version);
+        await service.CreateAsync(default);
+        var backup = Assert.Single(await service.ListAsync(default));
+        await using (var connection = await fixture.OpenAsync())
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = "PRAGMA foreign_keys=OFF; INSERT INTO MaintenanceEntries (ActivityId, MaintenanceDate) VALUES (999, '2026-12-12');";
+            await command.ExecuteNonQueryAsync();
+        }
+        var error = await Assert.ThrowsAsync<ApiException>(() => service.RestoreAsync(backup.Id, default));
+        Assert.Equal(422, error.StatusCode);
+        Assert.Equal("The current database cannot be preserved for rollback.", error.Message);
+        Assert.Single(await service.ListAsync(default));
+        Assert.Single((await fixture.Entries.ListAsync(new())).Items);
+    }
+
+    [Theory]
+    [InlineData("0.4.0", true)]
+    [InlineData("0.4.1", true)]
+    [InlineData("0.4.999", true)]
+    [InlineData("0.5.0", false)]
+    [InlineData("1.4.0", false)]
+    [InlineData(null, false)]
+    [InlineData("invalid", false)]
+    [InlineData("0.4", false)]
+    [InlineData("0.4.1.0", false)]
+    public async Task RestoreRequiresMatchingMajorMinorVersion(string? backupVersion, bool compatible)
+    {
+        var service = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs, version);
+        var activity = await fixture.Activities.CreateAsync(new("Before", null));
+        await service.CreateAsync(default);
+        var backup = Assert.Single(await service.ListAsync(default));
+        Assert.Equal("0.4.0", store.ApplicationVersions[backup.Id]);
+        await fixture.Activities.UpdateAsync(activity.Id, new("After", null));
+        store.ApplicationVersions[backup.Id] = backupVersion;
+        if (compatible)
+        {
+            await service.RestoreAsync(backup.Id, default);
+            Assert.Equal("Before", (await fixture.Activities.GetAsync(activity.Id)).Name);
+            var rollback = Assert.Single(await service.ListAsync(default), item => item.Kind == "rollback");
+            Assert.Equal("0.4.0", store.ApplicationVersions[rollback.Id]);
+        }
+        else
+        {
+            var error = await Assert.ThrowsAsync<ApiException>(() => service.RestoreAsync(backup.Id, default));
+            Assert.Equal(422, error.StatusCode);
+            Assert.Equal("After", (await fixture.Activities.GetAsync(activity.Id)).Name);
+            Assert.Single(await service.ListAsync(default));
+        }
+    }
+
+    [Fact]
+    public async Task OlderPatchBackupCanRestoreToNewerPatch()
+    {
+        var source = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs, version);
+        var activity = await fixture.Activities.CreateAsync(new("Before", null));
+        await source.CreateAsync(default);
+        var backup = Assert.Single(await source.ListAsync(default));
+        await fixture.Activities.UpdateAsync(activity.Id, new("After", null));
+        var target = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs,
+            new BackupApplicationVersion(new Version(0, 4, 7)));
+
+        await target.RestoreAsync(backup.Id, default);
+
+        Assert.Equal("Before", (await fixture.Activities.GetAsync(activity.Id)).Name);
+        var rollback = Assert.Single(await target.ListAsync(default), item => item.Kind == "rollback");
+        Assert.Equal("0.4.7", store.ApplicationVersions[rollback.Id]);
+    }
+
+    [Fact]
+    public async Task MatchingMinorVersionDoesNotBypassSchemaValidation()
+    {
+        var service = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs, version);
+        var activity = await fixture.Activities.CreateAsync(new("Before", null));
+        await service.CreateAsync(default);
+        var backup = Assert.Single(await service.ListAsync(default));
+        var path = Path.Combine(fixture.Root, "incompatible.db");
+        await File.WriteAllBytesAsync(path, store.Items[backup.Id].Data);
+        await using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = path, Mode = SqliteOpenMode.ReadWrite, Pooling = false
+        }.ToString()))
+        {
+            await connection.OpenAsync();
+            using var command = connection.CreateCommand();
+            command.CommandText = "CREATE TABLE UnexpectedTable (Id INTEGER PRIMARY KEY);";
+            await command.ExecuteNonQueryAsync();
+        }
+        store.Items[backup.Id] = ("manual", await File.ReadAllBytesAsync(path));
+        store.ApplicationVersions[backup.Id] = "0.4.99";
+        await fixture.Activities.UpdateAsync(activity.Id, new("After", null));
+
+        var error = await Assert.ThrowsAsync<ApiException>(() => service.RestoreAsync(backup.Id, default));
+
+        Assert.Equal(422, error.StatusCode);
+        Assert.Equal("After", (await fixture.Activities.GetAsync(activity.Id)).Name);
+        Assert.Single(await service.ListAsync(default));
+    }
+
+    public void Dispose() => fixture.Dispose();
+
+    private sealed class FakeBackupStore : IDatabaseBackupStore
+    {
+        public Dictionary<string, (string Kind, byte[] Data)> Items { get; } = [];
+        public Dictionary<string, string?> ApplicationVersions { get; } = [];
+        public HashSet<string> Verified { get; } = [];
+        public bool FailUploads { get; set; }
+        public bool CorruptVerification { get; set; }
+
+        public Task<IReadOnlyList<DatabaseBackup>> ListAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<DatabaseBackup>>(Items.Where(item => Verified.Contains(item.Key)).Select(item =>
+                new DatabaseBackup(item.Key, DateTimeOffset.UtcNow, item.Value.Data.Length, item.Value.Kind)).ToArray());
+
+        public async Task<string> UploadAsync(string id, string kind, string applicationVersion, Stream content, CancellationToken cancellationToken)
+        {
+            if (FailUploads) throw new IOException("Upload failed.");
+            using var buffer = new MemoryStream();
+            await content.CopyToAsync(buffer, cancellationToken);
+            Items.Add(id, (kind, buffer.ToArray()));
+            ApplicationVersions.Add(id, applicationVersion);
+            return "version";
+        }
+
+        public Task MarkVerifiedAsync(string id, string version, CancellationToken cancellationToken)
+        {
+            Verified.Add(id);
+            return Task.CompletedTask;
+        }
+
+        public async Task<string?> DownloadAsync(string id, Stream destination, string? version, CancellationToken cancellationToken)
+        {
+            if (!Items.TryGetValue(id, out var item) || (version is null && !Verified.Contains(id)))
+                throw new ApiException(404, ErrorCode.NOT_FOUND, "Backup not found.");
+            await destination.WriteAsync(version is not null && CorruptVerification ? [1, 2, 3] : item.Data, cancellationToken);
+            return ApplicationVersions[id];
+        }
+    }
+}

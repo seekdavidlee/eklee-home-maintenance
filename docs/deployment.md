@@ -649,11 +649,54 @@ update does not enable scale-to-zero on an older deployment.
 Choose full setup when infrastructure or identity settings need reconciliation.
 For maintainer setup, change the profile's digest and rerun the maintainer script.
 
-Back up the database while all revisions are inactive, retaining any rollback
-journal until SQLite recovery has completed. Share soft-delete retention protects
-deleted shares for seven days; it is not a database backup. Do not run `azd down`
-unless you intend to remove the environment and its persisted data. Never commit
-local azd environments, profiles, database files, or backups.
+Share soft-delete retention protects deleted shares for seven days; it is not a
+database backup. Do not run `azd down` unless you intend to remove the environment
+and its persisted data. Never commit local azd environments, profiles, database
+files, or backups.
+
+## Database Backup And Recovery
+
+Full setup provisions a private blob container in the same storage account and a
+managed identity with access limited to that container. Version-only updates do
+not provision these resources. Role-assignment permissions are required during
+full setup, and blob access can take time to propagate. Each deployed database has
+its own container. The API uses its identity, not browser credentials or storage
+keys, to access backups.
+
+In **Settings > Backups**, the app Admin can create a backup or restore a selected
+copy. Restore validates the selected database and saves a verified copy of current
+data before replacing it. The list identifies that copy as **Before restore**; use
+it to undo a restore. The API serializes database operations within the app while
+the backup or restore runs. Database requests can wait during this operation.
+Restore is rejected while a background job is running, and new jobs are rejected
+while restore is in progress. This coordination applies only to the same process.
+Backups are limited to 256 MiB, and the list shows up to the 100 most recent copies.
+Restore requires the backup and running application to have the same major and
+minor release version; patch versions can differ. Backups without valid version
+metadata cannot be restored by this workflow.
+
+This workflow requires the app to be running with a healthy live database whose
+migration history and schema match the selected backup. In particular, it cannot
+recover an already corrupt database that prevents startup or readiness, and it
+cannot restore an older schema after a migration. A missing database may be
+initialized as empty on startup; do not treat that as recovered data. Recovery
+from these cases is not yet implemented in the app.
+
+The single-writer warning above still applies. The application cannot detect other
+clients or prevent a concurrent deployment or platform-created replica from writing
+the share. Stop those writers before restoring. This shared account is not an
+independent disaster-recovery location: account deletion or compromise can affect
+both the live database and its backups. Retain the matching reminder encryption key
+separately. Choose backup frequency, retention, off-account copies and restore-drill
+cadence for your recovery objectives; no automatic schedule or deletion is configured.
+
+Before relying on recovery, perform a drill in a separate test environment: create
+an activity and dated entry, create a backup, change the records, and restore the
+backup through Settings. Confirm the original activity and entry reappear and
+`/api/health` reports healthy SQLite. If recovery fails, do not resume normal use.
+The **Before restore** copy can be restored only while the app and its live
+database remain available and compatible; otherwise recovery is not available
+through the current UI.
 
 ## Verification
 

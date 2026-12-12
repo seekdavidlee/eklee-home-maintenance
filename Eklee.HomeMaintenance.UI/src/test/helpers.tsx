@@ -18,6 +18,9 @@ export function testApi() {
   return {
     getAccess: vi.fn().mockResolvedValue({ role: 'Admin', status: null }),
     getMigrations: vi.fn().mockResolvedValue({ applied: [], rollbackVersion: null, pushVersion: null }),
+    listBackups: vi.fn().mockResolvedValue([]),
+    createBackup: vi.fn().mockResolvedValue(undefined),
+    restoreBackup: vi.fn().mockResolvedValue(undefined),
     changeMigration: vi.fn().mockResolvedValue(undefined),
     requestAccess: vi.fn().mockResolvedValue({ role: 'None', status: 'Pending' }),
     listAccessRequests: vi.fn().mockResolvedValue({ items: [], page: 1, pageSize: 20, totalCount: 0 }),

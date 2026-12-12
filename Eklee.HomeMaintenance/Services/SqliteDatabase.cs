@@ -7,11 +7,13 @@ public sealed class SqliteDatabase(string? connectionString, string contentRoot,
     ILogger<SqliteDatabase>? logger = null, bool devMode = false)
 {
     private static readonly string MigrationsRoot = Path.Combine(AppContext.BaseDirectory, "database");
+    private readonly SemaphoreSlim operationGate = new(1, 1);
     public bool DevMode { get; } = devMode;
 
     public async Task<T> ExecuteAsync<T>(Func<SqliteConnection, Task<T>> operation,
         CancellationToken cancellationToken = default)
     {
+        await operationGate.WaitAsync(cancellationToken);
         try
         {
             if (string.IsNullOrWhiteSpace(connectionString) || lockTimeoutSeconds is < 1 or > 5)
@@ -45,6 +47,10 @@ public sealed class SqliteDatabase(string? connectionString, string contentRoot,
                 (exception as SqliteException)?.SqliteErrorCode,
                 (exception as SqliteException)?.SqliteExtendedErrorCode);
             throw Unavailable();
+        }
+        finally
+        {
+            operationGate.Release();
         }
     }
 

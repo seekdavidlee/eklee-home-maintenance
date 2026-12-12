@@ -18,6 +18,7 @@ COPY Directory.Packages.props global.json ./
 COPY Eklee.HomeMaintenance/Eklee.HomeMaintenance.csproj Eklee.HomeMaintenance/
 RUN dotnet restore Eklee.HomeMaintenance/Eklee.HomeMaintenance.csproj
 COPY Eklee.HomeMaintenance/ Eklee.HomeMaintenance/
+COPY Eklee.HomeMaintenance.UI/package.json Eklee.HomeMaintenance.UI/
 
 FROM backend-source AS backend
 RUN dotnet publish Eklee.HomeMaintenance/Eklee.HomeMaintenance.csproj -c Release --no-restore -o /out

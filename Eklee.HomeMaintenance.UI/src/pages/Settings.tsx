@@ -3,6 +3,7 @@ import MailOutlined from '@mui/icons-material/MailOutlined';
 import ScheduleOutlined from '@mui/icons-material/ScheduleOutlined';
 import PeopleAltOutlined from '@mui/icons-material/PeopleAltOutlined';
 import StorageOutlined from '@mui/icons-material/StorageOutlined';
+import BackupOutlined from '@mui/icons-material/BackupOutlined';
 import { NavLink, Outlet } from 'react-router-dom';
 
 const reminderSections = [
@@ -13,6 +14,7 @@ const reminderSections = [
 export function Settings({ showReminders, showDatabase }: { showReminders: boolean; showDatabase: boolean }) {
   const sections = [
     { path: 'users', label: 'Users', icon: PeopleAltOutlined },
+    { path: 'backups', label: 'Backups', icon: BackupOutlined },
     ...(showReminders ? reminderSections : []),
     ...(showDatabase ? [{ path: 'database', label: 'Database', icon: StorageOutlined }] : []),
   ];
