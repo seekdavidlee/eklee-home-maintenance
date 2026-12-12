@@ -243,10 +243,13 @@ maintenance entries, equipment, and access requests remain. After deployment,
 startup applies `20261206130611` automatically, whether or not dev mode is
 enabled. Reconfigure SMTP and recreate reminders afterward.
 
-Migration `20261212212121` enables recurrence for saved reminders without
+Migration `20261212215015` enables recurrence for saved reminders without
 changing their settings or delivery history. New reminders default to one-time.
-Rolling back this migration removes the recurrence setting and re-armed dates,
-but preserves reminder records and deliveries.
+It preserves a pending cycle when a completion logged
+before the upgrade already advanced the due date past the last sent cycle.
+The normal send window still applies. Rolling back removes the recurrence
+setting and re-armed dates, but preserves reminder records and deliveries.
+
 Local incremental build or publish output can retain the retired migration
 directories. Remove those directories from generated `bin` and publish output,
 or use a fresh artifacts directory, before running the new version locally.

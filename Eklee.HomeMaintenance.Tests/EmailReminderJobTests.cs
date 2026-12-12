@@ -11,6 +11,48 @@ public sealed class EmailReminderJobTests
     private static readonly DateTimeOffset Start = new(2026, 12, 5, 14, 0, 0, TimeSpan.Zero);
 
     [Fact]
+    public async Task UpgradePreservesPendingReminderForCompletionLoggedBeforeUpgrade()
+    {
+        using var fixture = new SqliteFixture();
+        var settings = CreateSettings(fixture);
+        var activity = await ConfigureReminderAsync(fixture, settings);
+        await fixture.Activities.UpdateAsync(activity.Id, new("Activity", null, new(1, "months", "2027-01-31")));
+        var reminder = Assert.Single(await settings.ListAsync(activity.Id, CancellationToken.None));
+        await settings.SaveAsync(activity.Id, reminder.Id, new(7, 9, "America/Los_Angeles"), CancellationToken.None);
+        var mailer = new RecordingMailer();
+        var job = new EmailReminderJob(fixture.Database, settings, mailer, NullLogger<EmailReminderJob>.Instance);
+        await job.RunAsync(new DateTimeOffset(2027, 1, 24, 17, 0, 0, TimeSpan.Zero), CancellationToken.None);
+        Assert.Equal(1, mailer.Attempts);
+
+        await using (var connection = await fixture.OpenAsync())
+        {
+            var root = Path.Combine(AppContext.BaseDirectory, "database");
+            var status = await SchemaInitializer.GetStatusAsync(connection, root, default);
+            while (status.RollbackVersion is { } version && version != "20261206130611")
+            {
+                status = (await SchemaInitializer.ChangeAsync(connection, root, version, true, default))!;
+            }
+            using var completion = SqliteDatabase.Command(connection, null, """
+                INSERT INTO MaintenanceEntries (ActivityId, MaintenanceDate) VALUES ($activity, '2027-01-31');
+                """, ("$activity", activity.Id));
+            await completion.ExecuteNonQueryAsync();
+            await SchemaInitializer.InitializeAsync(connection, root);
+        }
+
+        var pendingSend = new DateTimeOffset(2027, 2, 21, 17, 0, 0, TimeSpan.Zero);
+        await job.RunAsync(pendingSend.AddHours(-1), CancellationToken.None);
+        Assert.Equal(1, mailer.Attempts);
+        await job.RunAsync(pendingSend, CancellationToken.None);
+        await job.RunAsync(pendingSend, CancellationToken.None);
+
+        Assert.Equal(2, mailer.Attempts);
+        var migrated = Assert.Single(await settings.ListAsync(activity.Id, CancellationToken.None));
+        Assert.Equal(reminder.Id, migrated.Id);
+        Assert.True(migrated.Recurring);
+        Assert.Equal("2027-02-28", migrated.Delivery!.DueDate);
+    }
+
+    [Fact]
     public async Task SentOneTimeReminderDoesNotSendAfterCompletionAdvancesDueDate()
     {
         using var fixture = new SqliteFixture();

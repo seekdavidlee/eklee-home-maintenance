@@ -8,7 +8,7 @@ namespace Eklee.HomeMaintenance.Tests;
 public sealed class SchemaInitializerTests : IDisposable
 {
     private const string ReminderVersion = "20261206130611";
-    private const string RecurrenceVersion = "20261212212121";
+    private const string RecurrenceVersion = "20261212215015";
     private const string TestVersion = "20991231000000";
     private readonly SqliteFixture fixture = new();
 
