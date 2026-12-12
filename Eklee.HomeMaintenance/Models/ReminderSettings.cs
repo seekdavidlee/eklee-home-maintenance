@@ -8,6 +8,6 @@ public sealed record SmtpSettingsRequest(string? Username, string? Sender, strin
 
 public sealed record ReminderDelivery(string DueDate, string State, string AttemptHour);
 
-public sealed record ActivityReminder(long Id, int DaysBefore, int LocalHour, string TimeZone, ReminderDelivery? Delivery = null);
+public sealed record ActivityReminder(long Id, int DaysBefore, int LocalHour, string TimeZone, bool Recurring, ReminderDelivery? Delivery = null);
 
-public sealed record ActivityReminderRequest(int? DaysBefore, int? LocalHour, string? TimeZone);
+public sealed record ActivityReminderRequest(int? DaysBefore, int? LocalHour, string? TimeZone, bool Recurring = false);

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, MenuItem, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton, MenuItem, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import Add from '@mui/icons-material/Add';
 import CheckCircleOutline from '@mui/icons-material/CheckCircleOutlined';
 import ContentCopyOutlined from '@mui/icons-material/ContentCopyOutlined';
@@ -15,7 +15,7 @@ import { Empty, Failure, Loading } from './States';
 
 const zones = { 'America/New_York': 'US Eastern', 'America/Chicago': 'US Central', 'America/Los_Angeles': 'US Pacific' };
 const hours = Array.from({ length: 24 }, (_, hour) => `${hour % 12 || 12}:00 ${hour < 12 ? 'AM' : 'PM'}`);
-const initial = { id: null, days: '0', hour: 9, zone: 'America/New_York' };
+const initial = { id: null, days: '0', hour: 9, zone: 'America/New_York', recurring: false };
 const deliveryLabels = { Claimed: 'Delivery in progress or uncertain', Sent: 'Sent', Retry: 'Delivery failed (temporary error)', Failed: 'Delivery failed' };
 
 function attemptDateTime(attemptHour: string, timeZone: string) {
@@ -37,7 +37,7 @@ export function ActivityReminders({ activityId }: { activityId: number }) {
 
   function open(reminder?: ActivityReminder, duplicate = false) {
     setFailed(false);
-    setForm(reminder ? { id: duplicate ? null : reminder.id, days: String(reminder.daysBefore), hour: reminder.localHour, zone: reminder.timeZone } : initial);
+    setForm(reminder ? { id: duplicate ? null : reminder.id, days: String(reminder.daysBefore), hour: reminder.localHour, zone: reminder.timeZone, recurring: reminder.recurring } : initial);
   }
 
   async function save() {
@@ -47,7 +47,7 @@ export function ActivityReminders({ activityId }: { activityId: number }) {
     setBusy(true);
     setFailed(false);
     try {
-      await api.saveReminder(activityId, form.id, { daysBefore, localHour: form.hour, timeZone: form.zone });
+      await api.saveReminder(activityId, form.id, { daysBefore, localHour: form.hour, timeZone: form.zone, recurring: form.recurring });
       setForm(null);
       result.retry();
     } catch {
@@ -69,6 +69,7 @@ export function ActivityReminders({ activityId }: { activityId: number }) {
     {result.data?.map(reminder => <Stack key={reminder.id} direction="row" sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
       <Stack sx={{ flex: 1, minWidth: 0 }}>
         <Typography>{reminder.daysBefore === 0 ? 'On the due date' : `${reminder.daysBefore} days before`} · {hours[reminder.localHour]} {zones[reminder.timeZone as keyof typeof zones]}</Typography>
+        <Typography variant="body2" color="text.secondary">{reminder.recurring ? 'Recurring' : 'One-time'}</Typography>
         {reminder.delivery && (reminder.delivery.state !== 'Claimed'
           ? <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
             <Tooltip title={deliveryLabels[reminder.delivery.state]}><Box component="span" role="img" tabIndex={0} aria-label={deliveryLabels[reminder.delivery.state]} sx={{ display: 'inline-flex' }}>{reminder.delivery.state === 'Sent' ? <CheckCircleOutline color="success" fontSize="small" /> : <ErrorOutline color="error" fontSize="small" />}</Box></Tooltip>
@@ -92,6 +93,7 @@ export function ActivityReminders({ activityId }: { activityId: number }) {
           <TextField select label="Time zone" value={form.zone} disabled={busy} onChange={event => setForm({ ...form, zone: event.target.value })}>
             {Object.entries(zones).map(([zone, label]) => <MenuItem key={zone} value={zone}>{label}</MenuItem>)}
           </TextField>
+          <FormControlLabel label="Recurring" control={<Checkbox checked={form.recurring} disabled={busy} onChange={event => setForm({ ...form, recurring: event.target.checked })} />} />
         </Stack></DialogContent>
         <DialogActions><Button disabled={busy} onClick={() => setForm(null)}>Cancel</Button><Button variant="contained" type="submit" disabled={busy}>Save reminder</Button></DialogActions>
       </Stack>

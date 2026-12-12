@@ -93,7 +93,7 @@ public sealed class ReminderSettingsService(SqliteDatabase database, IConfigurat
         {
             await ActivityService.FindAsync(connection, null, activityId, cancellationToken);
             using var command = SqliteDatabase.Command(connection, null, """
-                SELECT r.Id, r.DaysBefore, r.LocalHour, r.TimeZone, d.DueDate, d.State, d.AttemptHour
+                SELECT r.Id, r.DaysBefore, r.LocalHour, r.TimeZone, r.Recurring, d.DueDate, d.State, d.AttemptHour
                 FROM ActivityReminders r
                 LEFT JOIN ReminderDeliveries d ON d.ReminderId = r.Id AND d.DueDate = (
                     SELECT DueDate FROM ReminderDeliveries WHERE ReminderId = r.Id ORDER BY AttemptHour DESC, DueDate DESC LIMIT 1)
@@ -103,8 +103,8 @@ public sealed class ReminderSettingsService(SqliteDatabase database, IConfigurat
             var reminders = new List<ActivityReminder>();
             while (await reader.ReadAsync(cancellationToken))
             {
-                var delivery = reader.IsDBNull(4) ? null : new ReminderDelivery(reader.GetString(4), reader.GetString(5), reader.GetString(6));
-                reminders.Add(new(reader.GetInt64(0), reader.GetInt32(1), reader.GetInt32(2), reader.GetString(3), delivery));
+                var delivery = reader.IsDBNull(5) ? null : new ReminderDelivery(reader.GetString(5), reader.GetString(6), reader.GetString(7));
+                reminders.Add(new(reader.GetInt64(0), reader.GetInt32(1), reader.GetInt32(2), reader.GetString(3), reader.GetBoolean(4), delivery));
             }
             return reminders;
         }, cancellationToken);
@@ -146,21 +146,22 @@ public sealed class ReminderSettingsService(SqliteDatabase database, IConfigurat
                 }
             }
             var sql = id.HasValue ? """
-                UPDATE ActivityReminders SET DaysBefore = $days, LocalHour = $hour, TimeZone = $zone
+                UPDATE ActivityReminders SET DaysBefore = $days, LocalHour = $hour, TimeZone = $zone,
+                    Recurring = $recurring, RearmedDueDate = NULL
                 WHERE Id = $id AND ActivityId = $activity RETURNING Id;
                 """ : """
-                INSERT INTO ActivityReminders (ActivityId, DaysBefore, LocalHour, TimeZone)
-                SELECT $activity, $days, $hour, $zone
+                INSERT INTO ActivityReminders (ActivityId, DaysBefore, LocalHour, TimeZone, Recurring)
+                SELECT $activity, $days, $hour, $zone, $recurring
                 WHERE (SELECT COUNT(*) FROM ActivityReminders WHERE ActivityId = $activity) < 5 RETURNING Id;
                 """;
             using var command = SqliteDatabase.Command(connection, transaction, sql, ("$activity", activityId),
-                ("$id", id), ("$days", days), ("$hour", hour), ("$zone", zone));
+                ("$id", id), ("$days", days), ("$hour", hour), ("$zone", zone), ("$recurring", request.Recurring));
             if (await command.ExecuteScalarAsync(cancellationToken) is not long saved)
             {
                 throw id.HasValue ? NotFound() : Invalid("An activity can have at most five reminders.");
             }
             transaction.Commit();
-            return new ActivityReminder(saved, days, hour, zone);
+            return new ActivityReminder(saved, days, hour, zone, request.Recurring);
         }, cancellationToken);
     }
 

@@ -238,6 +238,11 @@ For consumer setup:
 
 ### Delivery Troubleshooting
 
+A sent one-time reminder is not eligible for future due dates. A sent recurring
+reminder becomes eligible when a completion advances the due date, but the job
+still waits for its configured send window. The recurrence upgrade requires no
+SMTP changes; see [migration details](api.md#persistence-and-structure).
+
 If the Container Apps Job logs report that `/app/invoke-scheduled-jobs.sh` is
 missing, check the job image. Older image-only deployments could leave the job
 on an image from before the launcher was added. Update that job to its matching
