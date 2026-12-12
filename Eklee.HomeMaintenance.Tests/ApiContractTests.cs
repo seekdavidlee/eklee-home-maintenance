@@ -270,7 +270,7 @@ public sealed class ApiContractTests
         var paths = json.RootElement.GetProperty("paths");
         var count = paths.EnumerateObject()
             .Sum(path => path.Value.EnumerateObject().Count(operation => methods.Contains(operation.Name)));
-        Assert.Equal(38, count);
+        Assert.Equal(39, count);
         Assert.True(paths.TryGetProperty("/api/access/requests/{id}/approve", out _));
         Assert.True(paths.TryGetProperty("/api/access/requests/{id}/decline", out _));
         Assert.True(paths.TryGetProperty("/api/access/requests/{id}/revoke", out _));
@@ -279,6 +279,7 @@ public sealed class ApiContractTests
         Assert.True(paths.GetProperty("/api/database/migrations/{version}/push").TryGetProperty("post", out _));
         Assert.True(paths.GetProperty("/api/database/backups").TryGetProperty("get", out _));
         Assert.True(paths.GetProperty("/api/database/backups").TryGetProperty("post", out _));
+        Assert.True(paths.GetProperty("/api/database/backups/{id}").TryGetProperty("delete", out _));
         Assert.True(paths.GetProperty("/api/database/backups/{id}/restore").TryGetProperty("post", out _));
         Assert.True(paths.TryGetProperty("/api/activities/{activityId}/reminders/{id}", out _));
         Assert.True(paths.TryGetProperty("/api/reminders/smtp", out _));
