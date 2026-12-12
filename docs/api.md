@@ -135,7 +135,7 @@ supplies the key from [Key Vault](deployment.md#email-reminders).
 | GET | `/api/reminders/smtp` | Admin; `{ server, username, sender, recipient, port }`, or 204 before settings exist |
 | PUT | `/api/reminders/smtp` | Admin; same fields plus write-only `secret`, required on first save; omit to preserve it |
 | GET | `/api/activities/{activityId}/reminders` | Approved users; array of saved reminder settings and latest delivery attempt |
-| POST | `/api/activities/{activityId}/reminders` | Approved users; create `{ daysBefore, localHour, timeZone }`, returns 201 |
+| POST | `/api/activities/{activityId}/reminders` | Approved users; create `{ daysBefore, localHour, timeZone, recurring }`, returns 201 |
 | GET | `/api/activities/{activityId}/reminders/{id}` | Approved users; retrieve one reminder |
 | PUT | `/api/activities/{activityId}/reminders/{id}` | Approved users; replace reminder settings |
 | DELETE | `/api/activities/{activityId}/reminders/{id}` | Approved users; remove the reminder, returns 204 |
@@ -158,15 +158,22 @@ days: `0` is the due date and `1` the previous day. `localHour` is an integer fr
 `0` to `23`. The supported IANA zones are `America/New_York`, `America/Chicago`,
 and `America/Los_Angeles`.
 
-Reminder responses include `delivery`, which is null until an attempt is claimed.
+`recurring` is an optional boolean on create and replace and defaults to `false`
+when omitted. Responses include `recurring` and `delivery`, which is null until
+an attempt is claimed.
 Otherwise, it contains `dueDate`, `attemptHour` in UTC, and `state`: `Claimed`,
 `Sent`, `Retry`, or `Failed`. It represents the latest attempt across due dates.
 The edit restriction persists across future due dates. Deleting a reminder also
 deletes its delivery records; a new reminder has no delivery history.
 
 Delivery uses each active activity's computed `nextDueDate` and all configured
-recipients in SMTP settings. Unscheduled activities or missing credentials skip
-delivery. A nonexistent local hour at spring-forward is skipped; a repeated
+recipients in SMTP settings. A sent one-time reminder cannot send again. After
+a successful completion advances `nextDueDate`, a sent recurring reminder is
+eligible for the new date with the same offset, local hour, and time zone. An
+unsuccessful completion or one that does not advance the due date does not re-arm
+it. Completion neither sends email nor creates a new reminder or delivery record.
+Unscheduled activities or missing credentials skip delivery. A nonexistent
+local hour at spring-forward is skipped; a repeated
 hour at fall-back uses its earlier occurrence. A job checks the current UTC hour
 and never sends before the configured local hour. A first attempt is eligible for
 less than 12 hours after that time. A transient SMTP rejection can be retried
@@ -235,6 +242,11 @@ credentials, reminders, delivery records, and job history. Existing activities,
 maintenance entries, equipment, and access requests remain. After deployment,
 startup applies `20261206130611` automatically, whether or not dev mode is
 enabled. Reconfigure SMTP and recreate reminders afterward.
+
+Migration `20261212212121` enables recurrence for saved reminders without
+changing their settings or delivery history. New reminders default to one-time.
+Rolling back this migration removes the recurrence setting and re-armed dates,
+but preserves reminder records and deliveries.
 Local incremental build or publish output can retain the retired migration
 directories. Remove those directories from generated `bin` and publish output,
 or use a fresh artifacts directory, before running the new version locally.

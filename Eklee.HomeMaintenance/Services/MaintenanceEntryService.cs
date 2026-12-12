@@ -14,12 +14,24 @@ public sealed class MaintenanceEntryService(SqliteDatabase database, IValidator<
         return database.ExecuteAsync(async connection =>
         {
             using var transaction = connection.BeginTransaction(deferred: false);
-            await RequireActiveAsync(connection, transaction, request.ActivityId, cancellationToken);
+            var activity = await RequireActiveAsync(connection, transaction, request.ActivityId, cancellationToken);
             using var command = SqliteDatabase.Command(connection, transaction, """
                 INSERT INTO MaintenanceEntries(ActivityId, MaintenanceDate, Notes)
                 VALUES ($activityId, $date, $notes) RETURNING Id;
                 """, ("$activityId", request.ActivityId), ("$date", CalendarDate.Format(date)), ("$notes", request.Notes));
             var id = Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken));
+            if (activity.Schedule is not null)
+            {
+                var completed = await ActivityService.FindAsync(connection, transaction, activity.Id, cancellationToken);
+                if (string.CompareOrdinal(completed.NextDueDate, activity.NextDueDate) > 0)
+                {
+                    using var rearm = SqliteDatabase.Command(connection, transaction, """
+                        UPDATE ActivityReminders SET RearmedDueDate = $dueDate
+                        WHERE ActivityId = $activityId AND Recurring = 1;
+                        """, ("$dueDate", completed.NextDueDate), ("$activityId", activity.Id));
+                    await rearm.ExecuteNonQueryAsync(cancellationToken);
+                }
+            }
             transaction.Commit();
             return new MaintenanceEntry(id, request.ActivityId, date, request.Notes);
         }, cancellationToken);
@@ -144,7 +156,7 @@ public sealed class MaintenanceEntryService(SqliteDatabase database, IValidator<
         }, cancellationToken);
     }
 
-    private static async Task RequireActiveAsync(SqliteConnection connection, SqliteTransaction transaction,
+    private static async Task<Activity> RequireActiveAsync(SqliteConnection connection, SqliteTransaction transaction,
         long id, CancellationToken cancellationToken)
     {
         var activity = await ActivityService.FindAsync(connection, transaction, id, cancellationToken);
@@ -152,6 +164,7 @@ public sealed class MaintenanceEntryService(SqliteDatabase database, IValidator<
         {
             throw new ApiException(409, ErrorCode.CONFLICT, "An active activity is required.");
         }
+        return activity;
     }
 
     private static async Task<MaintenanceEntry> FindAsync(SqliteConnection connection, SqliteTransaction? transaction,

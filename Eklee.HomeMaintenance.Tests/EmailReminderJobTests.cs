@@ -11,6 +11,88 @@ public sealed class EmailReminderJobTests
     private static readonly DateTimeOffset Start = new(2026, 12, 5, 14, 0, 0, TimeSpan.Zero);
 
     [Fact]
+    public async Task SentOneTimeReminderDoesNotSendAfterCompletionAdvancesDueDate()
+    {
+        using var fixture = new SqliteFixture();
+        var settings = CreateSettings(fixture);
+        var activity = await ConfigureReminderAsync(fixture, settings);
+        var mailer = new RecordingMailer();
+        var job = new EmailReminderJob(fixture.Database, settings, mailer, NullLogger<EmailReminderJob>.Instance);
+
+        await job.RunAsync(Start, CancellationToken.None);
+        await fixture.Entries.CreateAsync(new(activity.Id, "2026-12-05", null));
+        await job.RunAsync(Start.AddMonths(1), CancellationToken.None);
+
+        Assert.Equal(1, mailer.Attempts);
+        var reminder = Assert.Single(await settings.ListAsync(activity.Id, CancellationToken.None));
+        Assert.Equal("2026-12-05", reminder.Delivery!.DueDate);
+    }
+
+    [Fact]
+    public async Task RecurringRemindersReusePacificSendTimesAndKeepDeliveryHistory()
+    {
+        using var fixture = new SqliteFixture();
+        var settings = CreateSettings(fixture);
+        var activity = await ConfigureReminderAsync(fixture, settings);
+        var defaultReminder = Assert.Single(await settings.ListAsync(activity.Id, CancellationToken.None));
+        await fixture.Activities.UpdateAsync(activity.Id, new("Activity", null, new(1, "months", "2026-12-12")));
+        var week = await settings.SaveAsync(activity.Id, defaultReminder.Id, new(7, 9, "America/Los_Angeles", true), CancellationToken.None);
+        var day = await settings.SaveAsync(activity.Id, null, new(1, 9, "America/Los_Angeles", true), CancellationToken.None);
+        var mailer = new RecordingMailer();
+        var job = new EmailReminderJob(fixture.Database, settings, mailer, NullLogger<EmailReminderJob>.Instance);
+
+        var firstSend = Start.AddHours(3);
+        await job.RunAsync(firstSend, CancellationToken.None);
+        await job.RunAsync(firstSend.AddDays(6), CancellationToken.None);
+        Assert.Equal(2, mailer.Attempts);
+        await fixture.Entries.CreateAsync(new(activity.Id, "2026-12-12", null));
+        Assert.Equal(2, mailer.Attempts);
+
+        var nextSend = firstSend.AddMonths(1);
+        await job.RunAsync(nextSend.AddHours(-1), CancellationToken.None);
+        Assert.Equal(2, mailer.Attempts);
+        await job.RunAsync(nextSend, CancellationToken.None);
+        await job.RunAsync(nextSend, CancellationToken.None);
+        Assert.Equal(3, mailer.Attempts);
+        await job.RunAsync(nextSend.AddDays(6).AddHours(-1), CancellationToken.None);
+        Assert.Equal(3, mailer.Attempts);
+        await job.RunAsync(nextSend.AddDays(6), CancellationToken.None);
+        Assert.Equal(4, mailer.Attempts);
+
+        var reminders = await settings.ListAsync(activity.Id, CancellationToken.None);
+        Assert.Equal(new[] { week.Id, day.Id }, reminders.Select(reminder => reminder.Id));
+        Assert.All(reminders, reminder => Assert.Equal("2027-01-12", reminder.Delivery!.DueDate));
+        await using var connection = await fixture.OpenAsync();
+        using var history = SqliteDatabase.Command(connection, null,
+            "SELECT COUNT(*) FROM ReminderDeliveries WHERE DueDate = '2026-12-12' AND State = 'Sent';");
+        Assert.Equal(2L, await history.ExecuteScalarAsync());
+    }
+
+    [Fact]
+    public async Task FailedAndBackdatedCompletionsDoNotRearmSentRecurringReminder()
+    {
+        using var fixture = new SqliteFixture();
+        var settings = CreateSettings(fixture);
+        var activity = await ConfigureReminderAsync(fixture, settings);
+        var reminder = Assert.Single(await settings.ListAsync(activity.Id, CancellationToken.None));
+        await settings.SaveAsync(activity.Id, reminder.Id, new(0, 9, "America/New_York", true), CancellationToken.None);
+        await fixture.Entries.CreateAsync(new(activity.Id, "2026-11-05", null));
+        var mailer = new RecordingMailer();
+        var job = new EmailReminderJob(fixture.Database, settings, mailer, NullLogger<EmailReminderJob>.Instance);
+        await job.RunAsync(Start, CancellationToken.None);
+        Assert.Equal(1, mailer.Attempts);
+
+        await fixture.Activities.UpdateAsync(activity.Id, new("Activity", null, new(2, "months", "2026-12-05")));
+        await Assert.ThrowsAsync<ApiException>(() => fixture.Entries.CreateAsync(new(activity.Id, "not-a-date", null)));
+        await fixture.Entries.CreateAsync(new(activity.Id, "2026-11-04", null));
+        Assert.Equal("2027-01-05", (await fixture.Activities.GetAsync(activity.Id)).NextDueDate);
+        await job.RunAsync(Start.AddMonths(1), CancellationToken.None);
+
+        Assert.Equal(1, mailer.Attempts);
+        Assert.Equal("2026-12-05", Assert.Single(await settings.ListAsync(activity.Id, CancellationToken.None)).Delivery!.DueDate);
+    }
+
+    [Fact]
     public async Task ReminderFirstEncounteredSixHoursAfterSendTimeIsDeliveredOnce()
     {
         using var fixture = new SqliteFixture();

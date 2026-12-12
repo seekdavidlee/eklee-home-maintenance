@@ -155,8 +155,13 @@ does not restore deleted data.
 
 Once SMTP is configured, open an active activity to add, edit, or remove up to
 five reminders. Choose the calendar days before the next due date, a whole local
-hour, and US Eastern, Central, or Pacific time. A reminder shows its latest
-delivery outcome and due date once an attempt is claimed. It cannot be edited
+hour, and US Eastern, Central, or Pacific time. **Recurring** is off for new
+reminders and enabled for reminders saved before the option was introduced.
+Once sent, a recurring reminder is scheduled again only when **Log completion**
+or dashboard **Mark complete** advances the next due date. It keeps the same
+offset, hour, and time zone, and does not send immediately on completion. A sent
+one-time reminder stays sent. A reminder shows its latest delivery outcome and
+due date once an attempt is claimed. It cannot be edited
 after an attempt, including a failed attempt, even for later due dates. Duplicate
 it to create a new reminder with the same settings, subject to the five-reminder
 limit. Removing a reminder deletes its delivery records. Reminder controls are hidden if
