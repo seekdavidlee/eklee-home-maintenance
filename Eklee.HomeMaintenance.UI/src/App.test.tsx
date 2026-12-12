@@ -8,6 +8,72 @@ import { localToday } from './services/validation';
 import { AccessGate } from './auth/AccessGate';
 
 describe('application routes', () => {
+  it('requires confirmation before deleting a backup and refreshes the list', async () => {
+    const api = testApi();
+    const user = userEvent.setup();
+    const backup = { id: '1234567890123456789-0123456789abcdef0123456789abcdef.db', createdAt: '2026-12-12T10:00:00Z', size: 1024, kind: 'manual' as const, restoreSeries: '0.4', isVersionCompatible: false };
+    api.listBackups.mockResolvedValueOnce([backup]).mockResolvedValue([]);
+    render(<TestProviders api={api} path="/settings/backups"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
+    expect(await screen.findByText('Restore on 0.4.x')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Restore' })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Delete backup' }));
+    let dialog = within(await screen.findByRole('dialog', { name: 'Delete this backup?' }));
+    expect(dialog.getByText(/This action cannot be undone/)).toBeVisible();
+    expect(api.deleteBackup).not.toHaveBeenCalled();
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+    expect(api.deleteBackup).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Delete backup' }));
+    dialog = within(await screen.findByRole('dialog', { name: 'Delete this backup?' }));
+    await user.click(dialog.getByRole('button', { name: 'Delete backup' }));
+    expect(api.deleteBackup).toHaveBeenCalledWith(backup.id);
+    expect(await screen.findByText('Backup deleted.')).toBeVisible();
+    expect(await screen.findByText('No backups yet')).toBeVisible();
+  });
+
+  it('keeps the confirmation open when backup deletion fails', async () => {
+    const api = testApi();
+    const user = userEvent.setup();
+    const backup = { id: '1234567890123456789-0123456789abcdef0123456789abcdef.db', createdAt: '2026-12-12T10:00:00Z', size: 1024, kind: 'rollback' as const, restoreSeries: null, isVersionCompatible: false };
+    api.listBackups.mockResolvedValue([backup]);
+    api.deleteBackup.mockRejectedValueOnce(new ApiError(503, 'Backup service unavailable.'));
+    render(<TestProviders api={api} path="/settings/backups"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
+    expect(await screen.findByText('Restore version unknown')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Restore' })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Delete backup' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Delete this backup?' }));
+    expect(dialog.getByText(/Before restore backup/)).toBeVisible();
+    await user.click(dialog.getByRole('button', { name: 'Delete backup' }));
+    expect(await dialog.findByText('Backup service unavailable.')).toBeVisible();
+    expect(api.listBackups).toHaveBeenCalledTimes(1);
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Delete backup' })).toBeVisible();
+  });
+
+  it('lets the Admin create and confirm a restore from Settings', async () => {
+    const api = testApi();
+    const user = userEvent.setup();
+    const backup = { id: '1234567890123456789-0123456789abcdef0123456789abcdef.db', createdAt: '2026-12-12T10:00:00Z', size: 1024, kind: 'manual' as const, restoreSeries: '0.5', isVersionCompatible: true };
+    api.listBackups.mockResolvedValue([backup]);
+    render(<TestProviders api={api} path="/settings/backups"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
+    expect(await screen.findByRole('heading', { name: 'Backups' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Create backup' }));
+    expect(api.createBackup).toHaveBeenCalledTimes(1);
+    await user.click(await screen.findByRole('button', { name: 'Restore' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Restore this backup?' }));
+    expect(dialog.getByText(/Current data will be replaced/)).toBeVisible();
+    await user.click(dialog.getByRole('button', { name: 'Restore backup' }));
+    expect(api.restoreBackup).toHaveBeenCalledWith(backup.id);
+    expect(await screen.findByText('Backup restored.')).toBeVisible();
+  });
+
+  it('does not expose backups to members', async () => {
+    const api = testApi();
+    api.getAccess.mockResolvedValue({ role: 'Member', status: 'Approved' });
+    render(<TestProviders api={api} path="/settings/backups"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
+    expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeVisible();
+    expect(api.listBackups).not.toHaveBeenCalled();
+  });
+
   it.each([['Admin', false], ['Member', true]] as const)('hides Database for %s without the required access', async (role, devMode) => {
     const api = testApi();
     api.getAccess.mockResolvedValue({ role, devMode, status: role === 'Member' ? 'Approved' : null });
@@ -224,22 +290,24 @@ describe('application routes', () => {
       return;
     }
     await user.click(await screen.findByRole('button', { name: 'Add reminder' }));
-    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save reminder' }));
-    expect(api.saveReminder).toHaveBeenCalledWith(1, null, { daysBefore: 0, localHour: 9, timeZone: 'America/New_York' });
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByRole('checkbox', { name: 'Recurring' })).not.toBeChecked();
+    await user.click(dialog.getByRole('button', { name: 'Save reminder' }));
+    expect(api.saveReminder).toHaveBeenCalledWith(1, null, { daysBefore: 0, localHour: 9, timeZone: 'America/New_York', recurring: false });
   });
   it.each([[0, '12:00 AM'], [12, '12:00 PM'], [19, '7:00 PM'], [23, '11:00 PM']] as const)(
     'shows hour %s as %s in the reminder and selector', async (hour, label) => {
       const api = testApi();
       const user = userEvent.setup();
       api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
-      api.listReminders.mockResolvedValue([{ id: 1, daysBefore: 89, localHour: hour, timeZone: 'America/Chicago', delivery: null }]);
+      api.listReminders.mockResolvedValue([{ id: 1, daysBefore: 89, localHour: hour, timeZone: 'America/Chicago', recurring: false, delivery: null }]);
       render(<TestProviders api={api} path="/activities/1"><AppRoutes /></TestProviders>);
       expect(await screen.findByText(`89 days before · ${label} US Central`)).toBeVisible();
       await user.click(screen.getByRole('button', { name: 'Edit reminder' }));
       expect(within(screen.getByRole('dialog')).getByRole('combobox', { name: 'Local send hour' })).toHaveTextContent(label);
     },
   );
-  it('saves the selected 12-hour time as a numeric hour', async () => {
+  it('saves recurrence and the selected 12-hour time as a numeric hour', async () => {
     const api = testApi();
     const user = userEvent.setup();
     api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
@@ -248,8 +316,9 @@ describe('application routes', () => {
     const dialog = within(screen.getByRole('dialog', { name: 'Add reminder' }));
     await user.click(dialog.getByRole('combobox', { name: 'Local send hour' }));
     await user.click(screen.getByRole('option', { name: '7:00 PM' }));
+    await user.click(dialog.getByRole('checkbox', { name: 'Recurring' }));
     await user.click(dialog.getByRole('button', { name: 'Save reminder' }));
-    expect(api.saveReminder).toHaveBeenCalledWith(1, null, { daysBefore: 0, localHour: 19, timeZone: 'America/New_York' });
+    expect(api.saveReminder).toHaveBeenCalledWith(1, null, { daysBefore: 0, localHour: 19, timeZone: 'America/New_York', recurring: true });
   });
   it.each([
     ['Claimed', 'Delivery in progress or uncertain'],
@@ -259,7 +328,7 @@ describe('application routes', () => {
   ] as const)('shows %s delivery and prevents editing', async (state, label) => {
     const api = testApi();
     api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
-    api.listReminders.mockResolvedValue([{ id: 1, daysBefore: 89, localHour: 19, timeZone: 'America/Chicago',
+    api.listReminders.mockResolvedValue([{ id: 1, daysBefore: 89, localHour: 19, timeZone: 'America/Chicago', recurring: false,
       delivery: { dueDate: '2027-03-04', state, attemptHour: state === 'Retry' ? '2026-12-06T02:00:00Z' : '2026-12-06T01:00:00Z' } }]);
     render(<TestProviders api={api} path="/activities/1"><AppRoutes /></TestProviders>);
     if (state !== 'Claimed') {
@@ -279,7 +348,7 @@ describe('application routes', () => {
     const api = testApi();
     const user = userEvent.setup();
     api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
-    api.listReminders.mockResolvedValue([{ id: 1, daysBefore: 89, localHour: 19, timeZone: 'America/Chicago', delivery: null }]);
+    api.listReminders.mockResolvedValue([{ id: 1, daysBefore: 89, localHour: 19, timeZone: 'America/Chicago', recurring: false, delivery: null }]);
     render(<TestProviders api={api} path="/activities/1"><AppRoutes /></TestProviders>);
     await user.click(await screen.findByRole('button', { name: 'Edit reminder' }));
     expect(screen.getByRole('dialog', { name: 'Edit reminder' })).toBeVisible();
@@ -288,7 +357,7 @@ describe('application routes', () => {
     const api = testApi();
     const user = userEvent.setup();
     api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
-    api.listReminders.mockResolvedValue([{ id: 1, daysBefore: 89, localHour: 19, timeZone: 'America/Chicago',
+    api.listReminders.mockResolvedValue([{ id: 1, daysBefore: 89, localHour: 19, timeZone: 'America/Chicago', recurring: true,
       delivery: { dueDate: '2027-03-04', state: 'Failed', attemptHour: '2026-12-06T01:00:00Z' } }]);
     render(<TestProviders api={api} path="/activities/1"><AppRoutes /></TestProviders>);
     await user.click(await screen.findByRole('button', { name: 'Duplicate reminder' }));
@@ -296,14 +365,15 @@ describe('application routes', () => {
     expect(dialog.getByRole('spinbutton', { name: 'Days before due date' })).toHaveValue(89);
     expect(dialog.getByRole('combobox', { name: 'Local send hour' })).toHaveTextContent('7:00 PM');
     expect(dialog.getByRole('combobox', { name: 'Time zone' })).toHaveTextContent('US Central');
+    expect(dialog.getByRole('checkbox', { name: 'Recurring' })).toBeChecked();
     await user.click(dialog.getByRole('button', { name: 'Save reminder' }));
-    expect(api.saveReminder).toHaveBeenCalledWith(1, null, { daysBefore: 89, localHour: 19, timeZone: 'America/Chicago' });
+    expect(api.saveReminder).toHaveBeenCalledWith(1, null, { daysBefore: 89, localHour: 19, timeZone: 'America/Chicago', recurring: true });
   });
   it('disables duplication at the reminder limit', async () => {
     const api = testApi();
     api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
     api.listReminders.mockResolvedValue(Array.from({ length: 5 }, (_, index) => ({
-      id: index + 1, daysBefore: index, localHour: 9, timeZone: 'America/Chicago', delivery: null,
+      id: index + 1, daysBefore: index, localHour: 9, timeZone: 'America/Chicago', recurring: false, delivery: null,
     })));
     render(<TestProviders api={api} path="/activities/1"><AppRoutes /></TestProviders>);
     expect(await screen.findByRole('button', { name: 'Add reminder' })).toBeDisabled();
@@ -313,7 +383,7 @@ describe('application routes', () => {
   it('refreshes delivery status when saving an out-of-date reminder fails', async () => {
     const api = testApi();
     const user = userEvent.setup();
-    const reminder = { id: 1, daysBefore: 89, localHour: 19, timeZone: 'America/Chicago', delivery: null };
+    const reminder = { id: 1, daysBefore: 89, localHour: 19, timeZone: 'America/Chicago', recurring: false, delivery: null };
     api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
     api.listReminders.mockResolvedValueOnce([reminder]).mockResolvedValue([{ ...reminder,
       delivery: { dueDate: '2027-03-04', state: 'Sent', attemptHour: '2026-12-06T01:00:00Z' } }]);

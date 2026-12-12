@@ -19,6 +19,13 @@ export JOBS_JSON='[{"name":"hm-test-scheduler","properties":{"configuration":{"t
 az() {
   printf '%s\n' "$*" >> "$COMMAND_LOG"
   case "$1 $2 $3" in
+    'group show --name')
+      case "$SCENARIO" in
+        untagged) printf '%s\n' '{"tags":{}}' ;;
+        bad-infra-tag) printf '%s\n' '{"tags":{"infraRevision":"01"}}' ;;
+        group-forbidden) return 1 ;;
+        *) printf '%s\n' '{"tags":{"infraRevision":"1"}}' ;;
+      esac ;;
     'containerapp show --name') printf '%s\n' "$APP_JSON" ;;
     'containerapp revision list')
       if grep -q '^containerapp update ' "$COMMAND_LOG"; then
@@ -46,7 +53,15 @@ curl() {
   if [[ "$SCENARIO" == cold-start && $(grep -c '^curl ' "$COMMAND_LOG") -eq 1 ]]; then return 1; fi
 }
 sleep() { :; }
-export -f az curl sleep
+docker() {
+  [[ "$*" == "buildx imagetools inspect $IMAGE --format {{json .Image}}" ]] || return 1
+  case "$SCENARIO" in
+    old-infra) printf '%s\n' '{"config":{"Labels":{"io.eklee.home-maintenance.minimum-infra-revision":"2"}}}' ;;
+    no-image-metadata) printf '%s\n' '{"config":{}}' ;;
+    *) printf '%s\n' '{"config":{"Labels":{"io.eklee.home-maintenance.minimum-infra-revision":"1"}}}' ;;
+  esac
+}
+export -f az curl docker sleep
 
 run_case() {
   export SCENARIO="$1"
@@ -75,6 +90,10 @@ run_case() {
 
 unset DEV_MODE
 run_case healthy success
+for scenario in untagged bad-infra-tag group-forbidden old-infra no-image-metadata; do
+  run_case "$scenario" failure
+  ! grep -Eq '^containerapp (revision deactivate|update|job update) ' "$COMMAND_LOG" || exit 1
+done
 if grep -q '^containerapp job ' "$COMMAND_LOG"; then echo 'Disabled reminders touched a scheduler.' >&2; exit 1; fi
 saved_app="$APP_JSON"
 APP_JSON=$(jq '.properties.template.containers[0].env = [{name:"EmailReminders__Enabled",value:"true"}]' <<< "$saved_app")

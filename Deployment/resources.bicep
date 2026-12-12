@@ -56,10 +56,10 @@ param releaseReminderVaultName string = ''
 param branchReminderVaultName string = ''
 
 var targets = concat([
-  { prefix: prefix, storage: 'sqlite', domain: customDomainName, vault: reminderVaultName }
+  { prefix: prefix, storage: 'sqlite', backups: 'backups', domain: customDomainName, vault: reminderVaultName }
 ], maintainerTargets ? [
-  { prefix: '${prefix}-release', storage: 'sqlite-release', domain: releaseDomainName, vault: releaseReminderVaultName }
-  { prefix: '${prefix}-branch', storage: 'sqlite-branch', domain: branchDomainName, vault: branchReminderVaultName }
+  { prefix: '${prefix}-release', storage: 'sqlite-release', backups: 'backups-release', domain: releaseDomainName, vault: releaseReminderVaultName }
+  { prefix: '${prefix}-branch', storage: 'sqlite-branch', backups: 'backups-branch', domain: branchDomainName, vault: branchReminderVaultName }
 ] : [])
 
 var reminderTargets = emailReminders ? targets : []
@@ -76,6 +76,11 @@ resource reminderApiIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2
 
 resource schedulerIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = [for target in reminderTargets: {
   name: '${target.prefix}-reminder-scheduler'
+  location: location
+}]
+
+resource backupIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = [for target in targets: {
+  name: '${target.prefix}-backup'
   location: location
 }]
 
@@ -103,6 +108,27 @@ resource storageAccount 'Microsoft.Storage/storageAccounts@2025-06-01' = {
     allowSharedKeyAccess: true
   }
 }
+
+resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2025-06-01' = {
+  parent: storageAccount
+  name: 'default'
+}
+
+resource backupContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2025-06-01' = [for target in targets: {
+  parent: blobService
+  name: target.backups
+  properties: { publicAccess: 'None' }
+}]
+
+resource backupAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (target, index) in targets: {
+  scope: backupContainer[index]
+  name: guid(backupContainer[index].id, backupIdentity[index].id, 'backup-blob-contributor')
+  properties: {
+    principalId: backupIdentity[index].properties.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'ba92f5b4-2d11-453d-a403-e96b0029c9fe')
+  }
+}]
 
 resource fileService 'Microsoft.Storage/storageAccounts/fileServices@2025-06-01' = {
   parent: storageAccount
@@ -192,10 +218,10 @@ resource environmentStorage 'Microsoft.App/managedEnvironments/storages@2025-07-
 resource containerApp 'Microsoft.App/containerApps@2025-07-01' = [for (target, index) in targets: {
   name: '${target.prefix}-app'
   location: location
-  identity: emailReminders ? {
+  identity: {
     type: 'UserAssigned'
-    userAssignedIdentities: { '${reminderApiIdentity[index].id}': {} }
-  } : { type: 'None' }
+    userAssignedIdentities: union({ '${backupIdentity[index].id}': {} }, emailReminders ? { '${reminderApiIdentity[index].id}': {} } : {})
+  }
   properties: {
     managedEnvironmentId: managedEnvironment.id
     workloadProfileName: 'Consumption'
@@ -226,6 +252,8 @@ resource containerApp 'Microsoft.App/containerApps@2025-07-01' = [for (target, i
           { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: applicationInsights.properties.ConnectionString }
           { name: 'Logging__ApplicationInsights__LogLevel__Eklee.HomeMaintenance', value: 'Information' }
           { name: 'ConnectionStrings__HomeMaintenance', value: 'Data Source=/data/home-maintenance.db;Foreign Keys=True' }
+          { name: 'Backups__ContainerUri', value: '${storageAccount.properties.primaryEndpoints.blob}${backupContainer[index].name}' }
+          { name: 'Backups__ManagedIdentityClientId', value: backupIdentity[index].properties.clientId }
           { name: 'Entra__TenantId', value: tenantId }
           { name: 'Entra__Audience', value: apiClientId }
           { name: 'Entra__AllowedUserObjectId', value: allowedUserObjectId }

@@ -106,16 +106,21 @@ public sealed class ReminderContractTests
         Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(path, Reminder)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync(SmtpPath, Smtp)).StatusCode);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await client.PostAsJsonAsync(path, Reminder with { LocalHour = 24 })).StatusCode);
-        for (var index = 0; index < 5; index++)
+        using var implicitDefault = await client.PostAsJsonAsync(path, new { Reminder.DaysBefore, Reminder.LocalHour, Reminder.TimeZone });
+        Assert.Equal(HttpStatusCode.Created, implicitDefault.StatusCode);
+        for (var index = 1; index < 5; index++)
         {
             Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync(path, Reminder with { DaysBefore = index })).StatusCode);
         }
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await client.PostAsJsonAsync(path, Reminder)).StatusCode);
         var reminders = (await client.GetFromJsonAsync<ActivityReminder[]>(path))!;
         Assert.Equal(5, reminders.Length);
+        Assert.All(reminders, reminder => Assert.False(reminder.Recurring));
         var editPath = $"{path}/{reminders[0].Id}";
-        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync(editPath, Reminder with { LocalHour = 17 })).StatusCode);
-        Assert.Equal(17, (await client.GetFromJsonAsync<ActivityReminder>(editPath))!.LocalHour);
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync(editPath, Reminder with { LocalHour = 17, Recurring = true })).StatusCode);
+        var edited = (await client.GetFromJsonAsync<ActivityReminder>(editPath))!;
+        Assert.Equal(17, edited.LocalHour);
+        Assert.True(edited.Recurring);
         Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync(editPath)).StatusCode);
         Assert.Equal(4, (await client.GetFromJsonAsync<ActivityReminder[]>(path))!.Length);
 

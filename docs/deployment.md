@@ -61,7 +61,9 @@ You can also publish [Dockerfile](../Dockerfile) manually. With Docker and GHCR
 authentication already configured, replace the owner and version:
 
 ```powershell
-docker build --platform linux/amd64 -t ghcr.io/<owner>/eklee-home-maintenance:<version> .
+$infraRevision = (Get-Content Deployment/infra-revision.txt -Raw).Trim()
+docker build --platform linux/amd64 --target runtime --build-arg "INFRA_REVISION=$infraRevision" `
+  --build-arg 'APP_VERSION=<version>' -t ghcr.io/<owner>/eklee-home-maintenance:<version> .
 docker push ghcr.io/<owner>/eklee-home-maintenance:<version>
 docker buildx imagetools inspect ghcr.io/<owner>/eklee-home-maintenance:<version>
 ```
@@ -235,6 +237,11 @@ For consumer setup:
   API responses and Jobs history must not contain it.
 
 ### Delivery Troubleshooting
+
+A sent one-time reminder is not eligible for future due dates. A sent recurring
+reminder becomes eligible when a completion advances the due date, but the job
+still waits for its configured send window. The recurrence upgrade requires no
+SMTP changes; see [migration details](api.md#persistence-and-structure).
 
 If the Container Apps Job logs report that `/app/invoke-scheduled-jobs.sh` is
 missing, check the job image. Older image-only deployments could leave the job
@@ -649,11 +656,139 @@ update does not enable scale-to-zero on an older deployment.
 Choose full setup when infrastructure or identity settings need reconciliation.
 For maintainer setup, change the profile's digest and rerun the maintainer script.
 
-Back up the database while all revisions are inactive, retaining any rollback
-journal until SQLite recovery has completed. Share soft-delete retention protects
-deleted shares for seven days; it is not a database backup. Do not run `azd down`
-unless you intend to remove the environment and its persisted data. Never commit
-local azd environments, profiles, database files, or backups.
+### Infrastructure Compatibility
+
+Full consumer and maintainer setup record the completed infrastructure revision
+in the Azure resource group's `infraRevision` tag after provisioning and setup
+checks succeed. Maintainer `-E2eOnly` neither provisions nor writes the tag.
+
+Consumer version-only setup and maintainer CI compare that tag with the minimum
+revision on the selected image digest before stopping any replicas. Consumer
+setup displays the current image and, when the image carries version metadata,
+its version; `-WhatIf` runs the same compatibility check without changing the
+Azure deployment. Stable releases also publish `deployment-manifest.json` with
+the release version, image digest reference, and minimum revision.
+
+An untagged environment requires one full setup even if the application version
+is unchanged. For the `0.4.0` backup rollout, use the checkout with the backup
+infrastructure and revision `1`. Maintainers should complete full maintainer setup
+before retrying blocked CI deployments. Don't add or raise the tag manually.
+If the image lacks revision metadata, select a published image that includes it;
+if Azure can't read the tag, check sign-in, subscription, and permissions.
+
+When a new image requires infrastructure changes, increment
+[the infrastructure revision](../Deployment/infra-revision.txt) in the same
+change. Image-only releases that do not need new infrastructure keep the same
+revision.
+
+Share soft-delete retention protects deleted shares for seven days; it is not a
+database backup. Do not run `azd down` unless you intend to remove the environment
+and its persisted data. Never commit local azd environments, profiles, database
+files, or backups.
+
+## Database Backup And Recovery
+
+Full setup provisions a private blob container in the same storage account and a
+managed identity with access limited to that container. Version-only updates do
+not provision these resources. Role-assignment permissions are required during
+full setup, and blob access can take time to propagate. Each deployed database has
+its own container. The API uses its identity, not browser credentials or storage
+keys, to access backups.
+
+In **Settings > Backups**, the app Admin can create a backup or restore a selected
+copy. Restore validates the selected database and saves a verified copy of current
+data before replacing it. The list identifies that copy as **Before restore**; use
+it to undo a restore. The API serializes ordinary database operations within the
+app while the backup or restore runs. Database requests can wait during this
+operation; readiness checks use a separate connection.
+Restore is rejected while a background job is running, and new jobs are rejected
+while restore is in progress. This coordination applies only to the same process.
+Backups are limited to 256 MiB, and the list shows up to the 100 most recent copies.
+Restore requires the backup and running application to have the same major and
+minor release version; patch versions can differ. Backups without valid version
+metadata cannot be restored by this workflow.
+
+The UI workflow requires a healthy live database whose migration history and
+schema match the selected backup. For a corrupt or missing live database, use
+[offline recovery](#offline-recovery). A missing database may be initialized as
+empty on startup; do not treat that as recovered data. Neither workflow restores
+an older schema after a migration.
+
+The single-writer warning above still applies. The application cannot detect other
+clients or prevent a concurrent deployment or platform-created replica from writing
+the share. Stop those writers before restoring. This shared account is not an
+independent disaster-recovery location: account deletion or compromise can affect
+both the live database and its backups. Retain the matching reminder encryption key
+separately. Choose backup frequency, retention, off-account copies and restore-drill
+cadence for your recovery objectives; no automatic schedule or deletion is configured.
+
+Before relying on recovery, perform a drill in a separate test environment: create
+an activity and dated entry, create a backup, change the records, and restore the
+backup through Settings. Confirm the original activity and entry reappear and
+`/api/health` reports healthy SQLite. If recovery fails, do not resume normal use.
+The **Before restore** copy can be restored through the UI while the live database
+remains available and compatible, or through offline recovery otherwise.
+
+### Offline Recovery
+
+This procedure requires downtime, a trusted checkout of the same application
+release, .NET 10, Azure CLI, `jq`, access to the private backup container, and a
+writable mount of the target Azure Files share on a trusted host. The operator
+needs blob read access and appropriate share access; the app's managed identity
+does not grant these permissions to the operator. Restrict access to all downloaded
+and preserved files: they contain the complete database.
+
+1. Pause deployments and other automation, deactivate every Container App revision,
+   and confirm every revision's replica list is empty using `az containerapp
+   revision list` and `az containerapp replica list`. Stop any other process,
+   container, job, or host that can access the share. Keep all writers stopped
+   through recovery; the command cannot verify this across hosts. Do not rely on
+   a zero minimum replica count, which still permits scale-up.
+2. Select a verified backup from the correct container. In a protected shell, set
+   `ACCOUNT`, `CONTAINER`, and `BACKUP_ID` to the storage account, container,
+   and chosen blob name. This example requires Bash and `jq`:
+
+   ```bash
+   umask 077 &&
+   RECOVERY_DIR=$(mktemp -d) &&
+   az storage blob show --account-name "$ACCOUNT" --container-name "$CONTAINER" \
+     --name "$BACKUP_ID" --auth-mode login --output json > "$RECOVERY_DIR/metadata.json" &&
+   jq -e '.metadata.verified == "true" and (.metadata.applicationversion | type == "string") and (.properties.etag | type == "string")' "$RECOVERY_DIR/metadata.json" &&
+   BACKUP_VERSION=$(jq -er '.metadata.applicationversion' "$RECOVERY_DIR/metadata.json") &&
+   BACKUP_ETAG=$(jq -er '.properties.etag' "$RECOVERY_DIR/metadata.json") &&
+   az storage blob download --account-name "$ACCOUNT" --container-name "$CONTAINER" \
+     --name "$BACKUP_ID" --auth-mode login --if-match "$BACKUP_ETAG" \
+     --file "$RECOVERY_DIR/backup.db" --overwrite false
+   ```
+
+   Stop if any command fails, metadata is missing, or the ETag changed; do not
+   substitute a guessed version. Recheck the selected account and container.
+3. With the target share mounted and all other writers still stopped, set
+   `DATABASE_FILE` to the absolute path of its `home-maintenance.db` file. From
+   the matching release checkout, run:
+
+   ```bash
+   dotnet run --project Eklee.HomeMaintenance -- offline-restore \
+     "$RECOVERY_DIR/backup.db" "$BACKUP_VERSION" "$DATABASE_FILE" --writers-stopped
+   ```
+
+   The command checks the version, integrity, foreign keys, and schema against
+   the shipped migrations. It refuses SQLite journal, WAL, or shared-memory
+   sidecars; preserve and investigate those files instead of deleting them. It
+   saves the existing database bytes alongside the live file before replacement
+   and prints their path. The saved file may itself be corrupt. Ensure the app
+   identity can read and write the restored file on the share before restarting.
+4. If recovery fails, keep writers stopped and retain the original and downloaded
+   files. If replacement succeeded but verification fails, preserve the restored
+   file and copy the printed pre-restore file back only while writers remain
+   stopped. If no previous database existed, retain the restored file for
+   investigation and retry with another verified backup. Reactivate only one app
+   revision when ready, check `/api/health`, and verify representative activity
+   and entry records before resuming automation and normal use. Retain or securely
+   dispose of the recovery files according to your retention policy.
+
+The Azure Files mount and full offline procedure require an environment-specific
+recovery drill; local tests do not prove Azure SMB behavior or writer shutdown.
 
 ## Verification
 

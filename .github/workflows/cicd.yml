@@ -201,7 +201,12 @@ jobs:
         env:
           IMAGE_REPOSITORY: ${{ steps.image-tag.outputs.repository }}
           IMAGE_TAG: ${{ steps.image-tag.outputs.tag }}
-        run: docker build --platform linux/amd64 --target runtime --tag "$IMAGE_REPOSITORY:$IMAGE_TAG" .
+        run: |
+          set -euo pipefail
+          infra_revision=$(<Deployment/infra-revision.txt)
+          [[ "$infra_revision" =~ ^[1-9][0-9]{0,8}$ ]] || { echo '::error::Invalid infrastructure revision.'; exit 1; }
+          app_version=$(jq -er '.version' Eklee.HomeMaintenance.UI/package.json)
+          docker build --platform linux/amd64 --target runtime --build-arg "INFRA_REVISION=$infra_revision" --build-arg "APP_VERSION=$app_version" --tag "$IMAGE_REPOSITORY:$IMAGE_TAG" .
       - name: Push Docker image to GHCR
         id: image-digest
         env:

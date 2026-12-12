@@ -1,7 +1,7 @@
 export type ReminderFeatureStatus = { enabled: boolean; smtpConfigured: boolean };
 export type SmtpSettings = { server: string; username: string; sender: string; recipient: string; port: number };
 export type SmtpSettingsRequest = SmtpSettings & { secret?: string };
-export type ActivityReminderRequest = { daysBefore: number; localHour: number; timeZone: string };
+export type ActivityReminderRequest = { daysBefore: number; localHour: number; timeZone: string; recurring: boolean };
 export type ActivityReminder = ActivityReminderRequest & {
   id: number;
   delivery: { dueDate: string; state: 'Claimed' | 'Sent' | 'Retry' | 'Failed'; attemptHour: string } | null;
@@ -87,6 +87,14 @@ export interface PageQuery { page: number; pageSize: number }
 export type RequestStatus = 'Pending' | 'Approved' | 'Declined' | 'Revoked';
 export interface AccessStatus { role: 'Admin' | 'Member' | 'None'; status: RequestStatus | null; devMode?: boolean }
 export interface MigrationStatus { applied: string[]; rollbackVersion: string | null; pushVersion: string | null }
+export interface DatabaseBackup {
+  id: string;
+  createdAt: string;
+  size: number;
+  kind: 'manual' | 'rollback';
+  restoreSeries: string | null;
+  isVersionCompatible: boolean;
+}
 export interface AccessRequest {
   id: number;
   tenantId: string;

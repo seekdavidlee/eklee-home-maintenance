@@ -1,5 +1,20 @@
 Set-StrictMode -Version Latest
 
+function Set-SetupInfraRevision {
+    param([System.Collections.IDictionary]$Target, [string]$RepositoryPath)
+    $revision = (Get-Content -LiteralPath "$RepositoryPath/Deployment/infra-revision.txt" -Raw).Trim()
+    if ($revision -cnotmatch '\A[1-9][0-9]{0,8}\z') { throw 'Invalid infrastructure revision in the setup checkout.' }
+    $groupName = $Target['resourceGroupName']
+    $group = Invoke-AzureJson @('group', 'show', '--name', $groupName, '--subscription', $Target['subscriptionId'])
+    $resourceId = "/subscriptions/$($Target['subscriptionId'])/resourceGroups/$groupName"
+    if ($group.id -ne $resourceId -or $group.tags['application'] -ne 'eklee-home-maintenance' -or
+        $group.tags['azd-env-name'] -ne $Target['environmentName']) {
+        throw 'Cannot stamp infrastructure revision: selected environment does not own this resource group.'
+    }
+    $null = Invoke-SetupCommand az @('tag', 'update', '--resource-id', $resourceId, '--operation', 'Merge', '--tags', "infraRevision=$revision", '--subscription', $Target['subscriptionId'], '--output', 'none')
+    Write-Host "Provisioned infrastructure revision: $revision"
+}
+
 function Get-ReminderCadence {
     param([AllowNull()][object]$Value)
     if ($null -eq $Value -or [string]$Value -eq '') { return '1' }
@@ -29,17 +44,17 @@ function Get-ReminderCron {
 
 function Invoke-SetupCommand {
     param([string]$Command, [string[]]$Arguments, [switch]$StreamOutput)
+    $operation = [System.Collections.Generic.List[string]]::new()
+    $operation.Add($Command)
+    foreach ($argument in @($Arguments | Select-Object -First 3)) {
+        if ($argument -cnotmatch '^[a-z][a-z-]*$') { break }
+        $operation.Add($argument)
+    }
+    $operationName = $operation -join ' '
+    if (Get-Variable -Name traceSetupCommands -ValueOnly -ErrorAction Ignore) { Write-Host "Running $operationName..." }
     if ($StreamOutput) { & $Command @Arguments }
     else { $result = & $Command @Arguments }
-    if ($LASTEXITCODE -ne 0) {
-        $operation = [System.Collections.Generic.List[string]]::new()
-        $operation.Add($Command)
-        foreach ($argument in @($Arguments | Select-Object -First 3)) {
-            if ($argument -notmatch '^[a-z][a-z-]*$') { break }
-            $operation.Add($argument)
-        }
-        throw "$($operation -join ' ') failed (exit $LASTEXITCODE). Setup stopped. No further setup steps were run."
-    }
+    if ($LASTEXITCODE -ne 0) { throw "$operationName failed (exit $LASTEXITCODE). Setup stopped. No further setup steps were run." }
     if (-not $StreamOutput) { return $result }
 }
 

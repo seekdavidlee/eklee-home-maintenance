@@ -13,7 +13,7 @@ dotnet build Eklee.HomeMaintenance.slnx --configuration Release
 dotnet run --project Eklee.HomeMaintenance --launch-profile https
 ```
 
-The HTTPS profile serves `https://localhost:7200` and loopback HTTP at `http://localhost:5200`. Use HTTPS for bearer tokens. If needed, trust the local development certificate with `dotnet dev-certs https --trust` on your machine. No container, emulator, or Azure resource is required.
+The HTTPS profile serves `https://localhost:7200` and loopback HTTP at `http://localhost:5200`. Use HTTPS for bearer tokens. If needed, trust the local development certificate with `dotnet dev-certs https --trust` on your machine. Normal local use requires no container, emulator, or Azure resource. Backup operations require a configured Azure blob container and access to it.
 
 The anonymous readiness endpoint is `/api/health`. Development OpenAPI is available at `/openapi/v1.json`. Missing Entra configuration does not prevent readiness checks, but denies access to maintenance routes. Readiness verifies SQLite, not Entra discovery or permission to access private data.
 
@@ -35,6 +35,8 @@ Register a single-tenant Entra API, expose a delegated scope, and configure thes
 | `Entra__RequiredScope` | Exact delegated scope name appearing in `scp` |
 | `ConnectionStrings__HomeMaintenance` | SQLite connection string; default `Data Source=App_Data/home-maintenance.db;Foreign Keys=True` |
 | `DEV_MODE` | Set to `true` to enable Admin database migration management; off by default |
+| `Backups__ContainerUri` | HTTPS URL of the private Azure blob container used for backups |
+| `Backups__ManagedIdentityClientId` | User-assigned managed identity client ID for blob access outside Development |
 
 Configure the API registration to issue v2 access tokens. Send an API access token, not an ID token, with `Authorization: Bearer <access-token>`. The bearer middleware validates an RS256 signature against HTTPS Entra metadata, the tenant-specific v2 issuer, audience, and expiration with zero clock skew.
 
@@ -55,6 +57,10 @@ Maintenance routes require Admin or approved-member access. Access request route
 | GET | `/api/database/migrations` | Dev-mode Admin only; `{ applied, rollbackVersion, pushVersion }` |
 | POST | `/api/database/migrations/{version}/rollback` | Dev-mode Admin only; rolls back the latest applied migration and returns updated status |
 | POST | `/api/database/migrations/{version}/push` | Dev-mode Admin only; applies the first pending migration and returns updated status |
+| GET | `/api/database/backups` | Admin only; list up to 100 verified backups, newest first |
+| POST | `/api/database/backups` | Admin only; create a verified snapshot, returning 204 |
+| DELETE | `/api/database/backups/{id}` | Admin only; delete a verified backup, returning 204 or 404 if not found |
+| POST | `/api/database/backups/{id}/restore` | Admin only; validate and restore a backup, returning 204 |
 | POST | `/api/access/requests` | Submit own request; repeated pending submissions return the existing status |
 | GET | `/api/access/requests` | Admin list; `status=Pending`, `Approved`, or `Declined`, plus `page` and `pageSize` |
 | POST | `/api/access/requests/{id}/approve` | Admin approves a pending or declined request; 204 on success |
@@ -95,7 +101,25 @@ New entries and reassignment require an existing active activity. An entry retai
 
 Access request identity comes only from validated token claims. Optional name and email or preferred username are display metadata and may be absent. A declined request cannot be resubmitted, but the Admin can approve it later. A revoked user may submit a new pending request. Access is checked on every protected request, so revocation applies to existing tokens. All approved users share the same records.
 
-Lists return `{ items, page, pageSize, totalCount }`. Defaults are page 1 and page size 20; the maximum page size is 100. Invalid bounds and offset overflow are rejected. Activities sort by identifier ascending; history sorts by maintenance date descending, then identifier descending. Date filters are inclusive; reversed ranges are rejected. Empty pages and activity filters with no matches are valid.
+Maintenance lists return `{ items, page, pageSize, totalCount }`. Defaults are page 1 and page size 20; the maximum page size is 100. Invalid bounds and offset overflow are rejected. Activities sort by identifier ascending; history sorts by maintenance date descending, then identifier descending. Date filters are inclusive; reversed ranges are rejected. Empty pages and activity filters with no matches are valid.
+
+Backup listing returns an array of `{ id, createdAt, size, kind, restoreSeries, isVersionCompatible }`,
+where `kind` is `manual` or `rollback`. `restoreSeries` is the backup's `major.minor`
+release series (for example, `0.4`), or `null` when version metadata is missing or invalid.
+`isVersionCompatible` indicates whether that series matches the running release;
+it does not indicate whether the backup passes schema and integrity checks.
+Backups are limited to 256 MiB. Development uses Azure CLI credentials; deployed
+environments use the configured managed identity.
+Each backup records the application release version in blob metadata. Restore
+requires the same major and minor version; patch versions may differ. Backups
+with missing or invalid version metadata are rejected. Restore also requires a
+healthy live database with matching migration history and schema, validates
+integrity and foreign keys, and stores a verified pre-restore copy before
+replacing data. A running job or another restore returns 409. Database operations
+are serialized within one process except for readiness checks, but external writers
+and overlapping app replicas are not coordinated. Offline recovery for a corrupt
+or missing live database is described in the
+[recovery procedure](deployment.md#offline-recovery).
 
 ## Email Reminders And Jobs
 
@@ -111,7 +135,7 @@ supplies the key from [Key Vault](deployment.md#email-reminders).
 | GET | `/api/reminders/smtp` | Admin; `{ server, username, sender, recipient, port }`, or 204 before settings exist |
 | PUT | `/api/reminders/smtp` | Admin; same fields plus write-only `secret`, required on first save; omit to preserve it |
 | GET | `/api/activities/{activityId}/reminders` | Approved users; array of saved reminder settings and latest delivery attempt |
-| POST | `/api/activities/{activityId}/reminders` | Approved users; create `{ daysBefore, localHour, timeZone }`, returns 201 |
+| POST | `/api/activities/{activityId}/reminders` | Approved users; create `{ daysBefore, localHour, timeZone, recurring }`, returns 201 |
 | GET | `/api/activities/{activityId}/reminders/{id}` | Approved users; retrieve one reminder |
 | PUT | `/api/activities/{activityId}/reminders/{id}` | Approved users; replace reminder settings |
 | DELETE | `/api/activities/{activityId}/reminders/{id}` | Approved users; remove the reminder, returns 204 |
@@ -134,15 +158,22 @@ days: `0` is the due date and `1` the previous day. `localHour` is an integer fr
 `0` to `23`. The supported IANA zones are `America/New_York`, `America/Chicago`,
 and `America/Los_Angeles`.
 
-Reminder responses include `delivery`, which is null until an attempt is claimed.
+`recurring` is an optional boolean on create and replace and defaults to `false`
+when omitted. Responses include `recurring` and `delivery`, which is null until
+an attempt is claimed.
 Otherwise, it contains `dueDate`, `attemptHour` in UTC, and `state`: `Claimed`,
 `Sent`, `Retry`, or `Failed`. It represents the latest attempt across due dates.
 The edit restriction persists across future due dates. Deleting a reminder also
 deletes its delivery records; a new reminder has no delivery history.
 
 Delivery uses each active activity's computed `nextDueDate` and all configured
-recipients in SMTP settings. Unscheduled activities or missing credentials skip
-delivery. A nonexistent local hour at spring-forward is skipped; a repeated
+recipients in SMTP settings. A sent one-time reminder cannot send again. After
+a successful completion advances `nextDueDate`, a sent recurring reminder is
+eligible for the new date with the same offset, local hour, and time zone. An
+unsuccessful completion or one that does not advance the due date does not re-arm
+it. Completion neither sends email nor creates a new reminder or delivery record.
+Unscheduled activities or missing credentials skip delivery. A nonexistent
+local hour at spring-forward is skipped; a repeated
 hour at fall-back uses its earlier occurrence. A job checks the current UTC hour
 and never sends before the configured local hour. A first attempt is eligible for
 less than 12 hours after that time. A transient SMTP rejection can be retried
@@ -170,8 +201,8 @@ Errors return `{ error: { code, message, details } }`. Details are null unless s
 | 401 | `UNAUTHORIZED` | Missing or invalid authentication |
 | 403 | `FORBIDDEN` | Authenticated caller not permitted by the policy |
 | 404 | `NOT_FOUND` | Missing record or route |
-| 409 | `CONFLICT` | Archived activity or an invalid access request transition |
-| 422 | `VALIDATION_ERROR` | Semantic body validation failure |
+| 409 | `CONFLICT` | Archived activity, invalid state transition, or a job or restore in progress |
+| 422 | `VALIDATION_ERROR` | Semantic validation failure or incompatible backup |
 | 500 | `INTERNAL_ERROR` | Unexpected failure |
 | 503 | `SERVICE_UNAVAILABLE` | Essential persistence unavailable |
 
@@ -211,6 +242,14 @@ credentials, reminders, delivery records, and job history. Existing activities,
 maintenance entries, equipment, and access requests remain. After deployment,
 startup applies `20261206130611` automatically, whether or not dev mode is
 enabled. Reconfigure SMTP and recreate reminders afterward.
+
+Migration `20261212215015` enables recurrence for saved reminders without
+changing their settings or delivery history. New reminders default to one-time.
+It preserves a pending cycle when a completion logged
+before the upgrade already advanced the due date past the last sent cycle.
+The normal send window still applies. Rolling back removes the recurrence
+setting and re-armed dates, but preserves reminder records and deliveries.
+
 Local incremental build or publish output can retain the retired migration
 directories. Remove those directories from generated `bin` and publish output,
 or use a fresh artifacts directory, before running the new version locally.

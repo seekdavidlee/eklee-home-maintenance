@@ -254,8 +254,14 @@ function Invoke-VersionOnlyUpdate {
     }
     $arguments = @('--name', $containerAppName, '--resource-group', $resourceGroupName, '--subscription', $subscriptionId)
     $app = Invoke-AzureJson (@('containerapp', 'show') + $arguments)
-    $group = Invoke-AzureJson @('group', 'show', '--name', $resourceGroupName, '--subscription', $subscriptionId)
+    try { $group = Invoke-AzureJson @('group', 'show', '--name', $resourceGroupName, '--subscription', $subscriptionId) }
+    catch { throw "Could not read resource group '$resourceGroupName'. Check Azure sign-in, subscription, and read permissions. $($_.Exception.Message)" }
     if ($group.tags['application'] -ne 'eklee-home-maintenance' -or $group.tags['azd-env-name'] -ne $environmentName) { throw 'Selected environment does not own this application resource group.' }
+    $infraRevision = 0
+    if ([string]$group.tags['infraRevision'] -cnotmatch '\A[1-9][0-9]{0,8}\z') {
+        throw "Resource group '$resourceGroupName' has no valid infraRevision tag. Run Full setup before a version-only update."
+    }
+    $infraRevision = [int]$group.tags['infraRevision']
     $containers = @($app.properties.template.containers | Where-Object { $_.name -eq 'home-maintenance' })
     if ($containers.Count -ne 1 -or $app.properties.template.scale.minReplicas -notin @(0, 1) -or $app.properties.template.scale.maxReplicas -ne 1) { throw 'Expected the home-maintenance container with minimum replicas zero or one and maximum replicas one.' }
     $schedulerArguments = $null
@@ -275,9 +281,28 @@ function Invoke-VersionOnlyUpdate {
         }
     }
     Write-Host "Environment: $environmentName | subscription: $subscriptionId | resource group: $resourceGroupName | Container App: $containerAppName"
-    if ($PSCmdlet.ShouldProcess($containerAppName, 'Select a release, stop old replicas, and update application and enabled scheduler images (downtime)')) {
-        . "$RepositoryPath/Deployment/resolve-container-image.ps1"
-        $image = Resolve-ContainerImage -Path $RepositoryPath
+    . "$RepositoryPath/Deployment/resolve-container-image.ps1"
+    $currentImage = [string]$containers[0].image
+    $currentVersion = 'unknown'
+    try {
+        $currentLabels = Get-ContainerImageLabels -Image $currentImage
+        if ($currentLabels['org.opencontainers.image.version'] -cmatch '\A[0-9]+(?:\.[0-9]+){1,2}\z') {
+            $currentVersion = $currentLabels['org.opencontainers.image.version']
+        }
+    } catch { }
+    Write-Host "Current app version: $currentVersion | image: $currentImage | infrastructure revision: $infraRevision"
+    $image = Resolve-ContainerImage -Path $RepositoryPath -ReadOnly
+    try { $labels = Get-ContainerImageLabels -Image $image }
+    catch { throw "Could not verify the selected image's infrastructure requirement. Check GHCR access and retry. $($_.Exception.Message)" }
+    $requiredRevision = [string]$labels['io.eklee.home-maintenance.minimum-infra-revision']
+    if ($requiredRevision -cnotmatch '\A[1-9][0-9]{0,8}\z') {
+        throw 'The selected image has no valid infrastructure requirement. Version-only updates require a compatible published image with revision metadata.'
+    }
+    if ($infraRevision -lt [int]$requiredRevision) {
+        throw "The selected image requires infrastructure revision $requiredRevision; deployed revision is $infraRevision. Run Full setup with a compatible setup checkout."
+    }
+    Write-Host "Selected image requires infrastructure revision $requiredRevision. Compatibility check passed."
+    if ($PSCmdlet.ShouldProcess($containerAppName, 'Stop old replicas and update application and enabled scheduler images (downtime)')) {
         Stop-SetupRevisions -ContainerAppName $containerAppName -ResourceGroupName $resourceGroupName -SubscriptionId $subscriptionId
         $suffix = "r$([guid]::NewGuid().ToString('N').Substring(0, 20))"
         $null = Invoke-SetupCommand az (@('containerapp', 'update') + $arguments + @('--container-name', 'home-maintenance', '--image', $image, '--revision-suffix', $suffix, '--output', 'none'))
@@ -285,6 +310,7 @@ function Invoke-VersionOnlyUpdate {
         if ($null -ne $schedulerArguments) {
             $null = Invoke-SetupCommand az (@('containerapp', 'job', 'update') + $schedulerArguments + @('--container-name', 'scheduler', '--image', $image, '--output', 'none'))
         }
+        $null = Invoke-SetupCommand azd @('env', 'set', 'CONTAINER_IMAGE', $image)
         Write-Host 'Application and enabled scheduler images updated.'
     }
 }
@@ -338,6 +364,7 @@ function Invoke-ConsumerSetup {
             & azd up
             if ($LASTEXITCODE -ne 0) { throw "azd failed (exit $LASTEXITCODE). Setup stopped." }
             Set-SetupStorageAccess -Target $target
+            Set-SetupInfraRevision -Target $target -RepositoryPath $RepositoryPath
         }
     }
     finally { Pop-Location }

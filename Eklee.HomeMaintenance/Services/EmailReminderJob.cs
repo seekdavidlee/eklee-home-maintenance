@@ -132,6 +132,10 @@ public sealed class EmailReminderJob(SqliteDatabase database, ReminderSettingsSe
                 WHERE Id = $id AND DaysBefore = $days AND LocalHour = $localHour AND TimeZone = $zone
                     AND EXISTS (SELECT 1 FROM Activities WHERE Id = ActivityReminders.ActivityId AND IsArchived = 0)
                     AND ($first OR EXISTS (SELECT 1 FROM ReminderDeliveries WHERE ReminderId = $id AND DueDate = $date))
+                    AND ((Recurring = 1 AND RearmedDueDate = $date)
+                        OR NOT EXISTS (SELECT 1 FROM ReminderDeliveries WHERE ReminderId = $id
+                            AND (State = 'Sent' OR (ActivityReminders.Recurring = 0 AND State = 'Claimed')))
+                        OR (Recurring = 1 AND EXISTS (SELECT 1 FROM ReminderDeliveries WHERE ReminderId = $id AND DueDate = $date)))
                 ON CONFLICT (ReminderId, DueDate) DO UPDATE SET Attempt = Attempt + 1,
                     AttemptHour = excluded.AttemptHour, State = 'Claimed'
                 WHERE State = 'Retry' AND Attempt < 3 AND AttemptHour < excluded.AttemptHour;
@@ -142,13 +146,17 @@ public sealed class EmailReminderJob(SqliteDatabase database, ReminderSettingsSe
             return claimed;
         }, cancellationToken);
 
-    private Task<int> FinishAsync(Candidate candidate, string state) => database.ExecuteAsync(async connection =>
+    private async Task FinishAsync(Candidate candidate, string state)
     {
-        using var command = SqliteDatabase.Command(connection, null, """
-            UPDATE ReminderDeliveries SET State = $state WHERE ReminderId = $id AND DueDate = $date;
-            """, ("$state", state), ("$id", candidate.Id), ("$date", candidate.DueDate));
-        return await command.ExecuteNonQueryAsync();
-    });
+        using var cleanup = new CancellationTokenSource(JobsService.CleanupTimeout);
+        await database.ExecuteAsync(async connection =>
+        {
+            using var command = SqliteDatabase.Command(connection, null, """
+                UPDATE ReminderDeliveries SET State = $state WHERE ReminderId = $id AND DueDate = $date;
+                """, ("$state", state), ("$id", candidate.Id), ("$date", candidate.DueDate));
+            return await command.ExecuteNonQueryAsync(cleanup.Token);
+        }, cleanup.Token);
+    }
 
     private sealed record Candidate(long Id, int DaysBefore, int LocalHour, string Zone, string Name, string? DueDate);
 }

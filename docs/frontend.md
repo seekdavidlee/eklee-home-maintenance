@@ -117,6 +117,7 @@ development server or its proxy publicly.
 | `/settings/jobs` | Admin-only execution history and manual runs when email reminders are enabled |
 | `/settings/smtp` | Admin-only SMTP configuration when email reminders are enabled |
 | `/settings/database` | Admin-only applied migration history and controls when backend dev mode is enabled |
+| `/settings/backups` | Admin-only backup creation, listing, and confirmed restore or deletion |
 
 An unapproved user can select **Request access** and then **Refresh status**.
 Pending and declined users cannot access maintenance records. A declined user
@@ -135,6 +136,15 @@ numbers from `1` to `65535`. Enter the hostname or IP address in **SMTP server**
 The secret field is blank after saving,
 and leaving it blank on a later edit keeps the existing secret.
 
+Under **Settings** > **Backups**, the Admin can create a backup, refresh the
+list, or restore or delete a selected copy after confirming. Backups from a different
+major or minor release remain listed, but show their restore series (for example,
+**Restore on 0.4.x**) instead of a **Restore** button. If the version is unknown,
+the row shows **Restore version unknown**. Both kinds of backup can still be deleted.
+A successful restore also creates a **Before restore** copy of the previous data. A restore is rejected
+while a background job is running. The app must be running with a healthy,
+compatible database; see [recovery limitations](deployment.md#database-backup-and-recovery).
+
 In dev mode, **Settings** > **Database** lists applied migrations by timestamp.
 Only the latest applied migration can be rolled back, and a warning dialog
 requires confirmation. After rollback, the new latest row offers both
@@ -145,8 +155,13 @@ does not restore deleted data.
 
 Once SMTP is configured, open an active activity to add, edit, or remove up to
 five reminders. Choose the calendar days before the next due date, a whole local
-hour, and US Eastern, Central, or Pacific time. A reminder shows its latest
-delivery outcome and due date once an attempt is claimed. It cannot be edited
+hour, and US Eastern, Central, or Pacific time. **Recurring** is off for new
+reminders and enabled for reminders saved before the option was introduced.
+Once sent, a recurring reminder is scheduled again only when **Log completion**
+or dashboard **Mark complete** advances the next due date. It keeps the same
+offset, hour, and time zone, and does not send immediately on completion. A sent
+one-time reminder stays sent. A reminder shows its latest delivery outcome and
+due date once an attempt is claimed. It cannot be edited
 after an attempt, including a failed attempt, even for later due dates. Duplicate
 it to create a new reminder with the same settings, subject to the five-reminder
 limit. Removing a reminder deletes its delivery records. Reminder controls are hidden if

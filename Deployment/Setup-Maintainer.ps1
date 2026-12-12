@@ -142,6 +142,7 @@ if ($PSCmdlet.ShouldProcess("$($target.environmentName) / $GitHubRepository", 'D
     try {
         Set-MaintainerIdentity -Target $target -Repository $GitHubRepository
         Set-MaintainerE2eIdentity -Target $target -Repository $GitHubRepository
+        Set-SetupInfraRevision -Target $target -RepositoryPath $repositoryPath
     }
     finally { Pop-Location }
 }
