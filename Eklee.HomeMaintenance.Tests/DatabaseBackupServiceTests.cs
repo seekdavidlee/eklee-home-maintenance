@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Diagnostics;
 using System.Text.Json;
 using Eklee.HomeMaintenance.Models;
 using Eklee.HomeMaintenance.Services;
@@ -108,6 +109,135 @@ public sealed class DatabaseBackupServiceTests : IDisposable
             Assert.Equal(409, error.StatusCode);
         }
         await service.RestoreAsync(backup.Id, default);
+    }
+
+    [Fact]
+    public async Task HealthCheckDoesNotWaitForSerializedDatabaseOperation()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var operation = fixture.Database.ExecuteAsync(async _ =>
+        {
+            entered.SetResult();
+            await release.Task;
+            return true;
+        });
+        try
+        {
+            await entered.Task;
+            Assert.True(await fixture.Database.HealthAsync().WaitAsync(TimeSpan.FromSeconds(5)));
+        }
+        finally
+        {
+            release.SetResult();
+            await operation;
+        }
+    }
+
+    [Fact]
+    public async Task OfflineRecoveryRestoresCorruptDatabaseAndPreservesOriginalBytes()
+    {
+        var service = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs, version);
+        var activity = await fixture.Activities.CreateAsync(new("Recovered", null));
+        await service.CreateAsync(default);
+        var backup = Assert.Single(await service.ListAsync(default));
+        var backupPath = Path.Combine(fixture.Root, "backup.db");
+        await File.WriteAllBytesAsync(backupPath, store.Items[backup.Id].Data);
+        var databasePath = Path.Combine(fixture.Root, "data", "test.db");
+        byte[] corrupt = [1, 2, 3];
+        await File.WriteAllBytesAsync(databasePath, corrupt);
+
+        var preserved = await OfflineDatabaseRecovery.RestoreAsync(backupPath, databasePath, "0.4.0", version, true);
+
+        Assert.NotNull(preserved);
+        Assert.Equal(corrupt, await File.ReadAllBytesAsync(preserved));
+        Assert.Equal("Recovered", (await fixture.Activities.GetAsync(activity.Id)).Name);
+        Assert.True(await fixture.Database.HealthAsync());
+    }
+
+    [Fact]
+    public async Task OfflineRecoveryRejectsInvalidInputWithoutReplacingDatabase()
+    {
+        var backupPath = Path.Combine(fixture.Root, "invalid.db");
+        var databasePath = Path.Combine(fixture.Root, "data", "test.db");
+        await File.WriteAllBytesAsync(backupPath, [1, 2, 3]);
+        var original = await File.ReadAllBytesAsync(databasePath);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => OfflineDatabaseRecovery.RestoreAsync(backupPath, databasePath, "0.4.0", version, false));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => OfflineDatabaseRecovery.RestoreAsync(backupPath, databasePath, "0.3.0", version, true));
+        await Assert.ThrowsAsync<ApiException>(() => OfflineDatabaseRecovery.RestoreAsync(backupPath, databasePath, "0.4.0", version, true));
+        await File.WriteAllBytesAsync(databasePath + "-journal", [4]);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => OfflineDatabaseRecovery.RestoreAsync(backupPath, databasePath, "0.4.0", version, true));
+        Assert.Equal(original, await File.ReadAllBytesAsync(databasePath));
+    }
+
+    [Fact]
+    public async Task OfflineRecoveryRecreatesMissingDatabaseAndRejectsDifferentSchema()
+    {
+        var service = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs, version);
+        var activity = await fixture.Activities.CreateAsync(new("Recovered", null));
+        await service.CreateAsync(default);
+        var backup = Assert.Single(await service.ListAsync(default));
+        var backupPath = Path.Combine(fixture.Root, "backup.db");
+        await File.WriteAllBytesAsync(backupPath, store.Items[backup.Id].Data);
+        var databasePath = Path.Combine(fixture.Root, "data", "test.db");
+        await using (var candidate = new SqliteConnection($"Data Source={backupPath};Pooling=False"))
+        {
+            await candidate.OpenAsync();
+            using var command = candidate.CreateCommand();
+            command.CommandText = "CREATE TABLE UnexpectedTable (Id INTEGER PRIMARY KEY);";
+            await command.ExecuteNonQueryAsync();
+        }
+        var original = await File.ReadAllBytesAsync(databasePath);
+        await Assert.ThrowsAsync<ApiException>(() => OfflineDatabaseRecovery.RestoreAsync(backupPath, databasePath, "0.4.0", version, true));
+        Assert.Equal(original, await File.ReadAllBytesAsync(databasePath));
+
+        await File.WriteAllBytesAsync(backupPath, store.Items[backup.Id].Data);
+        await using (var candidate = new SqliteConnection($"Data Source={backupPath};Pooling=False"))
+        {
+            await candidate.OpenAsync();
+            using var command = candidate.CreateCommand();
+            command.CommandText = "PRAGMA journal_mode=WAL;";
+            Assert.Equal("wal", await command.ExecuteScalarAsync());
+        }
+        await Assert.ThrowsAsync<InvalidOperationException>(() => OfflineDatabaseRecovery.RestoreAsync(backupPath, databasePath, "0.4.0", version, true));
+        Assert.Equal(original, await File.ReadAllBytesAsync(databasePath));
+
+        await File.WriteAllBytesAsync(backupPath, store.Items[backup.Id].Data);
+        File.Delete(databasePath);
+        Assert.Null(await OfflineDatabaseRecovery.RestoreAsync(backupPath, databasePath, "0.4.0", version, true));
+        Assert.Equal("Recovered", (await fixture.Activities.GetAsync(activity.Id)).Name);
+    }
+
+    [Fact]
+    public async Task OfflineRecoveryCommandRequiresConfirmationAndRestoresWithoutStartingHost()
+    {
+        var service = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs, version);
+        var activity = await fixture.Activities.CreateAsync(new("Recovered", null));
+        await service.CreateAsync(default);
+        var backup = Assert.Single(await service.ListAsync(default));
+        var backupPath = Path.Combine(fixture.Root, "backup.db");
+        await File.WriteAllBytesAsync(backupPath, store.Items[backup.Id].Data);
+        var databasePath = Path.Combine(fixture.Root, "data", "test.db");
+        await File.WriteAllBytesAsync(databasePath, [1, 2, 3]);
+
+        async Task<int> RunAsync(bool confirm)
+        {
+            var start = new ProcessStartInfo("dotnet") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+            start.ArgumentList.Add(typeof(BackupApplicationVersion).Assembly.Location);
+            start.ArgumentList.Add("offline-restore");
+            start.ArgumentList.Add(backupPath);
+            start.ArgumentList.Add("0.4.0");
+            start.ArgumentList.Add(databasePath);
+            if (confirm) start.ArgumentList.Add("--writers-stopped");
+            using var process = Process.Start(start)!;
+            await process.WaitForExitAsync();
+            return process.ExitCode;
+        }
+
+        Assert.NotEqual(0, await RunAsync(false));
+        Assert.Equal(new byte[] { 1, 2, 3 }, await File.ReadAllBytesAsync(databasePath));
+        Assert.Equal(0, await RunAsync(true));
+        Assert.Equal("Recovered", (await fixture.Activities.GetAsync(activity.Id)).Name);
     }
 
     [Fact]

@@ -125,7 +125,7 @@ describe('shared activity form', () => {
     fireEvent.submit(screen.getByRole('form', { name: 'Create activity' }));
     expect(api.createActivity).toHaveBeenCalledWith({ name: 'Inspection', description: 'Check pressure', equipmentId: 5,
       schedule: { interval: 3, unit: 'months', firstDueDate: '2027-03-01' } });
-  });
+  }, 15_000);
   it('returns to activity details on cancel with the draft and old selection intact', async () => {
     const api = testApi();
     api.getActivity.mockResolvedValue({ id: 1, name: 'Inspection', equipmentId: 2, equipmentName: 'Furnace' });

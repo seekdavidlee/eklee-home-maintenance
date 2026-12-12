@@ -116,9 +116,10 @@ with missing or invalid version metadata are rejected. Restore also requires a
 healthy live database with matching migration history and schema, validates
 integrity and foreign keys, and stores a verified pre-restore copy before
 replacing data. A running job or another restore returns 409. Database operations
-are serialized within one process, but external writers and overlapping app
-replicas are not coordinated. See the
-[recovery limitations](deployment.md#database-backup-and-recovery).
+are serialized within one process except for readiness checks, but external writers
+and overlapping app replicas are not coordinated. Offline recovery for a corrupt
+or missing live database is described in the
+[recovery procedure](deployment.md#offline-recovery).
 
 ## Email Reminders And Jobs
 

@@ -23,7 +23,7 @@ public sealed class SchemaInitializerTests : IDisposable
             return true;
         });
         await entered.Task;
-        var second = fixture.Database.HealthAsync();
+        var second = fixture.Database.ExecuteAsync(_ => Task.FromResult(true));
         Assert.False(second.IsCompleted);
         release.SetResult();
         Assert.True(await first);

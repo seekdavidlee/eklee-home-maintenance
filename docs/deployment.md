@@ -693,8 +693,9 @@ keys, to access backups.
 In **Settings > Backups**, the app Admin can create a backup or restore a selected
 copy. Restore validates the selected database and saves a verified copy of current
 data before replacing it. The list identifies that copy as **Before restore**; use
-it to undo a restore. The API serializes database operations within the app while
-the backup or restore runs. Database requests can wait during this operation.
+it to undo a restore. The API serializes ordinary database operations within the
+app while the backup or restore runs. Database requests can wait during this
+operation; readiness checks use a separate connection.
 Restore is rejected while a background job is running, and new jobs are rejected
 while restore is in progress. This coordination applies only to the same process.
 Backups are limited to 256 MiB, and the list shows up to the 100 most recent copies.
@@ -702,12 +703,11 @@ Restore requires the backup and running application to have the same major and
 minor release version; patch versions can differ. Backups without valid version
 metadata cannot be restored by this workflow.
 
-This workflow requires the app to be running with a healthy live database whose
-migration history and schema match the selected backup. In particular, it cannot
-recover an already corrupt database that prevents startup or readiness, and it
-cannot restore an older schema after a migration. A missing database may be
-initialized as empty on startup; do not treat that as recovered data. Recovery
-from these cases is not yet implemented in the app.
+The UI workflow requires a healthy live database whose migration history and
+schema match the selected backup. For a corrupt or missing live database, use
+[offline recovery](#offline-recovery). A missing database may be initialized as
+empty on startup; do not treat that as recovered data. Neither workflow restores
+an older schema after a migration.
 
 The single-writer warning above still applies. The application cannot detect other
 clients or prevent a concurrent deployment or platform-created replica from writing
@@ -721,9 +721,69 @@ Before relying on recovery, perform a drill in a separate test environment: crea
 an activity and dated entry, create a backup, change the records, and restore the
 backup through Settings. Confirm the original activity and entry reappear and
 `/api/health` reports healthy SQLite. If recovery fails, do not resume normal use.
-The **Before restore** copy can be restored only while the app and its live
-database remain available and compatible; otherwise recovery is not available
-through the current UI.
+The **Before restore** copy can be restored through the UI while the live database
+remains available and compatible, or through offline recovery otherwise.
+
+### Offline Recovery
+
+This procedure requires downtime, a trusted checkout of the same application
+release, .NET 10, Azure CLI, `jq`, access to the private backup container, and a
+writable mount of the target Azure Files share on a trusted host. The operator
+needs blob read access and appropriate share access; the app's managed identity
+does not grant these permissions to the operator. Restrict access to all downloaded
+and preserved files: they contain the complete database.
+
+1. Pause deployments and other automation, deactivate every Container App revision,
+   and confirm every revision's replica list is empty using `az containerapp
+   revision list` and `az containerapp replica list`. Stop any other process,
+   container, job, or host that can access the share. Keep all writers stopped
+   through recovery; the command cannot verify this across hosts. Do not rely on
+   a zero minimum replica count, which still permits scale-up.
+2. Select a verified backup from the correct container. In a protected shell, set
+   `ACCOUNT`, `CONTAINER`, and `BACKUP_ID` to the storage account, container,
+   and chosen blob name. This example requires Bash and `jq`:
+
+   ```bash
+   umask 077
+   RECOVERY_DIR=$(mktemp -d)
+   az storage blob show --account-name "$ACCOUNT" --container-name "$CONTAINER" \
+     --name "$BACKUP_ID" --auth-mode login --output json > "$RECOVERY_DIR/metadata.json"
+   jq -e '.metadata.verified == "true" and (.metadata.applicationversion | type == "string") and (.properties.etag | type == "string")' "$RECOVERY_DIR/metadata.json"
+   BACKUP_VERSION=$(jq -er '.metadata.applicationversion' "$RECOVERY_DIR/metadata.json")
+   BACKUP_ETAG=$(jq -er '.properties.etag' "$RECOVERY_DIR/metadata.json")
+   az storage blob download --account-name "$ACCOUNT" --container-name "$CONTAINER" \
+     --name "$BACKUP_ID" --auth-mode login --if-match "$BACKUP_ETAG" \
+     --file "$RECOVERY_DIR/backup.db" --overwrite false
+   ```
+
+   Stop if any command fails, metadata is missing, or the ETag changed; do not
+   substitute a guessed version. Recheck the selected account and container.
+3. With the target share mounted and all other writers still stopped, set
+   `DATABASE_FILE` to the absolute path of its `home-maintenance.db` file. From
+   the matching release checkout, run:
+
+   ```bash
+   dotnet run --project Eklee.HomeMaintenance -- offline-restore \
+     "$RECOVERY_DIR/backup.db" "$BACKUP_VERSION" "$DATABASE_FILE" --writers-stopped
+   ```
+
+   The command checks the version, integrity, foreign keys, and schema against
+   the shipped migrations. It refuses SQLite journal, WAL, or shared-memory
+   sidecars; preserve and investigate those files instead of deleting them. It
+   saves the existing database bytes alongside the live file before replacement
+   and prints their path. The saved file may itself be corrupt. Ensure the app
+   identity can read and write the restored file on the share before restarting.
+4. If recovery fails, keep writers stopped and retain the original and downloaded
+   files. If replacement succeeded but verification fails, preserve the restored
+   file and copy the printed pre-restore file back only while writers remain
+   stopped. If no previous database existed, retain the restored file for
+   investigation and retry with another verified backup. Reactivate only one app
+   revision when ready, check `/api/health`, and verify representative activity
+   and entry records before resuming automation and normal use. Retain or securely
+   dispose of the recovery files according to your retention policy.
+
+The Azure Files mount and full offline procedure require an environment-specific
+recovery drill; local tests do not prove Azure SMB behavior or writer shutdown.
 
 ## Verification
 

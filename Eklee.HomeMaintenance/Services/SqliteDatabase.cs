@@ -13,7 +13,13 @@ public sealed class SqliteDatabase(string? connectionString, string contentRoot,
     public async Task<T> ExecuteAsync<T>(Func<SqliteConnection, Task<T>> operation,
         CancellationToken cancellationToken = default)
     {
-        await operationGate.WaitAsync(cancellationToken);
+        return await ExecuteCoreAsync(operation, true, cancellationToken);
+    }
+
+    private async Task<T> ExecuteCoreAsync<T>(Func<SqliteConnection, Task<T>> operation, bool serialize,
+        CancellationToken cancellationToken)
+    {
+        if (serialize) await operationGate.WaitAsync(cancellationToken);
         try
         {
             if (string.IsNullOrWhiteSpace(connectionString) || lockTimeoutSeconds is < 1 or > 5)
@@ -50,7 +56,7 @@ public sealed class SqliteDatabase(string? connectionString, string contentRoot,
         }
         finally
         {
-            operationGate.Release();
+            if (serialize) operationGate.Release();
         }
     }
 
@@ -71,14 +77,14 @@ public sealed class SqliteDatabase(string? connectionString, string contentRoot,
 
     public Task<bool> HealthAsync(CancellationToken cancellationToken = default)
     {
-        return ExecuteAsync(async connection =>
+        return ExecuteCoreAsync(async connection =>
         {
             using var command = Command(connection, null, DevMode
                 ? "SELECT Version FROM SchemaMigrations LIMIT 1;"
                 : "SELECT COUNT(*) FROM Activities;");
             await command.ExecuteScalarAsync(cancellationToken);
             return true;
-        }, cancellationToken);
+        }, false, cancellationToken);
     }
 
     public static SqliteCommand Command(SqliteConnection connection, SqliteTransaction? transaction,

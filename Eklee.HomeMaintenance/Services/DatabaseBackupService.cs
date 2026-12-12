@@ -178,7 +178,7 @@ public sealed class DatabaseBackupService(SqliteDatabase database, IDatabaseBack
         source.BackupDatabase(destination);
     }
 
-    private static async Task ValidateAsync(SqliteConnection candidate, SqliteConnection live, CancellationToken cancellationToken)
+    internal static async Task ValidateAsync(SqliteConnection candidate, SqliteConnection live, CancellationToken cancellationToken)
     {
         try
         {
