@@ -17,7 +17,7 @@ namespace Eklee.HomeMaintenance.Controllers;
 public sealed class DatabaseBackupsController(DatabaseBackupService backups) : ControllerBase
 {
     [HttpGet]
-    public async Task<ActionResult<IReadOnlyList<DatabaseBackup>>> List(CancellationToken cancellationToken) =>
+    public async Task<ActionResult<IReadOnlyList<DatabaseBackupSummary>>> List(CancellationToken cancellationToken) =>
         Ok(await backups.ListAsync(cancellationToken));
 
     [HttpPost]

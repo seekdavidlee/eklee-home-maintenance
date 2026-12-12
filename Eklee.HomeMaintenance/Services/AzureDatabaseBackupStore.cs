@@ -22,8 +22,10 @@ public sealed class AzureDatabaseBackupStore(IConfiguration configuration, IHost
                 foreach (var blob in page.Values)
                 {
                     if (!blob.Metadata.TryGetValue("verified", out var verified) || verified != "true") continue;
+                    blob.Metadata.TryGetValue("applicationversion", out var applicationVersion);
                     result.Add(new DatabaseBackup(blob.Name, blob.Properties.CreatedOn ?? DateTimeOffset.MinValue,
-                        blob.Properties.ContentLength ?? 0, blob.Metadata.TryGetValue("kind", out var kind) ? kind : "manual"));
+                        blob.Properties.ContentLength ?? 0, blob.Metadata.TryGetValue("kind", out var kind) ? kind : "manual",
+                        applicationVersion));
                     if (result.Count == 100) return result;
                 }
             }

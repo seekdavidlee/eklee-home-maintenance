@@ -41,12 +41,14 @@ public sealed class DatabaseBackupServiceTests : IDisposable
         Assert.Equal(HttpStatusCode.Forbidden, (await member.DeleteAsync("/api/database/backups/123")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.DeleteAsync("/api/database/backups/123")).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync("/api/database/backups", null)).StatusCode);
-        var backup = Assert.Single((await admin.GetFromJsonAsync<DatabaseBackup[]>("/api/database/backups"))!);
+        var backup = Assert.Single((await admin.GetFromJsonAsync<DatabaseBackupSummary[]>("/api/database/backups"))!);
+        Assert.Equal(BackupApplicationVersion.FromReleaseManifest().Value.ToString(2), backup.RestoreSeries);
+        Assert.True(backup.IsVersionCompatible);
         Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/database/backups/{backup.Id}/restore", null)).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.DeleteAsync("/api/database/backups/invalid")).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync($"/api/database/backups/{backup.Id}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await admin.DeleteAsync($"/api/database/backups/{backup.Id}")).StatusCode);
-        Assert.DoesNotContain((await admin.GetFromJsonAsync<DatabaseBackup[]>("/api/database/backups"))!, item => item.Id == backup.Id);
+        Assert.DoesNotContain((await admin.GetFromJsonAsync<DatabaseBackupSummary[]>("/api/database/backups"))!, item => item.Id == backup.Id);
     }
 
     [Fact]
@@ -143,16 +145,17 @@ public sealed class DatabaseBackupServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData("0.4.0", true)]
-    [InlineData("0.4.1", true)]
-    [InlineData("0.4.999", true)]
-    [InlineData("0.5.0", false)]
-    [InlineData("1.4.0", false)]
-    [InlineData(null, false)]
-    [InlineData("invalid", false)]
-    [InlineData("0.4", false)]
-    [InlineData("0.4.1.0", false)]
-    public async Task RestoreRequiresMatchingMajorMinorVersion(string? backupVersion, bool compatible)
+    [InlineData("0.4.0", "0.4", true)]
+    [InlineData("0.4.1", "0.4", true)]
+    [InlineData("0.4.999", "0.4", true)]
+    [InlineData("0.3.0", "0.3", false)]
+    [InlineData("0.5.0", "0.5", false)]
+    [InlineData("1.4.0", "1.4", false)]
+    [InlineData(null, null, false)]
+    [InlineData("invalid", null, false)]
+    [InlineData("0.4", null, false)]
+    [InlineData("0.4.1.0", null, false)]
+    public async Task RestoreRequiresMatchingMajorMinorVersion(string? backupVersion, string? restoreSeries, bool compatible)
     {
         var service = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs, version);
         var activity = await fixture.Activities.CreateAsync(new("Before", null));
@@ -161,6 +164,9 @@ public sealed class DatabaseBackupServiceTests : IDisposable
         Assert.Equal("0.4.0", store.ApplicationVersions[backup.Id]);
         await fixture.Activities.UpdateAsync(activity.Id, new("After", null));
         store.ApplicationVersions[backup.Id] = backupVersion;
+        var listed = Assert.Single(await service.ListAsync(default));
+        Assert.Equal(restoreSeries, listed.RestoreSeries);
+        Assert.Equal(compatible, listed.IsVersionCompatible);
         if (compatible)
         {
             await service.RestoreAsync(backup.Id, default);
@@ -237,7 +243,8 @@ public sealed class DatabaseBackupServiceTests : IDisposable
 
         public Task<IReadOnlyList<DatabaseBackup>> ListAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<DatabaseBackup>>(Items.Where(item => Verified.Contains(item.Key)).Select(item =>
-                new DatabaseBackup(item.Key, DateTimeOffset.UtcNow, item.Value.Data.Length, item.Value.Kind)).ToArray());
+                new DatabaseBackup(item.Key, DateTimeOffset.UtcNow, item.Value.Data.Length, item.Value.Kind,
+                    ApplicationVersions.GetValueOrDefault(item.Key))).ToArray());
 
         public async Task<string> UploadAsync(string id, string kind, string applicationVersion, Stream content, CancellationToken cancellationToken)
         {

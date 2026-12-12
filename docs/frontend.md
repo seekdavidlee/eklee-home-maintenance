@@ -137,8 +137,11 @@ The secret field is blank after saving,
 and leaving it blank on a later edit keeps the existing secret.
 
 Under **Settings** > **Backups**, the Admin can create a backup, refresh the
-list, or restore or delete a selected copy after confirming. A successful restore also
-creates a **Before restore** copy of the previous data. A restore is rejected
+list, or restore or delete a selected copy after confirming. Backups from a different
+major or minor release remain listed, but show their restore series (for example,
+**Restore on 0.4.x**) instead of a **Restore** button. If the version is unknown,
+the row shows **Restore version unknown**. Both kinds of backup can still be deleted.
+A successful restore also creates a **Before restore** copy of the previous data. A restore is rejected
 while a background job is running. The app must be running with a healthy,
 compatible database; see [recovery limitations](deployment.md#database-backup-and-recovery).
 

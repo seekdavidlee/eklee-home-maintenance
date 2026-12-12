@@ -103,9 +103,13 @@ Access request identity comes only from validated token claims. Optional name an
 
 Maintenance lists return `{ items, page, pageSize, totalCount }`. Defaults are page 1 and page size 20; the maximum page size is 100. Invalid bounds and offset overflow are rejected. Activities sort by identifier ascending; history sorts by maintenance date descending, then identifier descending. Date filters are inclusive; reversed ranges are rejected. Empty pages and activity filters with no matches are valid.
 
-Backup listing returns an array of `{ id, createdAt, size, kind }`, where `kind`
-is `manual` or `rollback`. Backups are limited to 256 MiB. Development uses Azure
-CLI credentials; deployed environments use the configured managed identity.
+Backup listing returns an array of `{ id, createdAt, size, kind, restoreSeries, isVersionCompatible }`,
+where `kind` is `manual` or `rollback`. `restoreSeries` is the backup's `major.minor`
+release series (for example, `0.4`), or `null` when version metadata is missing or invalid.
+`isVersionCompatible` indicates whether that series matches the running release;
+it does not indicate whether the backup passes schema and integrity checks.
+Backups are limited to 256 MiB. Development uses Azure CLI credentials; deployed
+environments use the configured managed identity.
 Each backup records the application release version in blob metadata. Restore
 requires the same major and minor version; patch versions may differ. Backups
 with missing or invalid version metadata are rejected. Restore also requires a

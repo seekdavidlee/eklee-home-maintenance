@@ -40,7 +40,13 @@ export function Backups() {
           <TableCell>{backup.kind === 'rollback' ? 'Before restore' : 'Manual'}</TableCell>
           <TableCell>{(backup.size / 1024).toFixed(1)} KB</TableCell>
           <TableCell><Stack direction="row" sx={{ alignItems: 'center' }}>
-            <Button size="small" startIcon={<RestoreOutlined />} disabled={create.pending} onClick={() => { setMessage(''); setSelected({ backup, action: 'restore' }); }}>Restore</Button>
+            {backup.isVersionCompatible ? (
+              <Button size="small" startIcon={<RestoreOutlined />} disabled={create.pending} onClick={() => { setMessage(''); setSelected({ backup, action: 'restore' }); }}>Restore</Button>
+            ) : (
+              <Typography variant="body2" color="text.secondary">
+                {backup.restoreSeries ? `Restore on ${backup.restoreSeries}.x` : 'Restore version unknown'}
+              </Typography>
+            )}
             <Tooltip title="Delete backup"><span><IconButton aria-label="Delete backup" size="small" disabled={create.pending} onClick={() => { setMessage(''); setSelected({ backup, action: 'delete' }); }}><DeleteOutline /></IconButton></span></Tooltip>
           </Stack></TableCell>
         </TableRow>)}</TableBody>

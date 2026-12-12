@@ -11,21 +11,27 @@ public sealed class BackupApplicationVersion(Version value)
 {
     public Version Value { get; } = value;
 
+    public static Version? Parse(string? value) =>
+        Version.TryParse(value, out var version) && version.Build >= 0 && version.Revision < 0 ? version : null;
+
+    public bool IsCompatibleWith(Version? backupVersion) =>
+        backupVersion is not null && backupVersion.Major == Value.Major && backupVersion.Minor == Value.Minor;
+
     public static BackupApplicationVersion FromReleaseManifest()
     {
         using var stream = typeof(BackupApplicationVersion).Assembly.GetManifestResourceStream("Eklee.HomeMaintenance.ReleaseManifest")
             ?? throw new InvalidOperationException("The release version is unavailable.");
         using var manifest = JsonDocument.Parse(stream);
-        var value = manifest.RootElement.GetProperty("version").GetString();
-        if (!Version.TryParse(value, out var version) || version.Build < 0 || version.Revision >= 0)
-        {
-            throw new InvalidOperationException("The release version is invalid.");
-        }
+        var version = Parse(manifest.RootElement.GetProperty("version").GetString())
+            ?? throw new InvalidOperationException("The release version is invalid.");
         return new BackupApplicationVersion(version);
     }
 }
 
-public sealed record DatabaseBackup(string Id, DateTimeOffset CreatedAt, long Size, string Kind);
+public sealed record DatabaseBackup(string Id, DateTimeOffset CreatedAt, long Size, string Kind, string? ApplicationVersion);
+
+public sealed record DatabaseBackupSummary(string Id, DateTimeOffset CreatedAt, long Size, string Kind, string? RestoreSeries,
+    bool IsVersionCompatible);
 
 public interface IDatabaseBackupStore
 {
@@ -41,7 +47,16 @@ public sealed class DatabaseBackupService(SqliteDatabase database, IDatabaseBack
 {
     private static readonly string MigrationsRoot = Path.Combine(AppContext.BaseDirectory, "database");
 
-    public Task<IReadOnlyList<DatabaseBackup>> ListAsync(CancellationToken cancellationToken) => store.ListAsync(cancellationToken);
+    public async Task<IReadOnlyList<DatabaseBackupSummary>> ListAsync(CancellationToken cancellationToken)
+    {
+        var backups = await store.ListAsync(cancellationToken);
+        return backups.Select(backup =>
+        {
+            var backupVersion = BackupApplicationVersion.Parse(backup.ApplicationVersion);
+            return new DatabaseBackupSummary(backup.Id, backup.CreatedAt, backup.Size, backup.Kind,
+                backupVersion?.ToString(2), applicationVersion.IsCompatibleWith(backupVersion));
+        }).ToArray();
+    }
 
     public Task DeleteAsync(string id, CancellationToken cancellationToken)
     {
@@ -84,8 +99,7 @@ public sealed class DatabaseBackupService(SqliteDatabase database, IDatabaseBack
             await using (var destination = File.Create(candidatePath))
             {
                 var backupVersion = await store.DownloadAsync(id, destination, null, cancellationToken);
-                if (!Version.TryParse(backupVersion, out var parsedVersion) || parsedVersion.Build < 0 || parsedVersion.Revision >= 0 ||
-                    parsedVersion.Major != applicationVersion.Value.Major || parsedVersion.Minor != applicationVersion.Value.Minor)
+                if (!applicationVersion.IsCompatibleWith(BackupApplicationVersion.Parse(backupVersion)))
                 {
                     throw new ApiException(422, ErrorCode.VALIDATION_ERROR, "The backup application version is missing or incompatible.");
                 }

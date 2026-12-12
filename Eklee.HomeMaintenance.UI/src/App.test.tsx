@@ -11,9 +11,11 @@ describe('application routes', () => {
   it('requires confirmation before deleting a backup and refreshes the list', async () => {
     const api = testApi();
     const user = userEvent.setup();
-    const backup = { id: '1234567890123456789-0123456789abcdef0123456789abcdef.db', createdAt: '2026-12-12T10:00:00Z', size: 1024, kind: 'manual' as const };
+    const backup = { id: '1234567890123456789-0123456789abcdef0123456789abcdef.db', createdAt: '2026-12-12T10:00:00Z', size: 1024, kind: 'manual' as const, restoreSeries: '0.4', isVersionCompatible: false };
     api.listBackups.mockResolvedValueOnce([backup]).mockResolvedValue([]);
     render(<TestProviders api={api} path="/settings/backups"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
+    expect(await screen.findByText('Restore on 0.4.x')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Restore' })).not.toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: 'Delete backup' }));
     let dialog = within(await screen.findByRole('dialog', { name: 'Delete this backup?' }));
     expect(dialog.getByText(/This action cannot be undone/)).toBeVisible();
@@ -31,10 +33,12 @@ describe('application routes', () => {
   it('keeps the confirmation open when backup deletion fails', async () => {
     const api = testApi();
     const user = userEvent.setup();
-    const backup = { id: '1234567890123456789-0123456789abcdef0123456789abcdef.db', createdAt: '2026-12-12T10:00:00Z', size: 1024, kind: 'rollback' as const };
+    const backup = { id: '1234567890123456789-0123456789abcdef0123456789abcdef.db', createdAt: '2026-12-12T10:00:00Z', size: 1024, kind: 'rollback' as const, restoreSeries: null, isVersionCompatible: false };
     api.listBackups.mockResolvedValue([backup]);
     api.deleteBackup.mockRejectedValueOnce(new ApiError(503, 'Backup service unavailable.'));
     render(<TestProviders api={api} path="/settings/backups"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
+    expect(await screen.findByText('Restore version unknown')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Restore' })).not.toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: 'Delete backup' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'Delete this backup?' }));
     expect(dialog.getByText(/Before restore backup/)).toBeVisible();
@@ -48,7 +52,7 @@ describe('application routes', () => {
   it('lets the Admin create and confirm a restore from Settings', async () => {
     const api = testApi();
     const user = userEvent.setup();
-    const backup = { id: '1234567890123456789-0123456789abcdef0123456789abcdef.db', createdAt: '2026-12-12T10:00:00Z', size: 1024, kind: 'manual' as const };
+    const backup = { id: '1234567890123456789-0123456789abcdef0123456789abcdef.db', createdAt: '2026-12-12T10:00:00Z', size: 1024, kind: 'manual' as const, restoreSeries: '0.5', isVersionCompatible: true };
     api.listBackups.mockResolvedValue([backup]);
     render(<TestProviders api={api} path="/settings/backups"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
     expect(await screen.findByRole('heading', { name: 'Backups' })).toBeVisible();
