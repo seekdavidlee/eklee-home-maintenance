@@ -62,19 +62,18 @@ var targets = concat([
   { prefix: '${prefix}-branch', storage: 'sqlite-branch', backups: 'backups-branch', domain: branchDomainName, vault: branchReminderVaultName }
 ] : [])
 
-var reminderTargets = emailReminders ? targets : []
 var reminderCron = reminderCadenceHours == '1' ? '0 * * * *' : '0 */${reminderCadenceHours} * * *'
 
-resource reminderVault 'Microsoft.KeyVault/vaults@2024-11-01' existing = [for target in reminderTargets: {
+resource reminderVault 'Microsoft.KeyVault/vaults@2024-11-01' existing = [for target in targets: if (emailReminders) {
   name: target.vault
 }]
 
-resource reminderApiIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = [for target in reminderTargets: {
+resource reminderApiIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = [for target in targets: if (emailReminders) {
   name: '${target.prefix}-reminder-api'
   location: location
 }]
 
-resource schedulerIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = [for target in reminderTargets: {
+resource schedulerIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = [for target in targets: if (emailReminders) {
   name: '${target.prefix}-reminder-scheduler'
   location: location
 }]
@@ -84,13 +83,13 @@ resource backupIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-1
   location: location
 }]
 
-resource reminderVaultAccess 'Microsoft.KeyVault/vaults/accessPolicies@2024-11-01' = [for (target, index) in reminderTargets: {
+resource reminderVaultAccess 'Microsoft.KeyVault/vaults/accessPolicies@2024-11-01' = [for (target, index) in targets: if (emailReminders) {
   parent: reminderVault[index]
   name: 'add'
   properties: {
     accessPolicies: [{
       tenantId: tenantId
-      objectId: reminderApiIdentity[index].properties.principalId
+      objectId: reminderApiIdentity[index]!.properties.principalId
       permissions: { secrets: ['get'] }
     }]
   }
@@ -229,7 +228,7 @@ resource containerApp 'Microsoft.App/containerApps@2025-07-01' = [for (target, i
       activeRevisionsMode: 'Multiple'
       secrets: emailReminders ? [{
         name: 'reminder-encryption-key'
-        keyVaultUrl: '${reminderVault[index].properties.vaultUri}secrets/smtp-encryption-key'
+        keyVaultUrl: '${reminderVault[index]!.properties.vaultUri}secrets/smtp-encryption-key'
         identity: reminderApiIdentity[index].id
       }] : []
       ingress: {
@@ -266,7 +265,7 @@ resource containerApp 'Microsoft.App/containerApps@2025-07-01' = [for (target, i
         ], emailReminders ? [
           { name: 'EmailReminders__Enabled', value: 'true' }
           { name: 'EmailReminders__EncryptionKey', secretRef: 'reminder-encryption-key' }
-          { name: 'EmailReminders__SchedulerObjectId', value: schedulerIdentity[index].properties.principalId }
+          { name: 'EmailReminders__SchedulerObjectId', value: schedulerIdentity[index]!.properties.principalId }
         ] : [])
         volumeMounts: [{ volumeName: 'sqlite', mountPath: '/data' }]
         probes: [{
@@ -282,7 +281,7 @@ resource containerApp 'Microsoft.App/containerApps@2025-07-01' = [for (target, i
   dependsOn: [reminderVaultAccess]
 }]
 
-resource reminderScheduler 'Microsoft.App/jobs@2025-07-01' = [for (target, index) in reminderTargets: {
+resource reminderScheduler 'Microsoft.App/jobs@2025-07-01' = [for (target, index) in targets: if (emailReminders) {
   name: index == 0 ? '${target.prefix}-reminder-scheduler' : '${target.prefix}-scheduler'
   location: location
   identity: {
@@ -306,7 +305,7 @@ resource reminderScheduler 'Microsoft.App/jobs@2025-07-01' = [for (target, index
         args: ['/app/invoke-scheduled-jobs.sh']
         resources: { cpu: json('0.25'), memory: '0.5Gi' }
         env: [
-          { name: 'SCHEDULER_CLIENT_ID', value: schedulerIdentity[index].properties.clientId }
+          { name: 'SCHEDULER_CLIENT_ID', value: schedulerIdentity[index]!.properties.clientId }
           { name: 'SCHEDULER_API_RESOURCE', value: 'api://${apiClientId}' }
           { name: 'SCHEDULER_API_HOST', value: containerApp[index].properties.configuration.ingress.fqdn }
         ]
@@ -317,13 +316,13 @@ resource reminderScheduler 'Microsoft.App/jobs@2025-07-01' = [for (target, index
 
 output containerAppName string = containerApp[0].name
 output appUrl string = 'https://${containerApp[0].properties.configuration.ingress.fqdn}'
-output schedulerObjectId string = emailReminders ? schedulerIdentity[0].properties.principalId : ''
+output schedulerObjectId string = emailReminders ? schedulerIdentity[0]!.properties.principalId : ''
 output reminderJobName string = emailReminders ? reminderScheduler[0].name : ''
 output releaseContainerAppName string = maintainerTargets ? containerApp[1].name : ''
 output releaseAppUrl string = maintainerTargets ? 'https://${containerApp[1].properties.configuration.ingress.fqdn}' : ''
-output releaseSchedulerObjectId string = maintainerTargets && emailReminders ? schedulerIdentity[1].properties.principalId : ''
+output releaseSchedulerObjectId string = maintainerTargets && emailReminders ? schedulerIdentity[1]!.properties.principalId : ''
 output releaseReminderJobName string = maintainerTargets && emailReminders ? reminderScheduler[1].name : ''
 output branchContainerAppName string = maintainerTargets ? containerApp[2].name : ''
 output branchAppUrl string = maintainerTargets ? 'https://${containerApp[2].properties.configuration.ingress.fqdn}' : ''
-output branchSchedulerObjectId string = maintainerTargets && emailReminders ? schedulerIdentity[2].properties.principalId : ''
+output branchSchedulerObjectId string = maintainerTargets && emailReminders ? schedulerIdentity[2]!.properties.principalId : ''
 output branchReminderJobName string = maintainerTargets && emailReminders ? reminderScheduler[2].name : ''
