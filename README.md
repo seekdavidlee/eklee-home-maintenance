@@ -126,6 +126,9 @@ npm --prefix Eklee.HomeMaintenance.UI test -- --run
 
 ## Consumer Deployment
 
+Running the app in local Docker without a managed identity? See
+[Local Docker Backups With SAS](docs/deployment.md#local-docker-backups-with-sas).
+
 Run `./Setup.ps1` and select **Full setup** for a new environment. The script
 collects the Azure target and allowed user's object ID, resolves a public GHCR
 image to an immutable digest, and uses `azd up` to provision and deploy. Setup

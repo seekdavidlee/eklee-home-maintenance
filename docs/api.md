@@ -61,6 +61,9 @@ Maintenance routes require Admin or approved-member access. Access request route
 | POST | `/api/database/backups` | Admin only; create a verified snapshot, returning 204 |
 | DELETE | `/api/database/backups/{id}` | Admin only; delete a verified backup, returning 204 or 404 if not found |
 | POST | `/api/database/backups/{id}/restore` | Admin only; validate and restore a backup, returning 204 |
+| GET | `/api/database/backups/sas` | Admin only; `{ configured, containerUrl, canDelete }` without credentials |
+| PUT | `/api/database/backups/sas` | Admin only; validate and save `{ connectionString }`, returning the non-secret status |
+| DELETE | `/api/database/backups/sas` | Admin only; remove the SAS setting, returning 204 without deleting blobs |
 | POST | `/api/access/requests` | Submit own request; repeated pending submissions return the existing status |
 | GET | `/api/access/requests` | Admin list; `status=Pending`, `Approved`, or `Declined`, plus `page` and `pageSize` |
 | POST | `/api/access/requests/{id}/approve` | Admin approves a pending or declined request; 204 on success |
@@ -108,8 +111,19 @@ where `kind` is `manual` or `rollback`. `restoreSeries` is the backup's `major.m
 release series (for example, `0.4`), or `null` when version metadata is missing or invalid.
 `isVersionCompatible` indicates whether that series matches the running release;
 it does not indicate whether the backup passes schema and integrity checks.
-Backups are limited to 256 MiB. Development uses Azure CLI credentials; deployed
-environments use the configured managed identity.
+Backups are limited to 256 MiB. A configured SAS takes precedence over the
+default credentials. With no SAS, Development uses Azure CLI credentials;
+other environments use the configured managed identity.
+
+The SAS API accepts the format in [Local Docker Backups With SAS](deployment.md#local-docker-backups-with-sas).
+Saving verifies read, list, and write permissions before replacing any existing
+setting. The encryption key is generated locally; no key configuration is
+required. Invalid or rejected credentials return 422; unavailable storage or
+unreadable saved settings return 503. If a saved SAS stops working, backup
+operations fail rather than using a different container. The status exposes
+only a query-free `containerUrl`, or `null` when unconfigured or unreadable.
+`canDelete` is false when a configured SAS lacks Delete permission or is unreadable.
+
 Each backup records the application release version in blob metadata. Restore
 requires the same major and minor version; patch versions may differ. Backups
 with missing or invalid version metadata are rejected. Restore also requires a

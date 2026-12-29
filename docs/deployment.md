@@ -729,6 +729,60 @@ backup through Settings. Confirm the original activity and entry reappear and
 The **Before restore** copy can be restored through the UI while the live database
 remains available and compatible, or through offline recovery otherwise.
 
+### Local Docker Backups With SAS
+
+The local Docker container does not need Azure CLI, a managed identity, or a
+storage account key to use a private Azure Blob container for backups. The app
+still requires the usual [Entra configuration](api.md#entra-authorization) for
+browser sign-in and Admin access.
+
+1. Use a persistent `/data` mount writable by the image's `app` user. Set
+  `ConnectionStrings__HomeMaintenance=Data Source=/data/home-maintenance.db;Foreign Keys=True`.
+  For a bind mount, use a dedicated host directory outside the checkout that
+  only the container user and trusted operators can access.
+2. Generate an HTTPS-only, expiring SAS for an existing private Blob container
+  (`sr=c`). Prefer a user delegation SAS if your Azure permissions allow it.
+  Grant **Read** (`r`) for verifying and restoring backups, **Write** (`w`)
+  for uploading backups and setting verification metadata, and **List** (`l`)
+  for discovery. Write covers creation of backup blobs; **Create** (`c`) by
+  itself is insufficient. **Delete** (`d`) is optional and only needed to
+  delete a backup from Settings. The app does not create containers.
+3. As the app Admin, open **Settings > Backups > Add SAS** and enter this
+  two-field connection string on one line. Replace both placeholders and
+  paste the token as issued by Azure; a leading `?` is optional.
+
+  ```text
+  BlobEndpoint=https://<account>.blob.core.windows.net/<container>;SharedAccessSignature=<container-SAS-token>
+  ```
+
+  `BlobEndpoint` must include the container name. An account-only URL, an
+  account SAS, a blob-scoped SAS, and additional connection-string fields
+  such as `AccountKey` are not accepted. Save checks Azure access before
+  changing the saved setting. The write check stages a small uncommitted
+  block at the reserved `.home-maintenance-sas-check` name; Azure cleans it
+  up automatically without requiring Delete permission.
+
+The app generates the encryption key the first time a SAS is saved. No
+environment variable or manual key setup is needed for SAS. The encrypted
+setting and its owner-only key file live beside the database on `/data`, but
+neither is included in SQLite backups. Keep the same mount when replacing the
+container. Anyone with full access to the mount can access both files, so
+restrict access to the mount and any full-volume copies.
+
+To rotate an expiring SAS, generate a fresh token for the same container and
+use **Replace SAS**. A failed replacement leaves the previous setting in
+place. Confirm that listing and creating backups work before revoking the old
+token. **Remove SAS** returns the app to its default Azure credential path;
+it does not delete blobs. If no default credential is available, backups stay
+unavailable until another SAS is saved.
+
+For a live verification drill, use a disposable Docker data mount and a test
+container with a SAS that lacks Delete permission. Save the SAS, create a test
+activity and backup, then recreate the Docker container using the same mount
+without configuring an encryption key, managed identity, or Azure CLI. Sign
+in, verify the backup is listed, change the activity, and restore the backup.
+Confirm the original activity and a **Before restore** copy are both present.
+
 ### Offline Recovery
 
 This procedure requires downtime, a trusted checkout of the same application

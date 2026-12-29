@@ -19,14 +19,16 @@ const messages: Record<number, string> = {
   503: 'Service temporarily unavailable. Your changes are retained.',
 };
 
-export function normalizeError(error: unknown): Error {
+export function normalizeError(error: unknown, useBackupMessage = false): Error {
   if (error instanceof AccessError || error instanceof ApiError) return error;
   if (axios.isAxiosError(error)) {
     const status = error.response?.status || 0;
     const body: unknown = error.response?.data;
+    const envelope = body && typeof body === 'object' && 'error' in body ? body.error : null;
+    const backupMessage = useBackupMessage && (status === 422 || status === 503) && envelope && typeof envelope === 'object' &&
+      'message' in envelope && typeof envelope.message === 'string' ? envelope.message : null;
     const fields = new Map<string, string>();
     if (status === 400 || status === 422) {
-      const envelope = body && typeof body === 'object' && 'error' in body ? body.error : null;
       const details = envelope && typeof envelope === 'object' && 'details' in envelope ? envelope.details : null;
       if (Array.isArray(details)) {
         for (const detail of details as unknown[]) {
@@ -43,7 +45,7 @@ export function normalizeError(error: unknown): Error {
         }
       }
     }
-    return new ApiError(status, messages[status] || 'Could not reach the API. Check the connection and try again.', Object.fromEntries(fields));
+    return new ApiError(status, backupMessage || messages[status] || 'Could not reach the API. Check the connection and try again.', Object.fromEntries(fields));
   }
   return new Error('Could not complete the request. Try again.');
 }
