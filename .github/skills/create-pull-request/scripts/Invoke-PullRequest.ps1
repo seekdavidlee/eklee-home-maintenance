@@ -43,7 +43,6 @@ param(
     [string]$ReviewedFingerprint,
     [string[]]$TaskFiles,
     [ValidateRange(1, [int]::MaxValue)][int]$IssueNumber,
-    [ValidateRange(1, [int]::MaxValue)][int]$MilestoneNumber,
     [string]$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../../../..')).Path
 )
 
@@ -131,24 +130,6 @@ if ($MyInvocation.InvocationName -ne '.') {
                 Routing = $Routing; PullRequests = $Matches
             }
         }
-        $Milestone = if ($ResolvedIssue) {
-            (Invoke-SkillJson @('api', "repos/$($Context.Repository)/issues/$ResolvedIssue")).milestone
-        }
-        elseif ($MilestoneNumber) {
-            Invoke-SkillJson @('api', "repos/$($Context.Repository)/milestones/$MilestoneNumber")
-        }
-        else {
-            $Release = if ($Context.Source.StartsWith('release/')) { $Context.Source } else { $Routing.Base }
-            if ($Release.StartsWith('release/')) {
-                $Pages = Invoke-SkillJson @('api', '--paginate', '--slurp', "repos/$($Context.Repository)/milestones?state=open&per_page=100")
-                $Candidates = @($Pages | ForEach-Object { $_ | ForEach-Object { $_ } } |
-                    Where-Object { $_.title -ceq $Release.Substring(8) })
-                if ($Candidates.Count -eq 1) { $Candidates[0] }
-            }
-        }
-        if (-not $Milestone.number -or ($MilestoneNumber -and $Milestone.number -ne $MilestoneNumber)) {
-            throw 'No matching PR milestone. Verify the linked issue milestone or, for non-issue work, select a repository milestone with -MilestoneNumber.'
-        }
         $Status = 'Preview'
         $PullRequest = $null
         if ($Matches.Count -eq 1) {
@@ -158,17 +139,13 @@ if ($MyInvocation.InvocationName -ne '.') {
                 $PullRequest.body -cne (Get-Content -LiteralPath $BodyFile -Raw)) {
                 throw 'Existing PR title/body differ from approved content. Obtain approval before updating or reusing its description.'
             }
-            if ($PullRequest.milestone -and $PullRequest.milestone.number -ne $Milestone.number) {
-                throw 'Existing PR has a different milestone. Resolve the conflict before retrying.'
-            }
             if ($Action -eq 'Create') { $Status = 'Reused' }
         }
         elseif ($Action -eq 'Create' -and
-            $PSCmdlet.ShouldProcess($Context.Repository, "Create PR $($Context.Source) -> $($Routing.Base) with milestone '$($Milestone.title)'")) {
+            $PSCmdlet.ShouldProcess($Context.Repository, "Create PR $($Context.Source) -> $($Routing.Base)")) {
             $Created = Invoke-SkillCommand gh @(
                 'pr', 'create', '--repo', $Context.Repository, '--head', $Context.Source,
-                '--base', $Routing.Base, '--title', $Title, '--body-file', $BodyFile,
-                '--milestone', $Milestone.title
+                '--base', $Routing.Base, '--title', $Title, '--body-file', $BodyFile
             )
             $Url = ($Created -split "`n" | Select-Object -Last 1).Trim()
             $Prefix = [regex]::Escape("$($Context.RepositoryUrl)/pull/")
@@ -179,23 +156,12 @@ if ($MyInvocation.InvocationName -ne '.') {
             Assert-SkillPullRequest $PullRequest $Context.Repository $Context.Source $Routing.Base $Published
             $Status = 'Created'
         }
-        if ($Status -eq 'Reused' -and -not $PullRequest.milestone) {
-            if ($PSCmdlet.ShouldProcess($PullRequest.html_url, "Assign milestone '$($Milestone.title)'")) {
-                $null = Invoke-SkillCommand gh @('api', '--method', 'PATCH',
-                    "repos/$($Context.Repository)/issues/$($PullRequest.number)", '-F', "milestone=$($Milestone.number)")
-                $PullRequest = Get-SkillPullRequest $Context.Repository $PullRequest.number
-            }
-            else { $Status = 'Preview' }
-        }
-        if ($Status -in @('Created', 'Reused') -and $PullRequest.milestone.number -ne $Milestone.number) {
-            throw 'PR milestone assignment could not be verified. Run Preview before retrying.'
-        }
         return [pscustomobject]@{
             Status = $Status; Repository = $Context.Repository; Source = $Context.Source
             Base = $Routing.Base; Head = $Published; Routing = $Routing
             Title = $Title; Body = Get-Content -LiteralPath $BodyFile -Raw
             PullRequest = $PullRequest; Fingerprint = $Snapshot.Fingerprint
-            IssueNumber = $ResolvedIssue; Milestone = $Milestone
+            IssueNumber = $ResolvedIssue
         }
     }
     finally {
