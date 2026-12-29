@@ -31,3 +31,11 @@ install -m 0700 "$script_dir/reconcile.sh" "$config_dir/docker-preview/"
 install -m 0644 "$script_dir/homemaint-preview.service" "$script_dir/homemaint-preview.timer" "$unit_dir/"
 systemctl --user daemon-reload
 systemctl --user enable --now homemaint-preview.timer
+
+if ! systemctl --user start homemaint-preview.service; then
+  printf 'Initial preview reconciliation failed; the timer will retry.\n' >&2
+  journalctl --user -u homemaint-preview.service -n 50 --no-pager >&2
+  exit 1
+fi
+
+docker ps --filter label=com.docker.compose.project=homemaint-preview

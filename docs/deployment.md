@@ -597,16 +597,16 @@ restrict access to that account and its local files.
   `127.0.0.1:18081` to `127.0.0.1:18083`. Caddy terminates HTTPS; the apps
   listen on container port `8080`, published only on loopback. Do not expose
   the three upstream ports to the network.
-4. With the aliases seeded and the env files in place, run these commands from
-  the checkout on the server. Setup installs a server-owned copy in
-  `~/.config/homemaint/docker-preview` and enables the user timer. Rerun setup
+4. With the aliases seeded and the env files in place, run setup from the
+  checkout on the server. It installs a server-owned copy in
+  `~/.config/homemaint/docker-preview`, enables the user timer, and immediately
+  runs reconciliation. It lists the preview containers after they pass their
+  health checks. If reconciliation fails, setup prints the service journal and
+  exits with an error; the timer remains enabled and will retry. Rerun setup
   when updating templates or scripts.
 
   ```bash
   bash Docker/setup.sh
-  systemctl --user start homemaint-preview.service
-  systemctl --user list-timers homemaint-preview.timer
-  journalctl --user -u homemaint-preview.service -n 50
   ```
 
 ### Optional Host Data Directories

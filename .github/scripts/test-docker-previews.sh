@@ -7,6 +7,11 @@ trap 'rm -rf "$test_directory"' EXIT
 export COMMAND_LOG="$test_directory/commands"
 
 docker() {
+  if [[ "$*" == 'ps --filter label=com.docker.compose.project=homemaint-preview' ]]; then
+    printf '%s\n' "$*" >> "$COMMAND_LOG"
+    [[ "$SCENARIO" == setup-success ]]
+    return
+  fi
   [[ "$1 $2 $3" == 'compose --project-name homemaint-preview' ]] || return 1
   [[ "$4" == --file ]] || return 1
   if [[ "$SCENARIO" == teardown ]]; then
@@ -66,7 +71,8 @@ systemctl() {
   printf '%s\n' "$*" >> "$COMMAND_LOG"
   case "$*" in
     '--user disable --now homemaint-preview.timer'|'--user stop homemaint-preview.service') ;;
-    '--user daemon-reload'|'--user enable --now homemaint-preview.timer') [[ "$SCENARIO" == setup-success ]] ;;
+    '--user daemon-reload'|'--user enable --now homemaint-preview.timer') [[ "$SCENARIO" == setup-success || "$SCENARIO" == setup-health-failure ]] ;;
+    '--user start homemaint-preview.service') [[ "$SCENARIO" == setup-success ]] ;;
     *) return 1 ;;
   esac
 }
@@ -79,16 +85,30 @@ echo 'PASS preview teardown: timer and service stopped before Compose down; volu
 
 sudo() {
   printf '%s\n' "$*" >> "$COMMAND_LOG"
-  [[ "$SCENARIO" == setup-success ]]
+  [[ "$SCENARIO" != setup-failure ]]
 }
-export -f sudo
+journalctl() {
+  printf '%s\n' "$*" >> "$COMMAND_LOG"
+  [[ "$*" == '--user -u homemaint-preview.service -n 50 --no-pager' ]]
+}
+export -f sudo journalctl
 export HOME="$test_directory/home" XDG_CONFIG_HOME="$test_directory/xdg"
 export EXISTING_DATA_DIR="$test_directory/existing" MISSING_DATA_DIR="$test_directory/missing with spaces"
 mkdir -- "$EXISTING_DATA_DIR"
 
 : > "$COMMAND_LOG"
 SCENARIO=setup-success bash Docker/setup.sh
-[[ $(<"$COMMAND_LOG") == $'config --no-path-resolution --format json\n'"-n install -d -m 0700 -o 1654 -g 1654 -- $MISSING_DATA_DIR"$'\n--user daemon-reload\n--user enable --now homemaint-preview.timer' ]]
+setup_commands=$'config --no-path-resolution --format json\n'"-n install -d -m 0700 -o 1654 -g 1654 -- $MISSING_DATA_DIR"
+start_commands=$'\n--user daemon-reload\n--user enable --now homemaint-preview.timer\n--user start homemaint-preview.service'
+[[ $(<"$COMMAND_LOG") == "$setup_commands$start_commands"$'\nps --filter label=com.docker.compose.project=homemaint-preview' ]]
+
+: > "$COMMAND_LOG"
+if SCENARIO=setup-health-failure bash Docker/setup.sh > "$test_directory/output" 2>&1; then
+  echo 'Setup unexpectedly succeeded after initial reconciliation failed.' >&2
+  exit 1
+fi
+grep -q 'the timer will retry' "$test_directory/output"
+[[ $(<"$COMMAND_LOG") == "$setup_commands$start_commands"$'\n--user -u homemaint-preview.service -n 50 --no-pager' ]]
 
 : > "$COMMAND_LOG"
 if SCENARIO=setup-failure bash Docker/setup.sh > "$test_directory/output" 2>&1; then
@@ -96,5 +116,5 @@ if SCENARIO=setup-failure bash Docker/setup.sh > "$test_directory/output" 2>&1; 
   exit 1
 fi
 grep -q 'owner 1654:1654' "$test_directory/output"
-[[ $(<"$COMMAND_LOG") == $'config --no-path-resolution --format json\n'"-n install -d -m 0700 -o 1654 -g 1654 -- $MISSING_DATA_DIR" ]]
-echo 'PASS preview setup: creates only missing bind mount directories before enabling the timer'
+[[ $(<"$COMMAND_LOG") == "$setup_commands" ]]
+echo 'PASS preview setup: creates missing directories and reports the initial reconciliation result'
