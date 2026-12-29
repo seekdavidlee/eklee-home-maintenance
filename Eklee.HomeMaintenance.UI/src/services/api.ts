@@ -1,5 +1,5 @@
 import type { AxiosInstance } from 'axios';
-import type { ActivityReminder, ActivityReminderRequest, JobExecution, ReminderFeatureStatus, SmtpSettings, SmtpSettingsRequest } from '../types';
+import type { ActivityReminder, ActivityReminderRequest, JobExecution, ReminderFeatureStatus, ReminderSchedulerStatus, SmtpSettings, SmtpSettingsRequest } from '../types';
 import type { AccessRequest, AccessStatus, Activity, ActivityQuery, ActivityRequest, BackupSasStatus, DatabaseBackup, EntryQuery, EntryRequest, Equipment, EquipmentRequest, MaintenanceEntry, MigrationStatus, PageQuery, PagedResult, RequestStatus } from '../types';
 
 export function createApi(client: AxiosInstance) {
@@ -60,6 +60,8 @@ export function createApi(client: AxiosInstance) {
     },
     deleteReminder: async (activityId: number, id: number) => { await client.delete(`/activities/${idPath(activityId)}/reminders/${idPath(id)}`); },
     listJobs: async (params: PageQuery, signal: AbortSignal) => (await client.get<PagedResult<JobExecution>>('/jobs/executions', { params, signal })).data,
+    getScheduler: async (signal: AbortSignal) => (await client.get<ReminderSchedulerStatus>('/jobs/scheduler', { signal })).data,
+    saveScheduler: async (enabled: boolean) => (await client.put<ReminderSchedulerStatus>('/jobs/scheduler', { enabled })).data,
     triggerJobs: async () => (await client.post<JobExecution[]>('/jobs/trigger', undefined, { timeout: 230000 })).data,
   };
 }

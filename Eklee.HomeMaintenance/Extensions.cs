@@ -68,6 +68,7 @@ public static class Extensions
         services.AddScoped<ReminderSettingsService>();
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<JobsService>();
+        services.AddHostedService<ReminderScheduler>();
         services.AddScoped<IJobHandler, EmailReminderJob>();
         services.AddSingleton<IReminderMailer, ReminderMailer>();
         services.Configure<EntraOptions>(configuration.GetSection(EntraOptions.SectionName));

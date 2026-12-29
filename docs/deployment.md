@@ -208,6 +208,59 @@ with the older application before deploying this version. The rollback deletes
 SMTP settings and credentials, reminders, delivery records, and job history.
 After upgrading, reconfigure SMTP and recreate the reminders.
 
+### In-Container Scheduler
+
+For a web Docker deployment without an external scheduler, run one continuously
+running web container with a persistent `/data` mount writable by the image's
+`app` user. Set `ConnectionStrings__HomeMaintenance=Data Source=/data/home-maintenance.db;Foreign Keys=True`
+and `EmailReminders__Enabled=true`. Supply the SMTP encryption key through
+[secure configuration](api.md#email-reminders-and-jobs), and configure
+[Entra sign-in](api.md#entra-authorization) for the API and browser. No scheduler
+identity or separate scheduler container is needed. Keep the same database and
+encryption key across restarts.
+
+Configure SMTP and a reminder, then turn on **Settings > Jobs > In-container
+scheduler** as the Admin. The app checks the persisted setting every five
+minutes, starting five minutes after the API starts. An enabled tick runs the
+same delivery and retry logic as the external job. A tick blocked by an active
+run or restore is skipped until the next tick. The scheduler cannot run while
+the web container is stopped or scaled to zero; use the external scheduler if
+the web app is not continuously running. Use only one active web replica or
+revision with this mode enabled.
+
+### Switch Scheduler Modes
+
+- **External to in-container:** Stop future external invocations first and wait
+  for any in-flight execution to finish in **Jobs**. Leave `EmailReminders__Enabled`
+  on, then enable **In-container scheduler**. Full Azure setup with reminders
+  enabled provisions the external schedule, so check it after setup reruns.
+- **In-container to external:** Turn the switch off, wait for any active
+  execution to finish, then start the external schedule. Turning the switch off
+  does not cancel an active delivery. Recheck the switch after database recovery
+  because a restored database can carry a different setting.
+
+External requests are rejected while the switch is on. The API also rejects
+overlapping executions in the same web process, including manual requests.
+Keep the same SQLite database during a handoff: its delivery claims prevent an
+already-sent reminder from being sent again. Manual triggers remain available
+in either mode when no job or restore is in progress.
+
+### Web-Only Docker Smoke Check
+
+Build the [runtime image](../Dockerfile) and start only that web container with
+the configuration above, a disposable persistent data mount, and a test SMTP
+recipient. Do not start the external job or call `/api/jobs/scheduled`.
+
+1. Sign in as Admin and confirm the switch is off on a fresh database. Configure
+  SMTP and an offset-`0` reminder for the current local hour on an activity due today.
+2. Enable the switch without restarting. Refresh **Jobs** after the next tick
+  and confirm a `Scheduled` execution succeeded and the test inbox received one email.
+3. Restart the same container with the same mount and key. Confirm the switch
+  stays on and the next tick does not send a duplicate.
+4. Turn the switch off, note the latest scheduled execution, and wait through
+  another five-minute tick. Confirm there is no new scheduled row, then use
+  **Trigger now** and confirm that a `Manual` row appears.
+
 ### Deployment Smoke Check
 
 Use an approved test environment and a published image that contains this feature.

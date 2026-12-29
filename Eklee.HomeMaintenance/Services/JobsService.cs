@@ -16,13 +16,24 @@ public sealed class JobsService(SqliteDatabase database, ReminderSettingsService
 {
     internal static readonly TimeSpan CleanupTimeout = TimeSpan.FromSeconds(5);
 
-    public async Task<IReadOnlyList<JobExecution>> RunAsync(string trigger)
+    public Task<IReadOnlyList<JobExecution>> RunAsync(string trigger) => RunAsync(trigger, inContainer: false);
+
+    public Task<IReadOnlyList<JobExecution>> RunInContainerAsync() => RunAsync("Scheduled", inContainer: true);
+
+    private async Task<IReadOnlyList<JobExecution>> RunAsync(string trigger, bool inContainer)
     {
         settings.RequireEnabled();
         using var execution = jobs.EnterJob();
         using var runBudget = CancellationTokenSource.CreateLinkedTokenSource(lifetime.ApplicationStopping);
         runBudget.CancelAfter(TimeSpan.FromSeconds(210));
         var token = runBudget.Token;
+        if (trigger == "Scheduled")
+        {
+            var scheduler = await settings.GetSchedulerAsync(token);
+            if (inContainer && !scheduler.Enabled) return [];
+            if (!inContainer && scheduler.Enabled)
+                throw new ApiException(409, ErrorCode.CONFLICT, "The in-container scheduler is enabled.");
+        }
         var results = new List<JobExecution>();
         foreach (var handler in handlers)
         {

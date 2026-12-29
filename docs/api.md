@@ -154,8 +154,10 @@ supplies the key from [Key Vault](deployment.md#email-reminders).
 | PUT | `/api/activities/{activityId}/reminders/{id}` | Approved users; replace reminder settings |
 | DELETE | `/api/activities/{activityId}/reminders/{id}` | Approved users; remove the reminder, returns 204 |
 | GET | `/api/jobs/executions` | Admin; paginated execution history, newest first |
+| GET | `/api/jobs/scheduler` | Admin; `{ enabled }` for in-container scheduling, off by default |
+| PUT | `/api/jobs/scheduler` | Admin; replace the SQLite setting with `{ enabled: true }` or `{ enabled: false }`; returns the saved status |
 | POST | `/api/jobs/trigger` | Admin; run enabled handlers immediately and return execution summaries |
-| POST | `/api/jobs/scheduled` | Scheduler identity only; invoke the same enabled handlers |
+| POST | `/api/jobs/scheduled` | Scheduler identity only; invoke enabled handlers when in-container scheduling is off |
 
 Feature operations return 404 to authorized callers while disabled, except for
 status. Direct reminder creation or updates return 409 when SMTP is unconfigured
@@ -203,7 +205,11 @@ Job records include `id`, `name`, `trigger` (`Scheduled` or `Manual`), `startedA
 sanitized `outcome`. Missing SMTP does not fail dispatch or prevent other
 handlers. Scheduler authorization requires the configured tenant, the exact
 `EmailReminders__SchedulerObjectId`, `Jobs.Invoke`, and no delegated scope. It
-does not authorize reads of history, activities, or SMTP settings.
+does not authorize reads of history, activities, or settings. Both automatic
+modes record `Scheduled`. Job triggers return 409 without writing a history
+row when another execution or a database restore is in progress. The external
+trigger also returns 409 when in-container scheduling is on. Turning the mode
+off does not stop an admitted execution or change manual triggering.
 
 ## Error Contract
 
@@ -263,6 +269,10 @@ It preserves a pending cycle when a completion logged
 before the upgrade already advanced the due date past the last sent cycle.
 The normal send window still applies. Rolling back removes the recurrence
 setting and re-armed dates, but preserves reminder records and deliveries.
+
+Migration `20261229204545` adds the in-container scheduler setting without
+changing existing reminders or job history. Rolling it back removes the setting;
+reapplying it defaults the scheduler to off.
 
 Local incremental build or publish output can retain the retired migration
 directories. Remove those directories from generated `bin` and publish output,

@@ -24,6 +24,31 @@ public sealed class ReminderSettingsService(SqliteDatabase database, IConfigurat
             await ReadCredentialsAsync(connection, null, cancellationToken) is not null, cancellationToken));
     }
 
+    public Task<ReminderSchedulerStatus> GetSchedulerAsync(CancellationToken cancellationToken)
+    {
+        RequireEnabled();
+        return database.ExecuteAsync(async connection =>
+        {
+            using var command = SqliteDatabase.Command(connection, null, "SELECT Enabled FROM ReminderScheduler WHERE Id = 1;");
+            return new ReminderSchedulerStatus(await command.ExecuteScalarAsync(cancellationToken) is 1L);
+        }, cancellationToken);
+    }
+
+    public Task<ReminderSchedulerStatus> SaveSchedulerAsync(ReminderSchedulerRequest request, CancellationToken cancellationToken)
+    {
+        RequireEnabled();
+        var enabled = request.Enabled ?? throw Invalid("Provide an enabled value for automatic scheduling.");
+        return database.ExecuteAsync(async connection =>
+        {
+            using var command = SqliteDatabase.Command(connection, null, """
+                INSERT INTO ReminderScheduler (Id, Enabled) VALUES (1, $enabled)
+                ON CONFLICT (Id) DO UPDATE SET Enabled = excluded.Enabled;
+                """, ("$enabled", enabled));
+            await command.ExecuteNonQueryAsync(cancellationToken);
+            return new ReminderSchedulerStatus(enabled);
+        }, cancellationToken);
+    }
+
     public Task<SmtpSettings?> GetSmtpAsync(CancellationToken cancellationToken)
     {
         RequireEnabled();

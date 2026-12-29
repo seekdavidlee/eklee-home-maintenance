@@ -30,6 +30,8 @@ See the [frontend guide](docs/frontend.md#workflows) for the UI workflows and th
 Consumer deployments can opt in to [email reminders and scheduled jobs](docs/deployment.md#email-reminders).
 Full maintainer setup enables them by default for main, release, and branch.
 Reminders use each activity's next due date. The Admin configures SMTP per app after deployment.
+An always-running web Docker container can also use the opt-in
+[in-container scheduler](docs/deployment.md#in-container-scheduler).
 
 ## Build Status
 

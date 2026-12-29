@@ -114,7 +114,7 @@ development server or its proxy publicly.
 | `/equipment/new` | Add equipment |
 | `/equipment/:id` | View and edit saved equipment |
 | `/settings/users` | Admin-only review of pending, approved, and declined access requests (`/users` redirects here) |
-| `/settings/jobs` | Admin-only execution history and manual runs when email reminders are enabled |
+| `/settings/jobs` | Admin-only execution history, manual runs, and in-container scheduler setting when email reminders are enabled |
 | `/settings/smtp` | Admin-only SMTP configuration when email reminders are enabled |
 | `/settings/database` | Admin-only applied migration history and controls when backend dev mode is enabled |
 | `/settings/backups` | Admin-only backup operations and SAS destination settings |
@@ -129,7 +129,11 @@ The configured Admin is not listed as an approval and cannot be revoked there.
 The Admin can open **Settings** even when reminders are disabled. It opens
 **Users** by default, or **Jobs** when reminders are enabled. **Trigger now**
 runs the same handlers as the scheduler and refreshes
-history, including skipped and failed executions. Select **SMTP settings** to
+history, including skipped and failed executions. **In-container scheduler**
+shows the saved automatic scheduling setting and can be changed without
+restarting the app. It defaults to off and does not control **Trigger now**.
+See [switching scheduler modes](deployment.md#switch-scheduler-modes) before
+turning it on where an external job is configured. Select **SMTP settings** to
 configure SMTP or replace its secret. Add up to five recipient email addresses
 individually, and remove addresses using the delete button. **SMTP server port** defaults to `587` and accepts whole
 numbers from `1` to `65535`. Enter the hostname or IP address in **SMTP server**.
