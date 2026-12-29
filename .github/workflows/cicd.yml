@@ -230,26 +230,41 @@ jobs:
     name: Promote tested Docker preview
     needs: build-and-push
     if: >-
-      vars.DOCKER_PREVIEW_ENABLED == 'true' && github.ref_type == 'branch' &&
+      github.ref_type == 'branch' &&
       (github.ref == 'refs/heads/main' ||
-        (startsWith(github.ref, 'refs/heads/release/') && github.ref == vars.DOCKER_PREVIEW_RELEASE_REF) ||
+        startsWith(github.ref, 'refs/heads/release/') ||
         startsWith(github.ref, 'refs/heads/feature/') || startsWith(github.ref, 'refs/heads/fix/') ||
         startsWith(github.ref, 'refs/heads/refactor/'))
     runs-on: ubuntu-latest
-    environment: docker-preview-auto
-    permissions: {}
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: home-maintenance-preview-${{ startsWith(github.ref, 'refs/heads/release/') && 'release' || github.ref }}
+      queue: max
     steps:
-      - name: Log in to the isolated preview package
+      - name: Login to GitHub Container Registry
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
-          username: ${{ vars.DOCKER_PREVIEW_PUBLISHER }}
-          password: ${{ secrets.DOCKER_PREVIEW_TOKEN }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Copy the tested digest to its deployment alias
         env:
+          GH_TOKEN: ${{ github.token }}
           IMAGE: ${{ needs.build-and-push.outputs.image }}
           ALIAS: ${{ github.ref == 'refs/heads/main' && 'dev' || startsWith(github.ref, 'refs/heads/release/') && 'release' || 'branch' }}
         run: |
           set -euo pipefail
+          if [[ "$ALIAS" == release ]]; then
+            latest_ref=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/release/" \
+              --jq '.[] | .ref | select(test("^refs/heads/release/(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"))' \
+              | LC_ALL=C sort -V | tail -n 1)
+            if [[ "$GITHUB_REF" != "$latest_ref" ]]; then
+              printf 'Skipping release preview: %s is not the highest versioned release ref (%s).\n' \
+                "$GITHUB_REF" "${latest_ref:-none}"
+              exit 0
+            fi
+          fi
           docker buildx imagetools create --prefer-index=false \
-            --tag "ghcr.io/${GITHUB_REPOSITORY,,}-preview:$ALIAS" "$IMAGE"
+            --tag "ghcr.io/${GITHUB_REPOSITORY,,}:preview-$ALIAS" "$IMAGE"

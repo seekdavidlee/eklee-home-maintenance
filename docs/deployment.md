@@ -536,38 +536,30 @@ images; a user systemd timer checks for updates every five minutes. CI has no
 host access, and no container mounts the Docker socket. This is separate from
 Azure deployment and never updates the manually pinned production container.
 
-### Protect Image Promotion
+### Configure Image Promotion
 
-The preview package is `ghcr.io/seekdavidlee/eklee-home-maintenance-preview`.
-It is separate because ordinary CI jobs still write existing tags in the
-original package. Do not link the preview package to the source repository with
-inherited permissions or grant it **Manage Actions access** for that repository.
-Give write access only to trusted maintainers and a dedicated registry publisher.
-Bootstrap the package under the repository owner's namespace with that publisher,
-verify package permissions and visibility, and confirm the repository's ordinary
-`GITHUB_TOKEN` has no write access to it before the server starts pulling. The
-publisher needs read access to the source image and write access to the preview
-package. For a public preview package the server pulls anonymously; otherwise,
-log in to `ghcr.io` as the server user with a separate read-only credential.
+CI publishes `:preview-dev`, `:preview-release`, and `:preview-branch` to the
+existing `ghcr.io/seekdavidlee/eklee-home-maintenance` package using the workflow's
+built-in `GITHUB_TOKEN`. No custom GitHub environment, publisher token, or separate
+package is needed. Preview tags share write permissions with other image tags in
+this package, so restrict repository and package write access to trusted
+maintainers. Preview promotion does not modify version tags such as `:0.5.0`.
 
-1. Restrict write access to `main`, the active release branch, and `feature/*`,
-  `fix/*`, and `refactor/*` branches to trusted contributors. In the GitHub
-  `docker-preview-auto` environment, allow those same branches and patterns.
-  Do not require reviewers for this automatic workflow.
-  Do not enable it if the repository cannot enforce those branch restrictions.
-2. In that environment, set `DOCKER_PREVIEW_PUBLISHER` and the
-  `DOCKER_PREVIEW_TOKEN` secret. Do not set that secret at repository or
-  organization scope. At repository scope, set `DOCKER_PREVIEW_RELEASE_REF` to
-  the full ref, such as `refs/heads/release/0.5.0`. No feature ref variable is needed.
-3. Set the repository variable `DOCKER_PREVIEW_ENABLED` to `true` after these
-  controls are in place. Successful builds on `main`, the selected release
-  branch, and allowed `feature/*`, `fix/*`, or `refactor/*` branches promote
-  their exact digests to `:dev`, `:release`, and `:branch`, respectively.
-  `doc/*` and other branch pushes do not promote. The last successful promotion
-  to `:branch` wins; the shared slot keeps its data when the branch changes.
-4. To switch the release branch, let any promotion for the old ref finish (or
-  cancel it), replace the old branch in the environment allowlist, and update
-  `DOCKER_PREVIEW_RELEASE_REF` before pushing the new ref.
+1. Push to a branch that contains the updated workflow. After CI passes, `main`
+  publishes `:preview-dev`, the highest numeric `release/MAJOR.MINOR.PATCH`
+  branch publishes `:preview-release`, and `feature/*`, `fix/*`, and `refactor/*`
+  publish `:preview-branch`. CI checks the release refs on GitHub at promotion
+  time. Older releases, non-versioned release branches, and other branches do
+  not promote. A new highest release branch updates the preview only after its
+  build passes. No release ref variable is needed.
+2. The last successful promotion to the shared branch tag wins, and the slot
+  keeps its data across branch changes.
+3. If the package is public, the server can pull anonymously. If it is private,
+  log in to `ghcr.io` as the server user with a package read-only credential.
+  On an existing server, remove any old `PREVIEW_*_IMAGE` overrides that point
+  to the separate preview package, then rerun `bash Docker/setup.sh` to install
+  the updated Compose defaults. Wait for the relevant tags to be published
+  before expecting all three health checks to pass.
 
 ### Configure the Server
 
@@ -650,7 +642,7 @@ an empty preview database. Teardown does not delete host data directories.
   and other slots stay up. Remove the override after the check.
 - For an image rollback, pin only the affected slot in `domains.env` with
   `PREVIEW_DEV_IMAGE`, `PREVIEW_RELEASE_IMAGE`, or `PREVIEW_BRANCH_IMAGE` set
-  to the previous known-good `ghcr.io/seekdavidlee/eklee-home-maintenance-preview@sha256:<digest>`.
+  to the previous known-good `ghcr.io/seekdavidlee/eklee-home-maintenance@sha256:<digest>`.
   Record a known-good digest and back up that slot's SQLite data before upgrades.
   A binary rollback does not revert schema changes; restore a matching backup if
   necessary. Start `homemaint-preview.service` to apply the pin and check health.

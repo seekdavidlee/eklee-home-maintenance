@@ -18,7 +18,7 @@ x-environment: &environment
 services:
   dev:
     <<: *preview
-    image: ${PREVIEW_DEV_IMAGE:-ghcr.io/seekdavidlee/eklee-home-maintenance-preview:dev}
+    image: ${PREVIEW_DEV_IMAGE:-ghcr.io/seekdavidlee/eklee-home-maintenance:preview-dev}
     ports: ['127.0.0.1:18081:8080']
     volumes: ['${PREVIEW_DEV_DATA_DIR:-dev-data}:/data']
     environment:
@@ -33,7 +33,7 @@ services:
       VITE_API_SCOPE: api://${PREVIEW_DEV_API_CLIENT_ID}/access_as_user
   release:
     <<: *preview
-    image: ${PREVIEW_RELEASE_IMAGE:-ghcr.io/seekdavidlee/eklee-home-maintenance-preview:release}
+    image: ${PREVIEW_RELEASE_IMAGE:-ghcr.io/seekdavidlee/eklee-home-maintenance:preview-release}
     ports: ['127.0.0.1:18082:8080']
     volumes: ['${PREVIEW_RELEASE_DATA_DIR:-release-data}:/data']
     environment:
@@ -48,7 +48,7 @@ services:
       VITE_API_SCOPE: api://${PREVIEW_RELEASE_API_CLIENT_ID}/access_as_user
   branch:
     <<: *preview
-    image: ${PREVIEW_BRANCH_IMAGE:-ghcr.io/seekdavidlee/eklee-home-maintenance-preview:branch}
+    image: ${PREVIEW_BRANCH_IMAGE:-ghcr.io/seekdavidlee/eklee-home-maintenance:preview-branch}
     ports: ['127.0.0.1:18083:8080']
     volumes: ['${PREVIEW_BRANCH_DATA_DIR:-branch-data}:/data']
     environment:
