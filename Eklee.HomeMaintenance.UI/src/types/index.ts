@@ -87,6 +87,12 @@ export interface PageQuery { page: number; pageSize: number }
 export type RequestStatus = 'Pending' | 'Approved' | 'Declined' | 'Revoked';
 export interface AccessStatus { role: 'Admin' | 'Member' | 'None'; status: RequestStatus | null; devMode?: boolean }
 export interface MigrationStatus { applied: string[]; rollbackVersion: string | null; pushVersion: string | null }
+export interface BackupSasStatus {
+  configured: boolean;
+  containerUrl: string | null;
+  canDelete: boolean;
+}
+
 export interface DatabaseBackup {
   id: string;
   createdAt: string;

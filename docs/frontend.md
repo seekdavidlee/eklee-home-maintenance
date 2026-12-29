@@ -117,7 +117,7 @@ development server or its proxy publicly.
 | `/settings/jobs` | Admin-only execution history and manual runs when email reminders are enabled |
 | `/settings/smtp` | Admin-only SMTP configuration when email reminders are enabled |
 | `/settings/database` | Admin-only applied migration history and controls when backend dev mode is enabled |
-| `/settings/backups` | Admin-only backup creation, listing, and confirmed restore or deletion |
+| `/settings/backups` | Admin-only backup operations and SAS destination settings |
 
 An unapproved user can select **Request access** and then **Refresh status**.
 Pending and declined users cannot access maintenance records. A declined user
@@ -144,6 +144,10 @@ the row shows **Restore version unknown**. Both kinds of backup can still be del
 A successful restore also creates a **Before restore** copy of the previous data. A restore is rejected
 while a background job is running. The app must be running with a healthy,
 compatible database; see [recovery limitations](deployment.md#database-backup-and-recovery).
+Use **Add SAS**, **Replace SAS**, or **Remove SAS** under **Backup destination**
+to manage a custom container. The saved token is never shown. Delete backup is
+not offered when the SAS lacks Delete permission. See the
+[local Docker setup and rotation steps](deployment.md#local-docker-backups-with-sas).
 
 In dev mode, **Settings** > **Database** lists applied migrations by timestamp.
 Only the latest applied migration can be rolled back, and a warning dialog

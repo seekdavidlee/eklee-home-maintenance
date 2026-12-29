@@ -66,12 +66,46 @@ describe('application routes', () => {
     expect(await screen.findByText('Backup restored.')).toBeVisible();
   });
 
+  it('lets the Admin set and remove a masked SAS while backups are unavailable', async () => {
+    const api = testApi();
+    const user = userEvent.setup();
+    const destination = 'https://account.blob.core.windows.net/backups';
+    api.getBackupSas.mockResolvedValueOnce({ configured: false, containerUrl: null, canDelete: true })
+      .mockResolvedValueOnce({ configured: true, containerUrl: destination, canDelete: false });
+    api.listBackups.mockRejectedValueOnce(new ApiError(503, 'Backup service unavailable.'));
+    api.saveBackupSas.mockRejectedValueOnce(new ApiError(422, 'The SAS has expired.'));
+    render(<TestProviders api={api} path="/settings/backups"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
+    expect(await screen.findByText('Backup service unavailable.')).toBeVisible();
+    await user.click(await screen.findByRole('button', { name: 'Add SAS' }));
+    const input = screen.getByLabelText(/SAS connection string/);
+    expect(input).toHaveAttribute('type', 'password');
+    await user.type(input, 'expired-fixture');
+    await user.click(screen.getByRole('button', { name: 'Save SAS' }));
+    expect(await screen.findByText('The SAS has expired.')).toBeVisible();
+    expect(input).toHaveValue('expired-fixture');
+    await user.clear(input);
+    await user.type(input, 'replacement-fixture');
+    await user.click(screen.getByRole('button', { name: 'Save SAS' }));
+    expect(api.saveBackupSas).toHaveBeenLastCalledWith('replacement-fixture');
+    expect(await screen.findByText(destination)).toBeVisible();
+    expect(screen.queryByLabelText(/SAS connection string/)).not.toBeInTheDocument();
+    expect(await screen.findByText('No backups yet')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Remove SAS' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Remove backup SAS?' }));
+    expect(api.removeBackupSas).not.toHaveBeenCalled();
+    await user.click(dialog.getByRole('button', { name: 'Remove SAS' }));
+    expect(await screen.findByText('Backup SAS removed.')).toBeVisible();
+    expect(await screen.findByRole('button', { name: 'Add SAS' })).toBeVisible();
+  });
+
   it('does not expose backups to members', async () => {
     const api = testApi();
     api.getAccess.mockResolvedValue({ role: 'Member', status: 'Approved' });
     render(<TestProviders api={api} path="/settings/backups"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
     expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeVisible();
     expect(api.listBackups).not.toHaveBeenCalled();
+    expect(api.getBackupSas).not.toHaveBeenCalled();
   });
 
   it.each([['Admin', false], ['Member', true]] as const)('hides Database for %s without the required access', async (role, devMode) => {

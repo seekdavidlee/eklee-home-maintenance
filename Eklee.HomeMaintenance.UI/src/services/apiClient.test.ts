@@ -6,11 +6,11 @@ import { createApi } from './api';
 import { createApiClient } from './apiClient';
 import { AccessError, normalizeError } from './errors';
 
-function setup(status = 200) {
+function setup(status = 200, data: unknown = {}) {
   const token = vi.fn().mockResolvedValue('test-access-token');
   const setStatus = vi.fn();
   const adapter = vi.fn<AxiosAdapter>(async request => {
-    const response = { data: {}, status, statusText: '', headers: new AxiosHeaders(), config: request };
+    const response = { data, status, statusText: '', headers: new AxiosHeaders(), config: request };
     if (status >= 400) throw new AxiosError('internal error', '', request, undefined, response);
     return response;
   });
@@ -66,12 +66,24 @@ describe('authenticated live client', () => {
     await api.createBackup();
     await api.restoreBackup(id);
     await api.deleteBackup(id);
+    await api.getBackupSas(new AbortController().signal);
+    await api.saveBackupSas('fixture');
+    await api.removeBackupSas();
     expect(adapter.mock.calls.map(([request]) => [request.method, axios.getUri(request), request.headers.get('Authorization')])).toEqual([
       ['get', '/api/database/backups', 'Bearer test-access-token'],
       ['post', '/api/database/backups', 'Bearer test-access-token'],
       ['post', `/api/database/backups/${id}/restore`, 'Bearer test-access-token'],
       ['delete', `/api/database/backups/${id}`, 'Bearer test-access-token'],
+      ['get', '/api/database/backups/sas', 'Bearer test-access-token'],
+      ['put', '/api/database/backups/sas', 'Bearer test-access-token'],
+      ['delete', '/api/database/backups/sas', 'Bearer test-access-token'],
     ]);
+    expect(adapter.mock.calls[5]?.[0].data).toBe(JSON.stringify({ connectionString: 'fixture' }));
+  });
+  it('surfaces the sanitized SAS validation message only for backup requests', async () => {
+    const { client } = setup(422, { error: { message: 'The SAS has expired.' } });
+    await expect(createApi(client).saveBackupSas('fixture')).rejects.toThrow('The SAS has expired.');
+    await expect(client.get('/activities')).rejects.toThrow('Check the highlighted fields.');
   });
   it.each(['/database/backups/../restore', '/database/backups/not-a-backup/restore', '/database/backups/not-a-backup', '/database/backups/extra'])('blocks unsupported backup path %s', async url => {
     const { client, token, adapter } = setup();
