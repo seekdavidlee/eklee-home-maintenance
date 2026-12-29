@@ -20,7 +20,7 @@ services:
     <<: *preview
     image: ${PREVIEW_DEV_IMAGE:-ghcr.io/seekdavidlee/eklee-home-maintenance-preview:dev}
     ports: ['127.0.0.1:18081:8080']
-    volumes: [dev-data:/data]
+    volumes: ['${PREVIEW_DEV_DATA_DIR:-dev-data}:/data']
     environment:
       <<: *environment
       AllowedHosts: ${PREVIEW_DEV_DOMAIN:?Set PREVIEW_DEV_DOMAIN in domains.env}
@@ -35,7 +35,7 @@ services:
     <<: *preview
     image: ${PREVIEW_RELEASE_IMAGE:-ghcr.io/seekdavidlee/eklee-home-maintenance-preview:release}
     ports: ['127.0.0.1:18082:8080']
-    volumes: [release-data:/data]
+    volumes: ['${PREVIEW_RELEASE_DATA_DIR:-release-data}:/data']
     environment:
       <<: *environment
       AllowedHosts: ${PREVIEW_RELEASE_DOMAIN:?Set PREVIEW_RELEASE_DOMAIN in domains.env}
@@ -50,7 +50,7 @@ services:
     <<: *preview
     image: ${PREVIEW_BRANCH_IMAGE:-ghcr.io/seekdavidlee/eklee-home-maintenance-preview:branch}
     ports: ['127.0.0.1:18083:8080']
-    volumes: [branch-data:/data]
+    volumes: ['${PREVIEW_BRANCH_DATA_DIR:-branch-data}:/data']
     environment:
       <<: *environment
       AllowedHosts: ${PREVIEW_BRANCH_DOMAIN:?Set PREVIEW_BRANCH_DOMAIN in domains.env}

@@ -21,6 +21,13 @@ docker() {
   case "$*" in
     down) [[ "$SCENARIO" == teardown ]] ;;
     'config --quiet') [[ "$SCENARIO" != bad-config ]] ;;
+    'config --no-path-resolution --format json')
+      [[ "$SCENARIO" == setup-* ]] || return 1
+      jq -n --arg missing "$MISSING_DATA_DIR" --arg existing "$EXISTING_DATA_DIR" '{services:{
+        dev:{volumes:[{type:"bind",target:"/data",source:$missing}]},
+        release:{volumes:[{type:"bind",target:"/data",source:$existing}]},
+        branch:{volumes:[{type:"volume",target:"/data",source:"branch-data"}]}
+      }}' ;;
     'pull release') [[ "$SCENARIO" != bad-pull ]] ;;
     'pull dev'|'pull branch') ;;
     'up --detach --no-deps --pull never --wait --wait-timeout 90 dev') [[ "$SCENARIO" != bad-health ]] ;;
@@ -59,6 +66,7 @@ systemctl() {
   printf '%s\n' "$*" >> "$COMMAND_LOG"
   case "$*" in
     '--user disable --now homemaint-preview.timer'|'--user stop homemaint-preview.service') ;;
+    '--user daemon-reload'|'--user enable --now homemaint-preview.timer') [[ "$SCENARIO" == setup-success ]] ;;
     *) return 1 ;;
   esac
 }
@@ -68,3 +76,25 @@ export -f systemctl
 SCENARIO=teardown bash Docker/teardown.sh
 [[ $(<"$COMMAND_LOG") == $'--user disable --now homemaint-preview.timer\n--user stop homemaint-preview.service\ndown' ]]
 echo 'PASS preview teardown: timer and service stopped before Compose down; volumes preserved'
+
+sudo() {
+  printf '%s\n' "$*" >> "$COMMAND_LOG"
+  [[ "$SCENARIO" == setup-success ]]
+}
+export -f sudo
+export HOME="$test_directory/home" XDG_CONFIG_HOME="$test_directory/xdg"
+export EXISTING_DATA_DIR="$test_directory/existing" MISSING_DATA_DIR="$test_directory/missing with spaces"
+mkdir -- "$EXISTING_DATA_DIR"
+
+: > "$COMMAND_LOG"
+SCENARIO=setup-success bash Docker/setup.sh
+[[ $(<"$COMMAND_LOG") == $'config --no-path-resolution --format json\n'"-n install -d -m 0700 -o 1654 -g 1654 -- $MISSING_DATA_DIR"$'\n--user daemon-reload\n--user enable --now homemaint-preview.timer' ]]
+
+: > "$COMMAND_LOG"
+if SCENARIO=setup-failure bash Docker/setup.sh > "$test_directory/output" 2>&1; then
+  echo 'Setup unexpectedly succeeded after directory creation failed.' >&2
+  exit 1
+fi
+grep -q 'owner 1654:1654' "$test_directory/output"
+[[ $(<"$COMMAND_LOG") == $'config --no-path-resolution --format json\n'"-n install -d -m 0700 -o 1654 -g 1654 -- $MISSING_DATA_DIR" ]]
+echo 'PASS preview setup: creates only missing bind mount directories before enabling the timer'

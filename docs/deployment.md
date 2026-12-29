@@ -572,7 +572,7 @@ log in to `ghcr.io` as the server user with a separate read-only credential.
 ### Configure the Server
 
 Use the Linux account that will own the timer. It needs Docker daemon access,
-Compose v2 with `up --wait`, and a systemd user manager. If it must keep running
+Compose v2 with `up --wait`, `jq`, and a systemd user manager. If it must keep running
 after logout, have the server administrator enable lingering with
 `loginctl enable-linger <server-user>`. Docker daemon access is privileged;
 restrict access to that account and its local files.
@@ -608,6 +608,32 @@ restrict access to that account and its local files.
   systemctl --user list-timers homemaint-preview.timer
   journalctl --user -u homemaint-preview.service -n 50
   ```
+
+### Optional Host Data Directories
+
+Each preview defaults to its own Docker-managed volume. To store its database
+in a host directory instead, add the corresponding setting to
+`~/.config/homemaint/domains.env`:
+
+```dotenv
+PREVIEW_DEV_DATA_DIR=/srv/homemaint-data-dev
+PREVIEW_RELEASE_DATA_DIR=/srv/homemaint-data-release
+PREVIEW_BRANCH_DATA_DIR=/srv/homemaint-data-branch
+```
+
+Setup creates missing directories with mode `0700` and owner `1654:1654`, the
+standard image's `app` user and group. Run `sudo -v` first if setup needs to
+create directories under `/srv`, then run setup as your normal server user.
+Alternatively, have an administrator create the directories ahead of time.
+Setup leaves existing permissions and ownership unchanged, so make sure the
+app can write to existing directories. Use distinct absolute paths, never the
+production data directory. Unset or empty settings keep the corresponding
+Docker volume. The app still opens `/data/home-maintenance.db` inside each container.
+
+When updating an existing install, run `bash Docker/setup.sh` to install the
+updated Compose file. Changing a mount does not copy an existing database:
+back up and restore it to the new directory before reconciling, or start with
+an empty preview database. Teardown does not delete host data directories.
 
 ### Verify and Roll Back
 
