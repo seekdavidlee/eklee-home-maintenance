@@ -1,4 +1,5 @@
 export type ReminderFeatureStatus = { enabled: boolean; smtpConfigured: boolean };
+export type ReminderSchedulerStatus = { enabled: boolean };
 export type SmtpSettings = { server: string; username: string; sender: string; recipient: string; port: number };
 export type SmtpSettingsRequest = SmtpSettings & { secret?: string };
 export type ActivityReminderRequest = { daysBefore: number; localHour: number; timeZone: string; recurring: boolean };
