@@ -482,7 +482,7 @@ function Set-MaintainerIdentity {
 function Set-RunnerE2eEnvironment {
     param([string]$Repository)
     $uri = "repos/$Repository/environments/runner-e2e"
-    $allowed = @('main', 'release/*', 'feature/*', 'fix/*', 'doc/*', 'refactor/*')
+    $allowed = @('main', 'release/*', 'feature/*', 'fix/*', 'doc/*', 'refactor/*', 'security/*')
     $patterns = $allowed -join ', '
     $existing = Invoke-SetupCommand gh @('api', "repos/$Repository/environments", '--paginate',
         '--jq', '.environments[] | select(.name == "runner-e2e")')
