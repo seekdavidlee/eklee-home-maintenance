@@ -231,7 +231,7 @@ public sealed class ApiContractTests
         await using var connection = await factory.Storage.OpenAsync();
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT MAX(Version) FROM SchemaMigrations;";
-        Assert.Equal("20261212215015", await command.ExecuteScalarAsync());
+        Assert.Equal("20261229204545", await command.ExecuteScalarAsync());
     }
 
     [Fact]
@@ -270,7 +270,7 @@ public sealed class ApiContractTests
         var paths = json.RootElement.GetProperty("paths");
         var count = paths.EnumerateObject()
             .Sum(path => path.Value.EnumerateObject().Count(operation => methods.Contains(operation.Name)));
-        Assert.Equal(39, count);
+        Assert.Equal(44, count);
         Assert.True(paths.TryGetProperty("/api/access/requests/{id}/approve", out _));
         Assert.True(paths.TryGetProperty("/api/access/requests/{id}/decline", out _));
         Assert.True(paths.TryGetProperty("/api/access/requests/{id}/revoke", out _));
@@ -281,11 +281,18 @@ public sealed class ApiContractTests
         Assert.True(paths.GetProperty("/api/database/backups").TryGetProperty("post", out _));
         Assert.True(paths.GetProperty("/api/database/backups/{id}").TryGetProperty("delete", out _));
         Assert.True(paths.GetProperty("/api/database/backups/{id}/restore").TryGetProperty("post", out _));
+        var sasPath = paths.GetProperty("/api/database/backups/sas");
+        Assert.True(sasPath.TryGetProperty("get", out _));
+        Assert.True(sasPath.TryGetProperty("put", out _));
+        Assert.True(sasPath.TryGetProperty("delete", out _));
         Assert.True(paths.TryGetProperty("/api/activities/{activityId}/reminders/{id}", out _));
         Assert.True(paths.TryGetProperty("/api/reminders/smtp", out _));
         Assert.True(paths.TryGetProperty("/api/jobs/executions", out _));
         Assert.True(paths.TryGetProperty("/api/jobs/trigger", out _));
         Assert.True(paths.TryGetProperty("/api/jobs/scheduled", out _));
+        var schedulerPath = paths.GetProperty("/api/jobs/scheduler");
+        Assert.True(schedulerPath.TryGetProperty("get", out _));
+        Assert.True(schedulerPath.TryGetProperty("put", out _));
     }
 
     [Fact]

@@ -4,12 +4,14 @@ import { apiBase } from '../config';
 import type { Session } from '../auth/session';
 import { AccessError, normalizeError } from './errors';
 
+const backupPath = /^\/database\/backups(?:\/sas|\/[0-9]{19}-[a-f0-9]{32}\.db(?:\/restore)?)?$/;
+
 export function createApiClient(session: Session, adapter?: AxiosAdapter) {
   const baseURL = apiBase(session.config.apiBaseUrl);
   const client = axios.create({ baseURL, timeout: 30000, adapter });
   client.interceptors.request.use(async request => {
     if (request.signal?.aborted) throw new axios.CanceledError();
-    if (!request.url || !/^\/(?:(?:activities|maintenance-entries)(?:\/\d+(?:\/archive)?)?|activities\/\d+\/reminders(?:\/\d+)?|equipment(?:\/\d+)?|access\/(?:me|requests(?:\/\d+\/(?:approve|decline|revoke))?)|reminders\/(?:status|smtp)|jobs\/(?:executions|trigger)|database\/migrations(?:\/\d{14}\/(?:push|rollback))?|database\/backups(?:\/[0-9]{19}-[a-f0-9]{32}\.db(?:\/restore)?)?)$/.test(request.url)) {
+    if (!request.url || (!backupPath.test(request.url) && !/^\/(?:(?:activities|maintenance-entries)(?:\/\d+(?:\/archive)?)?|activities\/\d+\/reminders(?:\/\d+)?|equipment(?:\/\d+)?|access\/(?:me|requests(?:\/\d+\/(?:approve|decline|revoke))?)|reminders\/(?:status|smtp)|jobs\/(?:executions|scheduler|trigger)|database\/migrations(?:\/\d{14}\/(?:push|rollback))?)$/.test(request.url))) {
       throw new Error('Unsupported API path.');
     }
     request.baseURL = baseURL;
@@ -30,7 +32,7 @@ export function createApiClient(session: Session, adapter?: AxiosAdapter) {
       session.setStatus('forbidden');
       return Promise.reject(new AccessError('forbidden'));
     }
-    return Promise.reject(normalizeError(error));
+    return Promise.reject(normalizeError(error, axios.isAxiosError(error) && backupPath.test(error.config?.url ?? '')));
   });
   return client;
 }

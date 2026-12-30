@@ -114,10 +114,10 @@ development server or its proxy publicly.
 | `/equipment/new` | Add equipment |
 | `/equipment/:id` | View and edit saved equipment |
 | `/settings/users` | Admin-only review of pending, approved, and declined access requests (`/users` redirects here) |
-| `/settings/jobs` | Admin-only execution history and manual runs when email reminders are enabled |
+| `/settings/jobs` | Admin-only execution history, manual runs, and in-container scheduler setting when email reminders are enabled |
 | `/settings/smtp` | Admin-only SMTP configuration when email reminders are enabled |
 | `/settings/database` | Admin-only applied migration history and controls when backend dev mode is enabled |
-| `/settings/backups` | Admin-only backup creation, listing, and confirmed restore or deletion |
+| `/settings/backups` | Admin-only backup operations and SAS destination settings |
 
 An unapproved user can select **Request access** and then **Refresh status**.
 Pending and declined users cannot access maintenance records. A declined user
@@ -129,7 +129,11 @@ The configured Admin is not listed as an approval and cannot be revoked there.
 The Admin can open **Settings** even when reminders are disabled. It opens
 **Users** by default, or **Jobs** when reminders are enabled. **Trigger now**
 runs the same handlers as the scheduler and refreshes
-history, including skipped and failed executions. Select **SMTP settings** to
+history, including skipped and failed executions. **In-container scheduler**
+shows the saved automatic scheduling setting and can be changed without
+restarting the app. It defaults to off and does not control **Trigger now**.
+See [switching scheduler modes](deployment.md#switch-scheduler-modes) before
+turning it on where an external job is configured. Select **SMTP settings** to
 configure SMTP or replace its secret. Add up to five recipient email addresses
 individually, and remove addresses using the delete button. **SMTP server port** defaults to `587` and accepts whole
 numbers from `1` to `65535`. Enter the hostname or IP address in **SMTP server**.
@@ -144,6 +148,10 @@ the row shows **Restore version unknown**. Both kinds of backup can still be del
 A successful restore also creates a **Before restore** copy of the previous data. A restore is rejected
 while a background job is running. The app must be running with a healthy,
 compatible database; see [recovery limitations](deployment.md#database-backup-and-recovery).
+Use **Add SAS**, **Replace SAS**, or **Remove SAS** under **Backup destination**
+to manage a custom container. The saved token is never shown. Delete backup is
+not offered when the SAS lacks Delete permission. See the
+[local Docker setup and rotation steps](deployment.md#local-docker-backups-with-sas).
 
 In dev mode, **Settings** > **Database** lists applied migrations by timestamp.
 Only the latest applied migration can be rolled back, and a warning dialog

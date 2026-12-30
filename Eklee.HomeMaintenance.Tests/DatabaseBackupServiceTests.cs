@@ -211,10 +211,12 @@ public sealed class DatabaseBackupServiceTests : IDisposable
     [Fact]
     public async Task OfflineRecoveryCommandRequiresConfirmationAndRestoresWithoutStartingHost()
     {
-        var service = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs, version);
+        var applicationVersion = BackupApplicationVersion.FromReleaseManifest();
+        var service = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs, applicationVersion);
         var activity = await fixture.Activities.CreateAsync(new("Recovered", null));
         await service.CreateAsync(default);
         var backup = Assert.Single(await service.ListAsync(default));
+        var backupVersion = Assert.IsType<string>(store.ApplicationVersions[backup.Id]);
         var backupPath = Path.Combine(fixture.Root, "backup.db");
         await File.WriteAllBytesAsync(backupPath, store.Items[backup.Id].Data);
         var databasePath = Path.Combine(fixture.Root, "data", "test.db");
@@ -226,7 +228,7 @@ public sealed class DatabaseBackupServiceTests : IDisposable
             start.ArgumentList.Add(typeof(BackupApplicationVersion).Assembly.Location);
             start.ArgumentList.Add("offline-restore");
             start.ArgumentList.Add(backupPath);
-            start.ArgumentList.Add("0.4.0");
+            start.ArgumentList.Add(backupVersion);
             start.ArgumentList.Add(databasePath);
             if (confirm) start.ArgumentList.Add("--writers-stopped");
             using var process = Process.Start(start)!;

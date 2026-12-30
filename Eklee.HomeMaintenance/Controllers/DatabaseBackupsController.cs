@@ -14,8 +14,27 @@ namespace Eklee.HomeMaintenance.Controllers;
 [ProducesResponseType<ErrorEnvelope>(401)]
 [ProducesResponseType<ErrorEnvelope>(403)]
 [ProducesResponseType<ErrorEnvelope>(503)]
-public sealed class DatabaseBackupsController(DatabaseBackupService backups) : ControllerBase
+public sealed class DatabaseBackupsController(DatabaseBackupService backups, BackupSasSettings sas) : ControllerBase
 {
+    public sealed record SasRequest(string? ConnectionString);
+
+    [HttpGet("sas")]
+    public async Task<ActionResult<BackupSasStatus>> GetSas(CancellationToken cancellationToken) =>
+        Ok(await sas.GetStatusAsync(cancellationToken));
+
+    [HttpPut("sas")]
+    [RequestSizeLimit(8192)]
+    [ProducesResponseType<ErrorEnvelope>(422)]
+    public async Task<ActionResult<BackupSasStatus>> SaveSas(SasRequest request, CancellationToken cancellationToken) =>
+        Ok(await sas.SaveAsync(request.ConnectionString, cancellationToken));
+
+    [HttpDelete("sas")]
+    public IActionResult RemoveSas()
+    {
+        sas.Remove();
+        return NoContent();
+    }
+
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<DatabaseBackupSummary>>> List(CancellationToken cancellationToken) =>
         Ok(await backups.ListAsync(cancellationToken));

@@ -1,6 +1,6 @@
 import type { AxiosInstance } from 'axios';
-import type { ActivityReminder, ActivityReminderRequest, JobExecution, ReminderFeatureStatus, SmtpSettings, SmtpSettingsRequest } from '../types';
-import type { AccessRequest, AccessStatus, Activity, ActivityQuery, ActivityRequest, DatabaseBackup, EntryQuery, EntryRequest, Equipment, EquipmentRequest, MaintenanceEntry, MigrationStatus, PageQuery, PagedResult, RequestStatus } from '../types';
+import type { ActivityReminder, ActivityReminderRequest, JobExecution, ReminderFeatureStatus, ReminderSchedulerStatus, SmtpSettings, SmtpSettingsRequest } from '../types';
+import type { AccessRequest, AccessStatus, Activity, ActivityQuery, ActivityRequest, BackupSasStatus, DatabaseBackup, EntryQuery, EntryRequest, Equipment, EquipmentRequest, MaintenanceEntry, MigrationStatus, PageQuery, PagedResult, RequestStatus } from '../types';
 
 export function createApi(client: AxiosInstance) {
   const idPath = (id: number) => {
@@ -11,6 +11,9 @@ export function createApi(client: AxiosInstance) {
     getAccess: async (signal?: AbortSignal) => (await client.get<AccessStatus>('/access/me', { signal })).data,
     getMigrations: async (signal: AbortSignal) => (await client.get<MigrationStatus>('/database/migrations', { signal })).data,
     listBackups: async (signal: AbortSignal) => (await client.get<DatabaseBackup[]>('/database/backups', { signal })).data,
+    getBackupSas: async (signal: AbortSignal) => (await client.get<BackupSasStatus>('/database/backups/sas', { signal })).data,
+    saveBackupSas: async (connectionString: string) => (await client.put<BackupSasStatus>('/database/backups/sas', { connectionString }, { timeout: 60000 })).data,
+    removeBackupSas: async () => { await client.delete('/database/backups/sas'); },
     createBackup: async () => { await client.post('/database/backups', undefined, { timeout: 230000 }); },
     restoreBackup: async (id: string) => { await client.post(`/database/backups/${encodeURIComponent(id)}/restore`, undefined, { timeout: 230000 }); },
     deleteBackup: async (id: string) => { await client.delete(`/database/backups/${encodeURIComponent(id)}`); },
@@ -57,6 +60,8 @@ export function createApi(client: AxiosInstance) {
     },
     deleteReminder: async (activityId: number, id: number) => { await client.delete(`/activities/${idPath(activityId)}/reminders/${idPath(id)}`); },
     listJobs: async (params: PageQuery, signal: AbortSignal) => (await client.get<PagedResult<JobExecution>>('/jobs/executions', { params, signal })).data,
+    getScheduler: async (signal: AbortSignal) => (await client.get<ReminderSchedulerStatus>('/jobs/scheduler', { signal })).data,
+    saveScheduler: async (enabled: boolean) => (await client.put<ReminderSchedulerStatus>('/jobs/scheduler', { enabled })).data,
     triggerJobs: async () => (await client.post<JobExecution[]>('/jobs/trigger', undefined, { timeout: 230000 })).data,
   };
 }

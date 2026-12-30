@@ -61,6 +61,9 @@ Maintenance routes require Admin or approved-member access. Access request route
 | POST | `/api/database/backups` | Admin only; create a verified snapshot, returning 204 |
 | DELETE | `/api/database/backups/{id}` | Admin only; delete a verified backup, returning 204 or 404 if not found |
 | POST | `/api/database/backups/{id}/restore` | Admin only; validate and restore a backup, returning 204 |
+| GET | `/api/database/backups/sas` | Admin only; `{ configured, containerUrl, canDelete }` without credentials |
+| PUT | `/api/database/backups/sas` | Admin only; validate and save `{ connectionString }`, returning the non-secret status |
+| DELETE | `/api/database/backups/sas` | Admin only; remove the SAS setting, returning 204 without deleting blobs |
 | POST | `/api/access/requests` | Submit own request; repeated pending submissions return the existing status |
 | GET | `/api/access/requests` | Admin list; `status=Pending`, `Approved`, or `Declined`, plus `page` and `pageSize` |
 | POST | `/api/access/requests/{id}/approve` | Admin approves a pending or declined request; 204 on success |
@@ -108,8 +111,19 @@ where `kind` is `manual` or `rollback`. `restoreSeries` is the backup's `major.m
 release series (for example, `0.4`), or `null` when version metadata is missing or invalid.
 `isVersionCompatible` indicates whether that series matches the running release;
 it does not indicate whether the backup passes schema and integrity checks.
-Backups are limited to 256 MiB. Development uses Azure CLI credentials; deployed
-environments use the configured managed identity.
+Backups are limited to 256 MiB. A configured SAS takes precedence over the
+default credentials. With no SAS, Development uses Azure CLI credentials;
+other environments use the configured managed identity.
+
+The SAS API accepts the format in [Local Docker Backups With SAS](deployment.md#local-docker-backups-with-sas).
+Saving verifies read, list, and write permissions before replacing any existing
+setting. The encryption key is generated locally; no key configuration is
+required. Invalid or rejected credentials return 422; unavailable storage or
+unreadable saved settings return 503. If a saved SAS stops working, backup
+operations fail rather than using a different container. The status exposes
+only a query-free `containerUrl`, or `null` when unconfigured or unreadable.
+`canDelete` is false when a configured SAS lacks Delete permission or is unreadable.
+
 Each backup records the application release version in blob metadata. Restore
 requires the same major and minor version; patch versions may differ. Backups
 with missing or invalid version metadata are rejected. Restore also requires a
@@ -140,8 +154,10 @@ supplies the key from [Key Vault](deployment.md#email-reminders).
 | PUT | `/api/activities/{activityId}/reminders/{id}` | Approved users; replace reminder settings |
 | DELETE | `/api/activities/{activityId}/reminders/{id}` | Approved users; remove the reminder, returns 204 |
 | GET | `/api/jobs/executions` | Admin; paginated execution history, newest first |
+| GET | `/api/jobs/scheduler` | Admin; `{ enabled }` for in-container scheduling, off by default |
+| PUT | `/api/jobs/scheduler` | Admin; replace the SQLite setting with `{ enabled: true }` or `{ enabled: false }`; returns the saved status |
 | POST | `/api/jobs/trigger` | Admin; run enabled handlers immediately and return execution summaries |
-| POST | `/api/jobs/scheduled` | Scheduler identity only; invoke the same enabled handlers |
+| POST | `/api/jobs/scheduled` | Scheduler identity only; invoke enabled handlers when in-container scheduling is off |
 
 Feature operations return 404 to authorized callers while disabled, except for
 status. Direct reminder creation or updates return 409 when SMTP is unconfigured
@@ -189,7 +205,11 @@ Job records include `id`, `name`, `trigger` (`Scheduled` or `Manual`), `startedA
 sanitized `outcome`. Missing SMTP does not fail dispatch or prevent other
 handlers. Scheduler authorization requires the configured tenant, the exact
 `EmailReminders__SchedulerObjectId`, `Jobs.Invoke`, and no delegated scope. It
-does not authorize reads of history, activities, or SMTP settings.
+does not authorize reads of history, activities, or settings. Both automatic
+modes record `Scheduled`. Job triggers return 409 without writing a history
+row when another execution or a database restore is in progress. The external
+trigger also returns 409 when in-container scheduling is on. Turning the mode
+off does not stop an admitted execution or change manual triggering.
 
 ## Error Contract
 
@@ -249,6 +269,10 @@ It preserves a pending cycle when a completion logged
 before the upgrade already advanced the due date past the last sent cycle.
 The normal send window still applies. Rolling back removes the recurrence
 setting and re-armed dates, but preserves reminder records and deliveries.
+
+Migration `20261229204545` adds the in-container scheduler setting without
+changing existing reminders or job history. Rolling it back removes the setting;
+reapplying it defaults the scheduler to off.
 
 Local incremental build or publish output can retain the retired migration
 directories. Remove those directories from generated `bin` and publish output,

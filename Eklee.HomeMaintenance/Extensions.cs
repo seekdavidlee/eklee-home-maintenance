@@ -60,13 +60,15 @@ public static class Extensions
         services.AddScoped<EquipmentService>();
         services.AddScoped<IMaintenanceEntryService, MaintenanceEntryService>();
         services.AddScoped<AccessRequestService>();
-        services.AddSingleton<IDatabaseBackupStore, AzureDatabaseBackupStore>();
+        services.AddSingleton<BackupSasSettings>();
+        services.AddScoped<IDatabaseBackupStore, AzureDatabaseBackupStore>();
         services.AddSingleton(BackupApplicationVersion.FromReleaseManifest());
         services.AddSingleton<JobExecutionGate>();
         services.AddScoped<DatabaseBackupService>();
         services.AddScoped<ReminderSettingsService>();
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<JobsService>();
+        services.AddHostedService<ReminderScheduler>();
         services.AddScoped<IJobHandler, EmailReminderJob>();
         services.AddSingleton<IReminderMailer, ReminderMailer>();
         services.Configure<EntraOptions>(configuration.GetSection(EntraOptions.SectionName));

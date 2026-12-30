@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Button, IconButton, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography } from '@mui/material';
+import { Alert, Button, FormControlLabel, IconButton, Stack, Switch, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography } from '@mui/material';
 import AddOutlined from '@mui/icons-material/AddOutlined';
 import DeleteOutline from '@mui/icons-material/DeleteOutlined';
 import PlayArrowOutlined from '@mui/icons-material/PlayArrowOutlined';
@@ -36,6 +36,7 @@ export function Jobs() {
       <Typography variant="h2">Jobs</Typography>
       <Button variant="contained" startIcon={<PlayArrowOutlined />} loading={busy} onClick={() => { void trigger(); }}>Trigger now</Button>
     </Stack>
+    <SchedulerControl />
     {failed && <Alert severity="error">The job run could not be confirmed.</Alert>}
     {result.loading && <Loading label="Loading job history" />}
     {result.error && <Failure error={result.error} retry={result.retry} />}
@@ -53,6 +54,35 @@ export function Jobs() {
       </TableContainer> : <Empty title="No job executions" />}
       <Pagination data={result.data} pending={busy} change={(page, pageSize) => setQuery({ page, pageSize })} />
     </>}
+  </Stack>;
+}
+
+function SchedulerControl() {
+  const { api } = useRuntime();
+  const scheduler = useResource('scheduler', api.getScheduler, true);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  async function save(enabled: boolean) {
+    setSaving(true);
+    setFailed(false);
+    try {
+      await api.saveScheduler(enabled);
+    } catch {
+      setFailed(true);
+    } finally {
+      scheduler.retry();
+      setSaving(false);
+    }
+  }
+
+  return <Stack component="section" aria-label="Automatic reminder scheduling" spacing={1}>
+    {failed && <Alert severity="error">The scheduler change could not be confirmed.</Alert>}
+    {scheduler.error && <Failure error={scheduler.error} retry={scheduler.retry} />}
+    {scheduler.loading && !scheduler.data && <Loading label="Loading scheduler status" />}
+    {scheduler.data && <FormControlLabel label="In-container scheduler" control={<Switch
+      checked={scheduler.data.enabled} disabled={saving || scheduler.loading || !!scheduler.error}
+      onChange={event => { void save(event.target.checked); }} slotProps={{ input: { role: 'switch' } }} />} />}
   </Stack>;
 }
 

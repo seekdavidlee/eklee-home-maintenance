@@ -19,6 +19,9 @@ export function testApi() {
     getAccess: vi.fn().mockResolvedValue({ role: 'Admin', status: null }),
     getMigrations: vi.fn().mockResolvedValue({ applied: [], rollbackVersion: null, pushVersion: null }),
     listBackups: vi.fn().mockResolvedValue([]),
+    getBackupSas: vi.fn().mockResolvedValue({ configured: false, containerUrl: null, canDelete: true }),
+    saveBackupSas: vi.fn().mockResolvedValue({ configured: true, containerUrl: 'https://account.blob.core.windows.net/backups', canDelete: false }),
+    removeBackupSas: vi.fn().mockResolvedValue(undefined),
     createBackup: vi.fn().mockResolvedValue(undefined),
     restoreBackup: vi.fn().mockResolvedValue(undefined),
     deleteBackup: vi.fn().mockResolvedValue(undefined),
@@ -48,6 +51,8 @@ export function testApi() {
     saveReminder: vi.fn(),
     deleteReminder: vi.fn().mockResolvedValue(undefined),
     listJobs: vi.fn().mockResolvedValue({ items: [], page: 1, pageSize: 20, totalCount: 0 }),
+    getScheduler: vi.fn().mockResolvedValue({ enabled: false }),
+    saveScheduler: vi.fn(),
     triggerJobs: vi.fn().mockResolvedValue([]),
   };
 }

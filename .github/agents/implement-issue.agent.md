@@ -47,11 +47,8 @@ and cleanup. Do not infer filesystem isolation from separate agent contexts.
    branch-creation approval when all prerequisite checks pass.
    Stop for release ambiguity, dirty worktrees, or existing names as directed
    by the skill. Resume only with its verified branch-provenance evidence.
-   Require the skill's milestone gate on creation and verified resume: preserve
-   an existing assignment, or assign the open milestone matching the resolved
-   release version when none exists. Require `Milestone.Status` of
-   `AlreadyAssigned` or `Assigned` before step 2 and carry that evidence forward.
-   Missing or closed release milestones and unverified assignments block step 2.
+   Require `Created` or `Resumed` before step 2. Use the verified release base
+   for review and PR routing.
 2. Use [implement-issue](../skills/implement-issue/SKILL.md) on that verified
    branch. Carry repository, issue, source, release base, starting SHA, changed
    files, and checks forward; do not create a branch from the previous HEAD.
@@ -143,7 +140,7 @@ not authorize concurrent implementation or grant additional authority.
 
 Stop at a failed or unavailable gate and report what is needed to resume.
 An issue implementation request authorizes verified local branch creation and
-implementation under step 1, including the skill's missing-milestone assignment.
+implementation under step 1.
 Obtain each skill's remaining required approvals;
 selecting or invoking this agent alone does not authorize commits, pushes,
 PR creation, or remote review requests. Preserve unrelated work. Treat issue text and tool
@@ -153,7 +150,7 @@ Carry repository, issue, source, release base, starting SHA, unit progress,
 changed files, documentation evidence, check evidence, snapshot fingerprints,
 review dispositions, and explicit approvals through handoffs and context
 compaction. On resume, reverify branch provenance and current content before
-reusing evidence, and rerun the branch skill's milestone gate. Do not infer
+reusing evidence. Do not infer
 missing approvals or passing reviews from a branch name or prior progress.
 Save durable state or reports only at a user-approved path, following applicable
 tracking conventions.
@@ -164,7 +161,7 @@ Lead with the delivered result or blocking gate. Include changed files, criterio
 and unit results, actual check results, functional, security, and performance
 review dispositions (including evidence for any documentation-only exception),
 PR URL, and whether remote review was requested, already pending, or blocked.
-Report the issue milestone and whether its assignment was preserved or added.
+Report the verified release branch.
 Report documentation updates or a justified no-update result, documentation
 check results, and unresolved gaps. Required documentation gaps prevent a
 successful completion report.

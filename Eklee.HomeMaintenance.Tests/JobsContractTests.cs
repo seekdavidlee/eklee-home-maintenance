@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using Eklee.HomeMaintenance.Models;
 using Eklee.HomeMaintenance.Services;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Eklee.HomeMaintenance.Tests;
@@ -15,6 +16,7 @@ public sealed class JobsContractTests
     private const string Scheduled = "/api/jobs/scheduled";
     private const string Manual = "/api/jobs/trigger";
     private const string History = "/api/jobs/executions";
+    private const string SchedulerSettings = "/api/jobs/scheduler";
     private const string Scheduler = "78399be3-5c64-4604-9b53-e029506275a6";
 
     [Fact]
@@ -33,6 +35,7 @@ public sealed class JobsContractTests
         var request = Assert.Single((await admin.GetFromJsonAsync<PagedResult<AccessRequest>>("/api/access/requests"))!.Items);
         Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/access/requests/{request.Id}/approve", null)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PostAsync(Scheduled, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PutAsJsonAsync(SchedulerSettings, new { enabled = true })).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await admin.PostAsync(Scheduled, null)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await invalid.PostAsync(Scheduled, null)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await delegatedScheduler.PostAsync(Scheduled, null)).StatusCode);
@@ -40,6 +43,8 @@ public sealed class JobsContractTests
         {
             Assert.Equal(HttpStatusCode.Forbidden, (await denied.GetAsync(History)).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await denied.PostAsync(Manual, null)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await denied.GetAsync(SchedulerSettings)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await denied.PutAsJsonAsync(SchedulerSettings, new { enabled = true })).StatusCode);
         }
         Assert.Equal(HttpStatusCode.Forbidden, (await scheduler.GetAsync("/api/activities")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await scheduler.GetAsync("/api/reminders/smtp")).StatusCode);
@@ -50,6 +55,64 @@ public sealed class JobsContractTests
         Assert.Equal("Manual", Assert.Single(page.Items).Trigger);
         Assert.Equal("Skipped", Assert.Single(page.Items).Status);
         Assert.Empty(mailer.Bodies);
+    }
+
+    [Fact]
+    public async Task SchedulerSettingDefaultsOffAndSurvivesReopeningDatabase()
+    {
+        using var factory = Factory(new RecordingMailer(), new Clock());
+        using var admin = factory.AuthorizedClient();
+        Assert.False((await admin.GetFromJsonAsync<ReminderSchedulerStatus>(SchedulerSettings))!.Enabled);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await admin.PutAsJsonAsync(SchedulerSettings, new { })).StatusCode);
+        await SetSchedulerAsync(admin, true);
+
+        using var restarted = new ApiFactory(overrides: new()
+        {
+            ["EmailReminders:Enabled"] = "true",
+            ["ConnectionStrings:HomeMaintenance"] = factory.Storage.ConnectionString
+        });
+        using var restartedAdmin = restarted.AuthorizedClient();
+        Assert.True((await restartedAdmin.GetFromJsonAsync<ReminderSchedulerStatus>(SchedulerSettings))!.Enabled);
+    }
+
+    [Fact]
+    public async Task HostedSchedulerUsesScheduledHistoryAndAllowsHandoffWithoutDuplicateDelivery()
+    {
+        var mailer = new RecordingMailer { Pause = true };
+        var clock = new SchedulerClock();
+        using var factory = Factory(mailer, clock);
+        using var admin = factory.AuthorizedClient();
+        using var external = factory.AuthorizedClient(factory.Token(SchedulerClaims()));
+        await ConfigureDueReminderAsync(factory, admin);
+        await SetSchedulerAsync(admin, true);
+        Assert.Equal(HttpStatusCode.Conflict, (await external.PostAsync(Scheduled, null)).StatusCode);
+
+        var timer = await clock.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var worker = Assert.Single(factory.Services.GetServices<IHostedService>(), service => service is BackgroundService);
+        timer.Tick();
+        try
+        {
+            await mailer.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var history = (await admin.GetFromJsonAsync<PagedResult<JobExecution>>(History))!;
+            Assert.Equal("Scheduled", Assert.Single(history.Items).Trigger);
+            await SetSchedulerAsync(admin, false);
+            Assert.Equal(HttpStatusCode.Conflict, (await external.PostAsync(Scheduled, null)).StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsync(Manual, null)).StatusCode);
+        }
+        finally
+        {
+            mailer.Release.TrySetResult();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await worker.StopAsync(timeout.Token);
+        }
+
+        using var scope = factory.Services.CreateScope();
+        Assert.Empty(await scope.ServiceProvider.GetRequiredService<JobsService>().RunInContainerAsync());
+        var completed = Assert.Single((await admin.GetFromJsonAsync<PagedResult<JobExecution>>(History))!.Items);
+        Assert.Equal("Succeeded", completed.Status);
+        Assert.Equal("Skipped", (await RunAsync(external, Scheduled)).Status);
+        Assert.Equal("Manual", (await RunAsync(admin, Manual)).Trigger);
+        Assert.Single(mailer.Bodies);
     }
 
     [Theory]
@@ -104,7 +167,7 @@ public sealed class JobsContractTests
             Assert.Equal("Claimed", reminder.Delivery!.State);
             Assert.Equal(HttpStatusCode.Conflict, (await admin.PutAsJsonAsync($"{remindersPath}/{reminder.Id}",
                 new ActivityReminderRequest(0, 10, "America/New_York"))).StatusCode);
-            Assert.Equal("Skipped", (await RunAsync(scheduler, Scheduled)).Status);
+            Assert.Equal(HttpStatusCode.Conflict, (await scheduler.PostAsync(Scheduled, null)).StatusCode);
         }
         finally
         {
@@ -255,10 +318,39 @@ public sealed class JobsContractTests
         return Assert.Single((await response.Content.ReadFromJsonAsync<JobExecution[]>())!);
     }
 
-    private sealed class Clock : TimeProvider
+    private static async Task SetSchedulerAsync(HttpClient client, bool enabled)
+    {
+        using var response = await client.PutAsJsonAsync(SchedulerSettings, new ReminderSchedulerRequest(enabled));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(enabled, (await response.Content.ReadFromJsonAsync<ReminderSchedulerStatus>())!.Enabled);
+    }
+
+    private class Clock : TimeProvider
     {
         public DateTimeOffset Now { get; set; } = new(2026, 12, 5, 14, 0, 0, TimeSpan.Zero);
         public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class SchedulerClock : Clock
+    {
+        public TaskCompletionSource<TestTimer> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Assert.Equal(TimeSpan.FromMinutes(5), dueTime);
+            Assert.Equal(dueTime, period);
+            var timer = new TestTimer(callback, state);
+            Started.SetResult(timer);
+            return timer;
+        }
+    }
+
+    private sealed class TestTimer(TimerCallback callback, object? state) : ITimer
+    {
+        public void Tick() => callback(state);
+        public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
+        public void Dispose() { }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     private sealed class RecordingLogger : ILogger<EmailReminderJob>
