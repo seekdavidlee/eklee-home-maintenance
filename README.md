@@ -151,6 +151,20 @@ Use the [Docker preview setup](docs/deployment.md#docker-previews) for new
 non-production environments. [Azure maintainer setup](docs/deployment.md#maintainer-profile)
 is retained for existing installations and no longer receives updates from CI.
 
+After setup, run this from the repository root on the Docker preview host as
+the user who installed the previews. It requires Docker Compose, Docker
+Buildx, `jq`, and access to the configured registry.
+
+```bash
+bash Docker/status.sh
+```
+
+The command reports container state and health for `dev`, `release`, and
+`branch`, and compares each provisioned image with the registry digest for its
+configured platform. It does not update containers. Exit code `0` means all
+three slots are current and ready, `1` means at least one is missing, differs
+from the registry, or is not ready, and `2` means a check could not complete.
+
 ## License
 
 See [LICENSE](LICENSE).
