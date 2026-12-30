@@ -31,6 +31,39 @@ function Draft() {
 }
 
 describe('shared access boundary', () => {
+  it.each(['unauthorized', 'forbidden'] as const)('retains the one-time integration key after a %s list refresh', async status => {
+    const session = setup('ready');
+    const api = testApi();
+    const user = userEvent.setup();
+    const key = 'fixture-integration-key';
+    api.createIntegrationKey.mockResolvedValue({ key });
+    api.listIntegrationKeys.mockResolvedValueOnce({ items: [], page: 1, pageSize: 20, totalCount: 0 })
+      .mockImplementationOnce(async () => {
+        session.setStatus(status);
+        throw new AccessError(status);
+      });
+    render(<TestProviders api={api} path="/settings/integrations">
+      <SessionContext.Provider value={session}>
+        <AccessBoundary><AccessGate api={api}><AppRoutes /></AccessGate></AccessBoundary>
+      </SessionContext.Provider>
+    </TestProviders>);
+
+    await screen.findByText('No integration keys');
+    await user.click(screen.getByRole('button', { name: 'Generate key' }));
+    const form = within(screen.getByRole('dialog', { name: 'Generate integration key' }));
+    await user.type(form.getByRole('textbox', { name: 'Integration name' }), 'Reports');
+    await user.click(form.getByRole('checkbox', { name: 'Activities' }));
+    await user.click(form.getByRole('button', { name: 'Generate key' }));
+
+    await waitFor(() => expect(session.getSnapshot().status).toBe(status));
+    expect(screen.queryByDisplayValue(key)).not.toBeInTheDocument();
+    act(() => session.setStatus('ready'));
+
+    const confirmation = within(await screen.findByRole('dialog', { name: 'Integration key generated' }));
+    expect(confirmation.getByRole('textbox', { name: 'Integration key' })).toHaveValue(key);
+    expect(api.createIntegrationKey).toHaveBeenCalledTimes(1);
+  });
+
   it('shows the app name, centered sign-in action, and version when signed out', async () => {
     const session = setup('signed-out');
     render(<SessionContext.Provider value={session}><AccessBoundary><Draft /></AccessBoundary></SessionContext.Provider>);

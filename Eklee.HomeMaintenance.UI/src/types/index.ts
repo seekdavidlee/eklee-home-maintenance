@@ -77,6 +77,27 @@ export interface EntryRequest {
   notes: string | null;
 }
 
+/** Includes only the permissions to assign at creation; at least one must be true. */
+export interface IntegrationKeyRequest {
+  name: string;
+  readActivities: boolean;
+  readMaintenanceEntries: boolean;
+}
+
+/** Metadata retained after revocation; the prefix contains exactly three characters. */
+export interface IntegrationKey extends IntegrationKeyRequest {
+  id: number;
+  prefix: string;
+  createdAt: string;
+  revoked: boolean;
+}
+
+/** The full credential is available only in the creation response. */
+export interface CreatedIntegrationKey {
+  metadata: IntegrationKey;
+  key: string;
+}
+
 export interface PagedResult<T> {
   items: T[];
   page: number;

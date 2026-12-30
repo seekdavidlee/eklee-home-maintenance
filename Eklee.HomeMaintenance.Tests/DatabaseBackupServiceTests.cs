@@ -56,16 +56,21 @@ public sealed class DatabaseBackupServiceTests : IDisposable
     public async Task RestoreRecoversRecordsAndPreservesCurrentDatabase()
     {
         var service = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs, version);
+        var keys = new IntegrationKeyService(fixture.Database, TimeProvider.System);
+        var created = await keys.CreateAsync("homeapp", true, false, default);
         var activity = await fixture.Activities.CreateAsync(new("Before", null));
         await fixture.Entries.CreateAsync(new(activity.Id, "2026-12-12", "Original"));
         await service.CreateAsync(default);
         var backup = Assert.Single(await service.ListAsync(default));
+        Assert.True(await keys.RevokeAsync(created.Metadata.Id, default));
         await fixture.Activities.UpdateAsync(activity.Id, new("After", null));
 
         await service.RestoreAsync(backup.Id, default);
 
         Assert.Equal("Before", (await fixture.Activities.GetAsync(activity.Id)).Name);
         Assert.Equal("Original", Assert.Single((await fixture.Entries.ListAsync(new())).Items).Notes);
+        Assert.Null(await keys.VerifyAsync(created.Key, default));
+        Assert.True(Assert.Single((await keys.ListAsync(1, 20, default)).Items).Revoked);
         Assert.True(await fixture.Database.HealthAsync());
         var rollback = Assert.Single(await service.ListAsync(default), item => item.Kind == "rollback");
         await service.RestoreAsync(rollback.Id, default);
@@ -138,6 +143,8 @@ public sealed class DatabaseBackupServiceTests : IDisposable
     public async Task OfflineRecoveryRestoresCorruptDatabaseAndPreservesOriginalBytes()
     {
         var service = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs, version);
+        var keys = new IntegrationKeyService(fixture.Database, TimeProvider.System);
+        var created = await keys.CreateAsync("homeapp", true, false, default);
         var activity = await fixture.Activities.CreateAsync(new("Recovered", null));
         await service.CreateAsync(default);
         var backup = Assert.Single(await service.ListAsync(default));
@@ -152,6 +159,8 @@ public sealed class DatabaseBackupServiceTests : IDisposable
         Assert.NotNull(preserved);
         Assert.Equal(corrupt, await File.ReadAllBytesAsync(preserved));
         Assert.Equal("Recovered", (await fixture.Activities.GetAsync(activity.Id)).Name);
+        Assert.Null(await keys.VerifyAsync(created.Key, default));
+        Assert.True(Assert.Single((await keys.ListAsync(1, 20, default)).Items).Revoked);
         Assert.True(await fixture.Database.HealthAsync());
     }
 

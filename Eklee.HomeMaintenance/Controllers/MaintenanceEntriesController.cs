@@ -8,7 +8,6 @@ namespace Eklee.HomeMaintenance.Controllers;
 
 [ApiController]
 [Route("api/maintenance-entries")]
-[Authorize(Policy = SingleUserRequirement.PolicyName)]
 [Produces("application/json")]
 [ProducesResponseType<ErrorEnvelope>(400)]
 [ProducesResponseType<ErrorEnvelope>(401)]
@@ -19,6 +18,7 @@ namespace Eklee.HomeMaintenance.Controllers;
 public sealed class MaintenanceEntriesController(IMaintenanceEntryService service) : ControllerBase
 {
     [HttpPost]
+    [Authorize(Policy = SingleUserRequirement.PolicyName)]
     [ProducesResponseType<MaintenanceEntry>(201)]
     [ProducesResponseType<ErrorEnvelope>(409)]
     [ProducesResponseType<ErrorEnvelope>(422)]
@@ -29,6 +29,7 @@ public sealed class MaintenanceEntriesController(IMaintenanceEntryService servic
     }
 
     [HttpGet]
+    [Authorize(Policy = IntegrationReadRequirement.MaintenanceEntries)]
     public async Task<ActionResult<PagedResult<MaintenanceEntry>>> List(int page = 1, int pageSize = 20,
         long? activityId = null, string? fromDate = null, string? toDate = null, CancellationToken cancellationToken = default)
     {
@@ -36,12 +37,14 @@ public sealed class MaintenanceEntriesController(IMaintenanceEntryService servic
     }
 
     [HttpGet("{id}")]
+    [Authorize(Policy = SingleUserRequirement.PolicyName)]
     public async Task<ActionResult<MaintenanceEntry>> Get(long id, CancellationToken cancellationToken)
     {
         return Ok(await service.GetAsync(id, cancellationToken));
     }
 
     [HttpPut("{id}")]
+    [Authorize(Policy = SingleUserRequirement.PolicyName)]
     [ProducesResponseType<ErrorEnvelope>(409)]
     [ProducesResponseType<ErrorEnvelope>(422)]
     public async Task<ActionResult<MaintenanceEntry>> Update(long id, MaintenanceEntryRequest request,
@@ -51,6 +54,7 @@ public sealed class MaintenanceEntriesController(IMaintenanceEntryService servic
     }
 
     [HttpDelete("{id}")]
+    [Authorize(Policy = SingleUserRequirement.PolicyName)]
     [ProducesResponseType(204)]
     public async Task<IActionResult> Delete(long id, CancellationToken cancellationToken)
     {

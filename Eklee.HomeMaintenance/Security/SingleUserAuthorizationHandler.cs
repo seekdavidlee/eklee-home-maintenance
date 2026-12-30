@@ -5,7 +5,7 @@ using Microsoft.Extensions.Options;
 
 namespace Eklee.HomeMaintenance.Security;
 
-public sealed class SingleUserRequirement : IAuthorizationRequirement
+public class SingleUserRequirement : IAuthorizationRequirement
 {
     public const string PolicyName = "SingleUser";
 }
@@ -90,6 +90,15 @@ public sealed class SingleUserAuthorizationHandler(IOptions<EntraOptions> option
 {
     protected override async Task HandleRequirementAsync(AuthorizationHandlerContext context, SingleUserRequirement requirement)
     {
+        if (requirement is IntegrationReadRequirement integration && context.User.Identity is ClaimsIdentity identity
+            && identity.AuthenticationType == IntegrationKeyAuthenticationHandler.SchemeName)
+        {
+            if (identity.HasClaim(IntegrationKeyAuthenticationHandler.PermissionClaim, integration.Permission))
+            {
+                context.Succeed(requirement);
+            }
+            return;
+        }
         var configuration = options.Value;
         if (!DelegatedIdentity.TryGet(context.User, configuration, out var tenant, out var user))
         {
