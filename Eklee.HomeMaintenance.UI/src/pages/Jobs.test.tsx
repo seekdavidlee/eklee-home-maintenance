@@ -1,50 +1,55 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
 import { ApiError } from '../services/errors';
 import { TestProviders, testApi } from '../test/helpers';
 import { Jobs } from './Jobs';
 
-it('changes scheduler mode without disabling manual runs and reports unconfirmed saves', async () => {
+it('shows saved settings and discards edits on cancel without affecting manual runs', async () => {
   const api = testApi();
   const user = userEvent.setup();
-  let enabled = false;
-  api.getScheduler.mockImplementation(async () => ({ enabled, interval: 5, unit: 'minutes' }));
-  api.saveScheduler.mockImplementation(async next => ({ enabled: enabled = next.enabled, interval: 5, unit: 'minutes' }));
   render(<TestProviders api={api}><Jobs /></TestProviders>);
 
-  const scheduler = await screen.findByRole('switch', { name: 'In-container scheduler' });
-  expect(scheduler).not.toBeChecked();
-  await user.click(scheduler);
-  await waitFor(() => expect(scheduler).toBeChecked());
-  expect(api.saveScheduler).toHaveBeenLastCalledWith({ enabled: true });
-  api.saveScheduler.mockRejectedValueOnce(new ApiError(503, 'Unavailable'));
-  await user.click(scheduler);
-  expect(await screen.findByText('The scheduler change could not be confirmed.')).toBeVisible();
-  expect(scheduler).toBeChecked();
-  await waitFor(() => expect(scheduler).toBeEnabled());
-  await user.click(scheduler);
-  await waitFor(() => expect(scheduler).not.toBeChecked());
-  expect(api.saveScheduler).toHaveBeenLastCalledWith({ enabled: false });
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Scheduler settings' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Scheduler settings' }));
+  expect(await dialog.findByText('In-container scheduler: Disabled')).toBeVisible();
+  expect(dialog.getByText('Check interval: 5 minutes')).toBeVisible();
+  expect(dialog.queryByRole('spinbutton')).not.toBeInTheDocument();
+  await user.click(dialog.getByRole('button', { name: 'Edit' }));
+  await user.click(dialog.getByRole('switch', { name: 'In-container scheduler' }));
+  const interval = dialog.getByRole('spinbutton', { name: 'Check interval' });
+  await user.clear(interval);
+  await user.type(interval, '9');
+  await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+  expect(dialog.getByText('In-container scheduler: Disabled')).toBeVisible();
+  expect(dialog.getByText('Check interval: 5 minutes')).toBeVisible();
+  expect(api.saveScheduler).not.toHaveBeenCalled();
+
+  await user.click(dialog.getByRole('button', { name: 'Close' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   await user.click(screen.getByRole('button', { name: 'Trigger now' }));
   expect(api.triggerJobs).toHaveBeenCalledOnce();
 });
 
-it('displays the default interval and saves only valid cadence changes', async () => {
+it('validates the draft, retains it on failure, and shows the saved configuration after retry', async () => {
   const api = testApi();
   const user = userEvent.setup();
-  api.saveScheduler.mockImplementation(async next => {
-    const saved = { enabled: next.enabled, interval: next.interval ?? 5, unit: next.unit ?? 'minutes' };
-    api.getScheduler.mockResolvedValue(saved);
-    return saved;
+  const updated = { enabled: true, interval: 12, unit: 'hours' } as const;
+  api.saveScheduler.mockRejectedValueOnce(new ApiError(503, 'Unavailable')).mockImplementationOnce(async () => {
+    api.getScheduler.mockResolvedValue(updated);
+    return updated;
   });
   render(<TestProviders api={api}><Jobs /></TestProviders>);
 
-  const interval = await screen.findByRole('spinbutton', { name: 'Check interval' });
-  const unit = screen.getByRole('combobox', { name: 'Interval unit' });
-  const save = screen.getByRole('button', { name: 'Save interval' });
-  expect(interval).toHaveValue(5);
-  expect(unit).toHaveTextContent('Minutes');
+  await user.click(screen.getByRole('button', { name: 'Scheduler settings' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Scheduler settings' }));
+  await user.click(await dialog.findByRole('button', { name: 'Edit' }));
+  const interval = dialog.getByRole('spinbutton', { name: 'Check interval' });
+  const unit = dialog.getByRole('combobox', { name: 'Interval unit' });
+  const scheduler = dialog.getByRole('switch', { name: 'In-container scheduler' });
+  const save = dialog.getByRole('button', { name: 'Save' });
+  expect(save).toBeDisabled();
   await user.clear(interval);
   await user.type(interval, '721');
   expect(save).toBeDisabled();
@@ -58,10 +63,18 @@ it('displays the default interval and saves only valid cadence changes', async (
 
   await user.clear(interval);
   await user.type(interval, '12');
+  await user.click(scheduler);
   await user.click(save);
-  await waitFor(() => expect(interval).toBeEnabled());
-  expect(api.saveScheduler).toHaveBeenCalledExactlyOnceWith({ enabled: false, interval: 12, unit: 'hours' });
+  expect(await dialog.findByText('The scheduler change could not be confirmed.')).toBeVisible();
   expect(interval).toHaveValue(12);
   expect(unit).toHaveTextContent('Hours');
-  expect(screen.getByRole('switch', { name: 'In-container scheduler' })).not.toBeChecked();
+  expect(scheduler).toBeChecked();
+  expect(api.saveScheduler).toHaveBeenCalledExactlyOnceWith(updated);
+
+  await user.click(save);
+  expect(await dialog.findByText('In-container scheduler: Enabled')).toBeVisible();
+  expect(dialog.getByText('Check interval: 12 hours')).toBeVisible();
+  expect(dialog.queryByRole('spinbutton')).not.toBeInTheDocument();
+  expect(api.saveScheduler).toHaveBeenCalledTimes(2);
+  expect(api.saveScheduler).toHaveBeenLastCalledWith(updated);
 });

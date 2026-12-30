@@ -222,9 +222,10 @@ and `EmailReminders__Enabled=true`. Supply the SMTP encryption key through
 identity or separate scheduler container is needed. Keep the same database and
 encryption key across restarts.
 
-Configure SMTP and a reminder, then turn on **Settings > Jobs > In-container
-scheduler** as the Admin. The worker waits five minutes before its first check
-and between checks unless a different interval is saved in **Settings > Jobs**.
+Configure SMTP and a reminder, then open **Settings > Jobs > Scheduler settings**
+as the Admin. Select **Edit**, turn on **In-container scheduler**, and select
+**Save**. The worker waits five minutes before its first check and between
+checks unless a different interval is saved in the dialog.
 Saving the interval replaces the pending wait without restarting the app; the
 saved interval also applies after a restart. An enabled check runs the same
 delivery and retry logic as the external job. A check blocked by an active run
@@ -238,9 +239,9 @@ revision with this mode enabled.
 
 - **External to in-container:** Stop future external invocations first and wait
   for any in-flight execution to finish in **Jobs**. Leave `EmailReminders__Enabled`
-  on, then enable **In-container scheduler**. Full Azure setup with reminders
+  on, then enable and save **In-container scheduler**. Full Azure setup with reminders
   enabled provisions the external schedule, so check it after setup reruns.
-- **In-container to external:** Turn the switch off, wait for any active
+- **In-container to external:** Turn the switch off and save, wait for any active
   execution to finish, then start the external schedule. Turning the switch off
   does not cancel an active delivery. Recheck the switch after database recovery
   because a restored database can carry a different setting.
@@ -615,8 +616,9 @@ installed Compose file.
 
 Sign in as the matching Admin, open **Settings > SMTP settings**, and configure
 a test SMTP account. Add a reminder on an active activity. For automatic
-delivery, turn on **Settings > Jobs > In-container scheduler**; it defaults to
-off. For a one-off run, use **Trigger now** instead.
+delivery, open **Settings > Jobs > Scheduler settings**, select **Edit**, turn
+on **In-container scheduler**, and select **Save**. It defaults to off. For a
+one-off run, use **Trigger now** instead.
 
 ### Shared Caddy Network
 

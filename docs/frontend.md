@@ -137,10 +137,11 @@ The configured Admin is not listed as an approval and cannot be revoked there.
 The Admin can open **Settings** even when reminders are disabled. It opens
 **Users** by default, or **Jobs** when reminders are enabled. **Trigger now**
 runs the same handlers as the scheduler and refreshes
-history, including skipped and failed executions. **In-container scheduler**
-shows the saved automatic scheduling setting and can be changed without
-restarting the app. It defaults to off and does not control **Trigger now**.
-Set **Check interval** and **Interval unit**, then select **Save interval**.
+history, including skipped and failed executions. **Scheduler settings** opens
+a dialog showing the saved scheduler status and interval. Select **Edit** to
+change **In-container scheduler**, **Check interval**, or **Interval unit**.
+Select **Save** to apply the changes without restarting the app, or **Cancel**
+to discard them. The scheduler defaults to off and does not control **Trigger now**.
 The default is five minutes. Use whole numbers from 1 to 720 in **Minutes**
 or 1 to 12 in **Hours**. You can save the interval while the scheduler is off.
 See [switching scheduler modes](deployment.md#switch-scheduler-modes) before
