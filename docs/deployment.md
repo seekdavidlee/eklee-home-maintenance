@@ -945,9 +945,10 @@ browser sign-in and Admin access.
   for discovery. Write covers creation of backup blobs; **Create** (`c`) by
   itself is insufficient. **Delete** (`d`) is optional and only needed to
   delete a backup from Settings. The app does not create containers.
-3. As the app Admin, open **Settings > Backups > Add SAS** and enter this
-  two-field connection string on one line. Replace both placeholders and
-  paste the token as issued by Azure; a leading `?` is optional.
+3. As the app Admin, open **Settings > Backups > Add SAS** and paste the full
+  container SAS URL as issued by Azure into the **SAS connection string** field.
+  You can also use this two-field connection string on one line. Replace both
+  placeholders and paste the token as issued by Azure; a leading `?` is optional.
 
   ```text
   BlobEndpoint=https://<account>.blob.core.windows.net/<container>;SharedAccessSignature=<container-SAS-token>

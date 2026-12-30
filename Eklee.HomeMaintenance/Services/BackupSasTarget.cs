@@ -9,18 +9,20 @@ public static class BackupSasTarget
 {
     public static (Uri Container, string Signature, bool CanDelete) Parse(string? connectionString, DateTimeOffset now)
     {
-        var fields = connectionString is { Length: > 0 and <= 4096 }
-            ? connectionString.Trim().Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            : [];
+        var input = connectionString is { Length: > 0 and <= 4096 } ? connectionString.Trim() : string.Empty;
+        var queryStart = input.IndexOf('?');
         const string endpointPrefix = "BlobEndpoint=";
         const string signaturePrefix = "SharedAccessSignature=";
+        var fields = queryStart >= 0 && !input.Contains(';')
+            ? new[] { endpointPrefix + input[..queryStart], signaturePrefix + input[(queryStart + 1)..] }
+            : input.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var endpoint = fields.FirstOrDefault(field => field.StartsWith(endpointPrefix, StringComparison.OrdinalIgnoreCase));
         var signature = fields.FirstOrDefault(field => field.StartsWith(signaturePrefix, StringComparison.OrdinalIgnoreCase));
         if (fields.Length != 2 || endpoint is null || signature is null ||
             !Uri.TryCreate(endpoint[endpointPrefix.Length..], UriKind.Absolute, out var container) ||
             !Regex.IsMatch(container.OriginalString, @"\Ahttps://[a-z0-9]{3,24}\.blob\.core\.windows\.net/[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){1,61}[a-z0-9]\z", RegexOptions.CultureInvariant))
         {
-            throw Invalid("Enter BlobEndpoint with an HTTPS Azure Blob container URL and SharedAccessSignature with a container SAS.");
+            throw Invalid("Enter an HTTPS Azure Blob container SAS URL or a connection string with BlobEndpoint and SharedAccessSignature.");
         }
 
         var token = signature[signaturePrefix.Length..].TrimStart('?');

@@ -18,10 +18,12 @@ public sealed class BackupSasTests
     private const string BackupsRoute = "/api/database/backups";
     private static readonly DateTimeOffset Now = new(2029, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
-    [Fact]
-    public void Parses_container_sas_without_attaching_query_to_destination()
+    [Theory]
+    [InlineData("BlobEndpoint=" + Endpoint + ";SharedAccessSignature=?" + Signature)]
+    [InlineData(Endpoint + "?" + Signature)]
+    public void Parses_container_sas_without_attaching_query_to_destination(string input)
     {
-        var target = BackupSasTarget.Parse($"BlobEndpoint={Endpoint};SharedAccessSignature=?{Signature}", Now);
+        var target = BackupSasTarget.Parse(input, Now);
 
         Assert.Equal(Endpoint, target.Container.AbsoluteUri);
         Assert.Equal(Signature, target.Signature);
