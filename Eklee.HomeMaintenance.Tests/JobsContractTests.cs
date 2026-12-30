@@ -19,6 +19,7 @@ public sealed class JobsContractTests
     private const string Manual = "/api/jobs/trigger";
     private const string History = "/api/jobs/executions";
     private const string SchedulerSettings = "/api/jobs/scheduler";
+    private const string Backups = "/api/database/backups";
     private const string Scheduler = "78399be3-5c64-4604-9b53-e029506275a6";
 
     [Fact]
@@ -140,6 +141,57 @@ public sealed class JobsContractTests
         Assert.True(original.Disposed);
         Assert.Equal(TimeSpan.FromHours(2), replacement.DueTime);
         Assert.Equal(replacement.DueTime, replacement.Period);
+    }
+
+    [Fact]
+    public async Task HostedSchedulerReloadsCadenceAfterOnlineRestore()
+    {
+        var clock = new SchedulerClock();
+        using var factory = Factory(new RecordingMailer(), clock, backupStore: new DatabaseBackupServiceTests.FakeBackupStore());
+        using var admin = factory.AuthorizedClient();
+        await clock.NextTimerAsync();
+        using var created = await admin.PostAsync(Backups, null);
+        Assert.Equal(HttpStatusCode.NoContent, created.StatusCode);
+        var backup = Assert.Single((await admin.GetFromJsonAsync<DatabaseBackupSummary[]>(Backups))!);
+
+        using var saved = await admin.PutAsJsonAsync(SchedulerSettings, new { enabled = true, interval = 12, unit = "hours" });
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        var previousTimer = await clock.NextTimerAsync();
+        Assert.Equal(TimeSpan.FromHours(12), previousTimer.Period);
+
+        using var restored = await admin.PostAsync($"{Backups}/{backup.Id}/restore", null);
+        Assert.Equal(HttpStatusCode.NoContent, restored.StatusCode);
+        var restoredTimer = await clock.NextTimerAsync();
+        Assert.True(previousTimer.Disposed);
+        Assert.Equal(TimeSpan.FromMinutes(5), restoredTimer.Period);
+    }
+
+    [Fact]
+    public async Task HostedSchedulerRetriesCadenceAfterPersistenceRecovers()
+    {
+        var clock = new SchedulerClock();
+        using var factory = Factory(new RecordingMailer(), clock);
+        await using var connection = await factory.Storage.OpenAsync();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO ReminderScheduler (Id, Enabled, Interval, Unit) VALUES (1, 1, 12, 'hours')
+                ON CONFLICT (Id) DO UPDATE SET Enabled = 1, Interval = 12, Unit = 'hours';
+            ALTER TABLE ReminderScheduler RENAME COLUMN Interval TO UnavailableInterval;
+            """;
+        await command.ExecuteNonQueryAsync();
+
+        using var admin = factory.AuthorizedClient();
+        var retryTimer = await clock.NextTimerAsync();
+        Assert.Equal(TimeSpan.FromMinutes(5), retryTimer.Period);
+
+        command.CommandText = "ALTER TABLE ReminderScheduler RENAME COLUMN UnavailableInterval TO Interval;";
+        await command.ExecuteNonQueryAsync();
+        retryTimer.Tick();
+
+        var recoveredTimer = await clock.NextTimerAsync();
+        Assert.True(retryTimer.Disposed);
+        Assert.Equal(TimeSpan.FromHours(12), recoveredTimer.Period);
+        Assert.Empty((await admin.GetFromJsonAsync<PagedResult<JobExecution>>(History))!.Items);
     }
 
     [Fact]
@@ -387,10 +439,14 @@ public sealed class JobsContractTests
         [new("tid", ApiFactory.Tenant), new("oid", objectId), new("roles", role)];
 
     private static ApiFactory Factory(RecordingMailer mailer, Clock clock, RecordingLogger? logger = null,
-        string? schedulerObjectId = Scheduler) => new(customize: services =>
+        string? schedulerObjectId = Scheduler, IDatabaseBackupStore? backupStore = null) => new(customize: services =>
     {
         services.AddSingleton<IReminderMailer>(mailer);
         services.AddSingleton<TimeProvider>(clock);
+        if (backupStore is not null)
+        {
+            services.AddSingleton(backupStore);
+        }
         if (logger is not null)
         {
             services.AddSingleton<ILogger<EmailReminderJob>>(logger);

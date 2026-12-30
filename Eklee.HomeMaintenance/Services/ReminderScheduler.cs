@@ -13,12 +13,12 @@ internal sealed class ReminderScheduler(IServiceScopeFactory scopes, ReminderSet
             {
                 var changed = settings.CadenceChanged;
                 var interval = await ReadIntervalAsync(stoppingToken);
-                using var timer = new PeriodicTimer(interval, clock);
+                using var timer = new PeriodicTimer(interval ?? TimeSpan.FromMinutes(ReminderSchedulerStatus.Default.Interval), clock);
                 while (!changed.IsCompleted)
                 {
                     var tick = timer.WaitForNextTickAsync(stoppingToken).AsTask();
                     await Task.WhenAny(tick, changed);
-                    if (changed.IsCompleted || !await tick)
+                    if (changed.IsCompleted || !await tick || interval is null)
                     {
                         break;
                     }
@@ -53,7 +53,7 @@ internal sealed class ReminderScheduler(IServiceScopeFactory scopes, ReminderSet
         }
     }
 
-    private async Task<TimeSpan> ReadIntervalAsync(CancellationToken cancellationToken)
+    private async Task<TimeSpan?> ReadIntervalAsync(CancellationToken cancellationToken)
     {
         var status = ReminderSchedulerStatus.Default;
         try
@@ -66,6 +66,7 @@ internal sealed class ReminderScheduler(IServiceScopeFactory scopes, ReminderSet
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
             logger.LogError("Automatic reminder cadence could not be read ({FailureType}).", exception.GetType().Name);
+            return null;
         }
         return status.Unit == "hours" ? TimeSpan.FromHours(status.Interval) : TimeSpan.FromMinutes(status.Interval);
     }

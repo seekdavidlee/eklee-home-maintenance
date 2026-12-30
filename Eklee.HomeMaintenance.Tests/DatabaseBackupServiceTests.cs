@@ -5,6 +5,7 @@ using System.Text.Json;
 using Eklee.HomeMaintenance.Models;
 using Eklee.HomeMaintenance.Services;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Eklee.HomeMaintenance.Tests;
@@ -55,7 +56,7 @@ public sealed class DatabaseBackupServiceTests : IDisposable
     [Fact]
     public async Task RestoreRecoversRecordsAndPreservesCurrentDatabase()
     {
-        var service = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs, version);
+        var service = CreateService();
         var keys = new IntegrationKeyService(fixture.Database, TimeProvider.System);
         var created = await keys.CreateAsync("homeapp", true, false, default);
         var activity = await fixture.Activities.CreateAsync(new("Before", null));
@@ -80,7 +81,7 @@ public sealed class DatabaseBackupServiceTests : IDisposable
     [Fact]
     public async Task CorruptBackupAndFailedRollbackDoNotReplaceLiveData()
     {
-        var service = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs, version);
+        var service = CreateService();
         var activity = await fixture.Activities.CreateAsync(new("Current", null));
         await service.CreateAsync(default);
         var backup = Assert.Single(await service.ListAsync(default));
@@ -100,7 +101,7 @@ public sealed class DatabaseBackupServiceTests : IDisposable
     [Fact]
     public async Task RestoreAndBackgroundJobsCannotOverlap()
     {
-        var service = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs, version);
+        var service = CreateService();
         await service.CreateAsync(default);
         var backup = Assert.Single(await service.ListAsync(default));
         using (jobs.EnterJob())
@@ -142,7 +143,7 @@ public sealed class DatabaseBackupServiceTests : IDisposable
     [Fact]
     public async Task OfflineRecoveryRestoresCorruptDatabaseAndPreservesOriginalBytes()
     {
-        var service = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs, version);
+        var service = CreateService();
         var keys = new IntegrationKeyService(fixture.Database, TimeProvider.System);
         var created = await keys.CreateAsync("homeapp", true, false, default);
         var activity = await fixture.Activities.CreateAsync(new("Recovered", null));
@@ -182,7 +183,7 @@ public sealed class DatabaseBackupServiceTests : IDisposable
     [Fact]
     public async Task OfflineRecoveryRecreatesMissingDatabaseAndRejectsDifferentSchema()
     {
-        var service = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs, version);
+        var service = CreateService();
         var activity = await fixture.Activities.CreateAsync(new("Recovered", null));
         await service.CreateAsync(default);
         var backup = Assert.Single(await service.ListAsync(default));
@@ -221,7 +222,7 @@ public sealed class DatabaseBackupServiceTests : IDisposable
     public async Task OfflineRecoveryCommandRequiresConfirmationAndRestoresWithoutStartingHost()
     {
         var applicationVersion = BackupApplicationVersion.FromReleaseManifest();
-        var service = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs, applicationVersion);
+        var service = CreateService(applicationVersion);
         var activity = await fixture.Activities.CreateAsync(new("Recovered", null));
         await service.CreateAsync(default);
         var backup = Assert.Single(await service.ListAsync(default));
@@ -254,7 +255,7 @@ public sealed class DatabaseBackupServiceTests : IDisposable
     [Fact]
     public async Task FailedUploadVerificationDoesNotExposeBackup()
     {
-        var service = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs, version);
+        var service = CreateService();
         store.CorruptVerification = true;
         var error = await Assert.ThrowsAsync<ApiException>(() => service.CreateAsync(default));
         Assert.Equal(503, error.StatusCode);
@@ -269,7 +270,7 @@ public sealed class DatabaseBackupServiceTests : IDisposable
     [Fact]
     public async Task RestoreDoesNotReplaceInvalidLiveDatabase()
     {
-        var service = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs, version);
+        var service = CreateService();
         await service.CreateAsync(default);
         var backup = Assert.Single(await service.ListAsync(default));
         await using (var connection = await fixture.OpenAsync())
@@ -298,7 +299,7 @@ public sealed class DatabaseBackupServiceTests : IDisposable
     [InlineData("0.4.1.0", null, false)]
     public async Task RestoreRequiresMatchingMajorMinorVersion(string? backupVersion, string? restoreSeries, bool compatible)
     {
-        var service = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs, version);
+        var service = CreateService();
         var activity = await fixture.Activities.CreateAsync(new("Before", null));
         await service.CreateAsync(default);
         var backup = Assert.Single(await service.ListAsync(default));
@@ -327,13 +328,12 @@ public sealed class DatabaseBackupServiceTests : IDisposable
     [Fact]
     public async Task OlderPatchBackupCanRestoreToNewerPatch()
     {
-        var source = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs, version);
+        var source = CreateService();
         var activity = await fixture.Activities.CreateAsync(new("Before", null));
         await source.CreateAsync(default);
         var backup = Assert.Single(await source.ListAsync(default));
         await fixture.Activities.UpdateAsync(activity.Id, new("After", null));
-        var target = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs,
-            new BackupApplicationVersion(new Version(0, 4, 7)));
+        var target = CreateService(new BackupApplicationVersion(new Version(0, 4, 7)));
 
         await target.RestoreAsync(backup.Id, default);
 
@@ -345,7 +345,7 @@ public sealed class DatabaseBackupServiceTests : IDisposable
     [Fact]
     public async Task MatchingMinorVersionDoesNotBypassSchemaValidation()
     {
-        var service = new DatabaseBackupService(fixture.Database, store, TimeProvider.System, jobs, version);
+        var service = CreateService();
         var activity = await fixture.Activities.CreateAsync(new("Before", null));
         await service.CreateAsync(default);
         var backup = Assert.Single(await service.ListAsync(default));
@@ -374,7 +374,11 @@ public sealed class DatabaseBackupServiceTests : IDisposable
 
     public void Dispose() => fixture.Dispose();
 
-    private sealed class FakeBackupStore : IDatabaseBackupStore
+    private DatabaseBackupService CreateService(BackupApplicationVersion? applicationVersion = null) =>
+        new(fixture.Database, store, TimeProvider.System, jobs, applicationVersion ?? version,
+            new ReminderSettingsService(fixture.Database, new ConfigurationBuilder().Build()));
+
+    internal sealed class FakeBackupStore : IDatabaseBackupStore
     {
         public Dictionary<string, (string Kind, byte[] Data)> Items { get; } = [];
         public Dictionary<string, string?> ApplicationVersions { get; } = [];

@@ -63,10 +63,13 @@ public sealed class ReminderSettingsService(SqliteDatabase database, IConfigurat
         }, cancellationToken);
         if (request.Interval.HasValue)
         {
-            Interlocked.Exchange(ref cadenceChanged, new(TaskCreationOptions.RunContinuationsAsynchronously)).SetResult();
+            NotifyCadenceChanged();
         }
         return saved;
     }
+
+    internal void NotifyCadenceChanged() =>
+        Interlocked.Exchange(ref cadenceChanged, new(TaskCreationOptions.RunContinuationsAsynchronously)).SetResult();
 
     private static ReminderSchedulerStatus ReadScheduler(SqliteDataReader reader) =>
         new(reader.GetBoolean(0), reader.GetInt32(1), reader.GetString(2));

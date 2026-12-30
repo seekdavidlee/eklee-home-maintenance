@@ -43,7 +43,7 @@ public interface IDatabaseBackupStore
 }
 
 public sealed class DatabaseBackupService(SqliteDatabase database, IDatabaseBackupStore store, TimeProvider clock, JobExecutionGate jobs,
-    BackupApplicationVersion applicationVersion)
+    BackupApplicationVersion applicationVersion, ReminderSettingsService reminderSettings)
 {
     private static readonly string MigrationsRoot = Path.Combine(AppContext.BaseDirectory, "database");
 
@@ -132,6 +132,7 @@ public sealed class DatabaseBackupService(SqliteDatabase database, IDatabaseBack
                 candidate.BackupDatabase(connection);
                 return true;
             }, cancellationToken);
+            reminderSettings.NotifyCadenceChanged();
         }
         finally
         {
