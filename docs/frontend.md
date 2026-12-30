@@ -118,7 +118,7 @@ development server or its proxy publicly.
 | `/settings/smtp` | Admin-only SMTP configuration when email reminders are enabled |
 | `/settings/database` | Admin-only applied migration history and controls when backend dev mode is enabled |
 | `/settings/backups` | Admin-only backup operations and SAS destination settings |
-| `/settings/integrations` | Admin-only integration key creation and revocation |
+| `/settings/integrations` | Admin-only integration key creation, revocation, and trusted proxy setting |
 
 In **Settings > Integrations**, select **Generate key**, enter a name, and choose
 **Activities**, **Maintenance Entries**, or both. Both boxes start unchecked.
@@ -126,6 +126,10 @@ Copy the full key before closing the confirmation dialog; only its prefix and
 metadata are available later. Revoke a key from the list and confirm the action
 to stop further access. See the [integration key API](api.md#integration-keys)
 for the exact routes and HTTPS requirements.
+
+Select **Edit trusted proxy** to set Caddy's IP without restarting the app.
+Save the field empty to disable proxy trust. The Docker listener and network
+still need the [Caddy deployment setup](deployment.md#integration-keys-behind-caddy).
 
 An unapproved user can select **Request access** and then **Refresh status**.
 Pending and declined users cannot access maintenance records. A declined user

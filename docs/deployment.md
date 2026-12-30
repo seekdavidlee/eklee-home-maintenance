@@ -642,6 +642,58 @@ Preview teardown does not remove the shared network. If you change or unset
 `PREVIEW_PROXY_NETWORK`, disconnect the old network from existing previews
 manually if you need to remove that access before the containers are replaced.
 
+### Integration Keys Behind Caddy
+
+Use this opt-in configuration when Caddy terminates client HTTPS and only Caddy
+can reach the API over a dedicated Docker network. The Docker hop is **not
+encrypted** and carries the reusable integration key. Do not use this option
+on a network shared with untrusted containers or hosts. Use verified upstream
+TLS instead when you need encryption on that hop.
+
+1. Attach Caddy and Home Maintenance to a dedicated user-defined Docker network
+  with static addresses. The examples use `172.30.0.2` for Caddy and
+  `172.30.0.3` for Home Maintenance; choose an unused subnet. Do not publish
+  the private API listener to the host or attach other containers to the network.
+2. Set this environment variable on Home Maintenance and recreate the container.
+  Keep the loopback listener for the bundled Nginx proxy and bind the second
+  listener only to the API's address on the dedicated network.
+
+  ```dotenv
+  ASPNETCORE_URLS=http://127.0.0.1:8081;http://172.30.0.3:8082
+  ```
+
+3. Keep your TLS and access restrictions in the Caddy HTTPS site block. Add
+  the first proxy below for the two integration read routes and keep the
+  existing fallback for other traffic. Use the actual container name or
+  network alias in the fallback. The private API listener must see Caddy as
+  its immediate peer; do not send these requests through Nginx on `:8080`.
+
+  ```caddyfile
+  @integrationReads {
+     method GET
+     path /api/activities /api/maintenance-entries
+  }
+  reverse_proxy @integrationReads 172.30.0.3:8082 {
+     header_up X-Forwarded-Proto {http.request.scheme}
+  }
+  reverse_proxy home-maintenance:8080
+  ```
+
+4. As an Admin, open **Settings > Integrations > Edit trusted proxy**, enter
+  Caddy's IP address (`172.30.0.2` in this example), and save. Use one
+  non-loopback unicast IP, not a hostname, URL, or subnet. Later edits take
+  effect without recreating the container. Save an empty field to disable trust.
+5. Configure the integration client to use the Caddy HTTPS hostname, not a
+  Docker HTTP URL. Verify a permitted read succeeds through Caddy. A request
+  sent directly to the API over HTTP by an untrusted peer cannot authenticate
+  with an integration key, even if it supplies `X-Forwarded-Proto: https`.
+
+The optional `IntegrationKeys__TrustedProxyIp` environment variable provides a
+default until an Admin saves a setting. A saved empty value overrides that
+default and requires HTTPS at the API. The setting is stored in SQLite; verify
+the address after restoring a backup or moving to a different Docker network.
+No global forwarded-header middleware is needed.
+
 ### Optional Host Data Directories
 
 Each preview defaults to its own Docker-managed volume. To store its database

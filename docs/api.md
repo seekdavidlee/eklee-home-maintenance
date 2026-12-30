@@ -76,6 +76,7 @@ replace editable fields. Missing optional text is stored as null.
 | POST | `/api/access/requests/{id}/revoke` | Admin revokes approved access; 204 on success |
 | GET | `/api/integration-keys` | Admin only; paginated key metadata, newest issued first |
 | POST | `/api/integration-keys` | Admin only; issue a key, returning 201 with its one-time value |
+| GET, PUT | `/api/integration-keys/proxy` | Admin only; read or replace the trusted integration proxy IP |
 | POST | `/api/integration-keys/{id}/revoke` | Admin only; revoke and retain metadata, returning 204 or 404 if not found |
 | POST | `/api/activities` | Create `{ name, description?, schedule?, equipmentId? }` |
 | GET | `/api/activities` | List; `page`, `pageSize`, `includeArchived=false` |
@@ -169,12 +170,15 @@ and 403 for a valid key without the selected permission. Keys cannot call
 detail routes, write data, or invoke Admin operations. Keep credentials out
 of URLs and do not enable authorization-header or response-body logging.
 
-The API requires HTTPS on the request it receives and does not trust a
-client-supplied `X-Forwarded-Proto` header. The local HTTPS profile supports
-integration requests. The current container proxy forwards to the API over
-HTTP, so integration authentication fails closed there. Configure authenticated
-TLS forwarding to the API before using keys through a proxy; the container
-network and `homeapp` client configuration are outside this change.
+By default, the API requires HTTPS on the request it receives. The local HTTPS
+profile supports integration requests. For Docker deployments, see
+[Integration Keys Behind Caddy](deployment.md#integration-keys-behind-caddy)
+to opt in to trusting the original HTTPS scheme from a specific proxy.
+
+`GET /api/integration-keys/proxy` returns `{ trustedProxyIp }`. To update it,
+submit the same shape with `PUT`. Use a single non-loopback unicast IP address
+or `null` to disable proxy trust. The saved value overrides the deployment
+default immediately, including when saved as `null`.
 
 Revocation takes effect on the next authentication. Online restore and offline
 recovery mark every integration key in the restored database revoked, so an

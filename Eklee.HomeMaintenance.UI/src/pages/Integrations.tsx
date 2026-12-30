@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Alert, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, FormControlLabel, FormGroup, FormLabel, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import Block from '@mui/icons-material/Block';
 import ContentCopyOutlined from '@mui/icons-material/ContentCopyOutlined';
+import EditOutlined from '@mui/icons-material/EditOutlined';
 import VpnKeyOutlined from '@mui/icons-material/VpnKeyOutlined';
 import { Confirmation } from '../components/Confirmation';
 import { Pagination } from '../components/Pagination';
@@ -18,14 +19,24 @@ export function Integrations() {
   const [query, setQuery] = useState({ page: 1, pageSize: 20 });
   const [generating, setGenerating] = useState(false);
   const [revoking, setRevoking] = useState<IntegrationKey | null>(null);
+  const [editingProxy, setEditingProxy] = useState(false);
   const keys = useResource(`integration-keys:${query.page}:${query.pageSize}:${revision}`,
     signal => api.listIntegrationKeys(query, signal));
+  const proxy = useResource(`integration-proxy:${revision}`, signal => api.getIntegrationProxy(signal));
 
   return <Stack spacing={2}>
     <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
       <Typography variant="h2">Integrations</Typography>
       <Button variant="contained" startIcon={<VpnKeyOutlined />} onClick={() => setGenerating(true)}>Generate key</Button>
     </Stack>
+    {proxy.loading && <Loading label="Loading trusted proxy" />}
+    {proxy.error && <Failure error={proxy.error} retry={proxy.retry} />}
+    {proxy.data && <Stack direction="row" sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
+      <Typography>Trusted proxy IP: {proxy.data.trustedProxyIp ?? 'Disabled'}</Typography>
+      <Button size="small" startIcon={<EditOutlined />} onClick={() => setEditingProxy(true)}>Edit trusted proxy</Button>
+      {editingProxy && <TrustedProxyDialog initialAddress={proxy.data.trustedProxyIp ?? ''}
+        close={() => setEditingProxy(false)} saved={() => { setEditingProxy(false); changed(); }} />}
+    </Stack>}
     {keys.loading && <Loading label="Loading integration keys" />}
     {keys.error && <Failure error={keys.error} retry={keys.retry} />}
     {keys.data && (keys.data.totalCount === 0 ? <Empty title="No integration keys" /> : <>
@@ -58,6 +69,35 @@ export function Integrations() {
       Revoke the {revoking.name} key ({revoking.prefix})? Requests using it will no longer be authorized.
     </Confirmation>}
   </Stack>;
+}
+
+function TrustedProxyDialog({ initialAddress, close, saved }: { initialAddress: string; close: () => void; saved: () => void }) {
+  const { api } = useRuntime();
+  const visible = usePrivateDialogOpen();
+  const save = useMutation();
+  const [address, setAddress] = useState(initialAddress);
+
+  if (!visible) return null;
+
+  return <Dialog open fullWidth maxWidth="sm" aria-labelledby="trusted-proxy-title" onClose={save.pending ? undefined : close}>
+    <DialogTitle id="trusted-proxy-title">Edit trusted proxy</DialogTitle>
+    <form onSubmit={event => {
+      event.preventDefault();
+      void save.run(() => api.saveIntegrationProxy({ trustedProxyIp: address.trim() || null }), saved);
+    }}>
+      <DialogContent>
+        <Stack spacing={2}>
+          <TextField autoFocus fullWidth label="Trusted proxy IP" value={address} disabled={save.pending}
+            onChange={event => setAddress(event.target.value)} slotProps={{ htmlInput: { maxLength: 64, spellCheck: false } }} />
+          {save.error && <Failure error={save.error} />}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={close} disabled={save.pending}>Cancel</Button>
+        <Button type="submit" variant="contained" disabled={save.pending}>{save.pending ? 'Saving...' : 'Save'}</Button>
+      </DialogActions>
+    </form>
+  </Dialog>;
 }
 
 function GenerateKeyDialog({ close, created }: { close: () => void; created: () => void }) {

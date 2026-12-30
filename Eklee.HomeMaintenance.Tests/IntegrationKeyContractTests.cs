@@ -5,6 +5,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using Eklee.HomeMaintenance.Models;
 using Eklee.HomeMaintenance.Services;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace Eklee.HomeMaintenance.Tests;
@@ -12,6 +13,7 @@ namespace Eklee.HomeMaintenance.Tests;
 public sealed class IntegrationKeyContractTests
 {
     private const string Endpoint = "/api/integration-keys";
+    private const string ProxyEndpoint = Endpoint + "/proxy";
 
     [Fact]
     public async Task KeyManagementDeniesEvenApprovedMembers()
@@ -26,6 +28,8 @@ public sealed class IntegrationKeyContractTests
         (await admin.PostAsync($"/api/access/requests/{Assert.Single(requests!.Items).Id}/approve", null)).EnsureSuccessStatusCode();
         Assert.Equal(HttpStatusCode.OK, (await member.GetAsync("/api/activities")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync(Endpoint)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync(ProxyEndpoint)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await member.PutAsJsonAsync(ProxyEndpoint, new IntegrationProxySetting("172.30.0.2"))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await member.PostAsJsonAsync(Endpoint, new CreateIntegrationKeyRequest("homeapp", true, false))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await member.PostAsync($"{Endpoint}/1/revoke", null)).StatusCode);
     }
@@ -86,6 +90,79 @@ public sealed class IntegrationKeyContractTests
         Assert.Equal(HttpStatusCode.Unauthorized, (await invalid.GetAsync("/api/activities")).StatusCode);
         using var anonymous = factory.CreateClient();
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/activities")).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("172.30.0.2", "172.30.0.2", "https", HttpStatusCode.OK)]
+    [InlineData("172.30.0.2", "::ffff:172.30.0.2", "https", HttpStatusCode.OK)]
+    [InlineData("172.30.0.2", "172.30.0.3", "https", HttpStatusCode.Unauthorized)]
+    [InlineData("172.30.0.2", null, "https", HttpStatusCode.Unauthorized)]
+    [InlineData("172.30.0.2", "172.30.0.2", null, HttpStatusCode.Unauthorized)]
+    [InlineData("172.30.0.2", "172.30.0.2", "http", HttpStatusCode.Unauthorized)]
+    [InlineData("172.30.0.2", "172.30.0.2", "http, https", HttpStatusCode.Unauthorized)]
+    [InlineData("127.0.0.1", "127.0.0.1", "https", HttpStatusCode.Unauthorized)]
+    [InlineData("invalid", "172.30.0.2", "https", HttpStatusCode.Unauthorized)]
+    public async Task HttpIntegrationRequestsRequireTrustedProxyAndOriginalHttps(string proxy, string? peer,
+        string? scheme, HttpStatusCode expected)
+    {
+        using var factory = new ApiFactory(overrides: new() { ["IntegrationKeys:TrustedProxyIp"] = proxy });
+        using var admin = factory.AuthorizedClient();
+        using var response = await admin.PostAsJsonAsync(Endpoint, new CreateIntegrationKeyRequest("homeapp", true, false));
+        response.EnsureSuccessStatusCode();
+        var created = (await response.Content.ReadFromJsonAsync<CreatedIntegrationKey>())!;
+
+        Assert.Equal(expected, await SendProxiedAsync(factory, created.Key, peer, scheme));
+    }
+
+    [Fact]
+    public async Task AdminCanChangeAndDisableProxyTrustImmediately()
+    {
+        const string original = "172.30.0.2";
+        const string replacement = "172.30.0.3";
+        using var factory = new ApiFactory(overrides: new() { ["IntegrationKeys:TrustedProxyIp"] = original });
+        using var admin = factory.AuthorizedClient();
+        using var issued = await admin.PostAsJsonAsync(Endpoint, new CreateIntegrationKeyRequest("homeapp", true, false));
+        issued.EnsureSuccessStatusCode();
+        var created = (await issued.Content.ReadFromJsonAsync<CreatedIntegrationKey>())!;
+        Assert.Equal(new IntegrationProxySetting(original), await admin.GetFromJsonAsync<IntegrationProxySetting>(ProxyEndpoint));
+
+        foreach (var invalid in new[] { "http://home-maintenance:8080", "172.30.0.0/24", "::ffff:127.0.0.1", "0.0.0.0" })
+        {
+            using var rejected = await admin.PutAsJsonAsync(ProxyEndpoint, new IntegrationProxySetting(invalid));
+            Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        }
+
+        using var missing = await admin.PutAsJsonAsync(ProxyEndpoint, new { });
+        Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, await SendProxiedAsync(factory, created.Key, original));
+
+        using var updated = await admin.PutAsJsonAsync(ProxyEndpoint, new IntegrationProxySetting(replacement));
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+        Assert.Equal(new IntegrationProxySetting(replacement), await admin.GetFromJsonAsync<IntegrationProxySetting>(ProxyEndpoint));
+        Assert.Equal(HttpStatusCode.Unauthorized, await SendProxiedAsync(factory, created.Key, original));
+        Assert.Equal(HttpStatusCode.OK, await SendProxiedAsync(factory, created.Key, replacement));
+
+        using var disabled = await admin.PutAsJsonAsync(ProxyEndpoint, new IntegrationProxySetting(null));
+        Assert.Equal(HttpStatusCode.OK, disabled.StatusCode);
+        Assert.Equal(new IntegrationProxySetting(null), await admin.GetFromJsonAsync<IntegrationProxySetting>(ProxyEndpoint));
+        Assert.Equal(HttpStatusCode.Unauthorized, await SendProxiedAsync(factory, created.Key, replacement));
+        Assert.Equal(HttpStatusCode.Unauthorized, await SendProxiedAsync(factory, created.Key, original));
+    }
+
+    private static async Task<HttpStatusCode> SendProxiedAsync(ApiFactory factory, string key, string? peer, string? scheme = "https")
+    {
+        var result = await factory.Server.SendAsync(context =>
+        {
+            context.Connection.RemoteIpAddress = peer is null ? null : IPAddress.Parse(peer);
+            context.Request.Host = new HostString("localhost");
+            context.Request.Scheme = "http";
+            context.Request.Method = HttpMethods.Get;
+            context.Request.Path = "/api/activities";
+            context.Request.Headers.Authorization = $"IntegrationKey {key}";
+            context.Request.Headers["X-Forwarded-Proto"] = scheme;
+        });
+
+        return (HttpStatusCode)result.Response.StatusCode;
     }
 
     private static HttpClient IntegrationClient(ApiFactory factory, string key, string scheme = "https")

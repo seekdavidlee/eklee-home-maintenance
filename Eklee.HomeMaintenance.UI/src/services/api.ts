@@ -1,6 +1,6 @@
 import type { AxiosInstance } from 'axios';
 import type { ActivityReminder, ActivityReminderRequest, JobExecution, ReminderFeatureStatus, ReminderSchedulerRequest, ReminderSchedulerStatus, SmtpSettings, SmtpSettingsRequest } from '../types';
-import type { CreatedIntegrationKey, IntegrationKey, IntegrationKeyRequest } from '../types';
+import type { CreatedIntegrationKey, IntegrationKey, IntegrationKeyRequest, IntegrationProxySetting } from '../types';
 import type { AccessRequest, AccessStatus, Activity, ActivityQuery, ActivityRequest, BackupSasStatus, DatabaseBackup, EntryQuery, EntryRequest, Equipment, EquipmentRequest, MaintenanceEntry, MigrationStatus, PageQuery, PagedResult, RequestStatus } from '../types';
 
 export function createApi(client: AxiosInstance) {
@@ -20,6 +20,10 @@ export function createApi(client: AxiosInstance) {
     deleteBackup: async (id: string) => { await client.delete(`/database/backups/${encodeURIComponent(id)}`); },
     listIntegrationKeys: async (params: PageQuery, signal?: AbortSignal) =>
       (await client.get<PagedResult<IntegrationKey>>('/integration-keys', { params, signal })).data,
+    getIntegrationProxy: async (signal?: AbortSignal) =>
+      (await client.get<IntegrationProxySetting>('/integration-keys/proxy', { signal })).data,
+    saveIntegrationProxy: async (body: IntegrationProxySetting) =>
+      (await client.put<IntegrationProxySetting>('/integration-keys/proxy', body)).data,
     createIntegrationKey: async (body: IntegrationKeyRequest) =>
       (await client.post<CreatedIntegrationKey>('/integration-keys', body)).data,
     revokeIntegrationKey: async (id: number) => { await client.post(`/integration-keys/${idPath(id)}/revoke`); },

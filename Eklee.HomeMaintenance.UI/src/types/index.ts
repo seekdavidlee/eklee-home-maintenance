@@ -80,6 +80,11 @@ export interface EntryRequest {
 }
 
 /** Includes only the permissions to assign at creation; at least one must be true. */
+/** A null address disables forwarded HTTPS trust for integration keys. */
+export interface IntegrationProxySetting {
+  trustedProxyIp: string | null;
+}
+
 export interface IntegrationKeyRequest {
   name: string;
   readActivities: boolean;
