@@ -93,4 +93,18 @@ for slot in dev release branch; do
     fi
   fi
 done
+
+if next_check=$(systemctl --user show homemaint-preview.timer \
+  --property=NextElapseUSecRealtime --value 2>/dev/null) &&
+  [[ -n "$next_check" && "$next_check" != n/a ]] &&
+  next_epoch=$(date -d "$next_check" +%s 2>/dev/null) &&
+  now_epoch=$(date +%s); then
+  remaining=$((next_epoch - now_epoch))
+  if (( remaining < 0 )); then
+    remaining=0
+  fi
+  printf '\nNext update check in %d mins %d secs\n' "$((remaining / 60))" "$((remaining % 60))"
+else
+  printf '\nNext scheduled update check: unavailable\n'
+fi
 exit "$status"
