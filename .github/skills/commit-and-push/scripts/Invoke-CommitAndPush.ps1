@@ -8,6 +8,7 @@ param(
     [Parameter(Mandatory)][string[]]$TaskFiles,
     [Parameter(Mandatory)][string]$Message,
     [ValidateRange(0, [int]::MaxValue)][int]$IssueNumber,
+    [switch]$Dependabot,
     [string]$ExpectedHead,
     [string]$ApprovedMessage,
     [switch]$CommitAuthorized,
@@ -23,8 +24,9 @@ try {
     $Context = Get-SkillContext
     if ($Context.Source -cne $ExpectedBranch) { throw 'Current branch does not match the approved branch.' }
     $null = Invoke-SkillCommand git @('check-ref-format', '--branch', $ExpectedBranch)
+    if ($Dependabot -and $Context.Source -cnotlike 'security/*') { throw 'Dependabot remediation requires a security/* branch.' }
     $ResolvedIssue = Get-SkillCommitIssue -Source $Context.Source -IssueNumber $IssueNumber
-    if (-not $ResolvedIssue -and $Context.Source -cnotlike 'release/*') { throw 'A verified issue number is required.' }
+    if (-not $ResolvedIssue -and -not $Dependabot -and $Context.Source -cnotlike 'release/*') { throw 'A verified issue number is required.' }
     if ($ResolvedIssue) {
         $Issue = Invoke-SkillJson @('issue', 'view', "$ResolvedIssue", '--repo', $Context.Repository, '--json', 'number')
         if ([int]$Issue.number -ne $ResolvedIssue) { throw 'GitHub did not verify the requested issue.' }
