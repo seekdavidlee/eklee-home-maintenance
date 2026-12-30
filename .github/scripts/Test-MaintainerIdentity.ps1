@@ -260,7 +260,7 @@ $e2eClientPrincipal = [guid]::NewGuid().ToString()
 $e2eApiPrincipal = [guid]::NewGuid().ToString()
 $e2eRole = @{ id = [guid]::NewGuid().ToString(); value = 'E2E.Tester'; isEnabled = $true; allowedMemberTypes = @('Application') }
 $e2eSubject = 'repo:example@123/home@456:environment:runner-e2e'
-$e2eBranches = @('main', 'release/*', 'feature/*', 'fix/*', 'doc/*', 'refactor/*')
+$e2eBranches = @('main', 'release/*', 'feature/*', 'fix/*', 'doc/*', 'refactor/*', 'security/*')
 
 function Invoke-SetupCommand {
     param([string]$Command, [string[]]$Arguments)
