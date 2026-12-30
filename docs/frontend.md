@@ -118,6 +118,14 @@ development server or its proxy publicly.
 | `/settings/smtp` | Admin-only SMTP configuration when email reminders are enabled |
 | `/settings/database` | Admin-only applied migration history and controls when backend dev mode is enabled |
 | `/settings/backups` | Admin-only backup operations and SAS destination settings |
+| `/settings/integrations` | Admin-only integration key creation and revocation |
+
+In **Settings > Integrations**, select **Generate key**, enter a name, and choose
+**Activities**, **Maintenance Entries**, or both. Both boxes start unchecked.
+Copy the full key before closing the confirmation dialog; only its prefix and
+metadata are available later. Revoke a key from the list and confirm the action
+to stop further access. See the [integration key API](api.md#integration-keys)
+for the exact routes and HTTPS requirements.
 
 An unapproved user can select **Request access** and then **Refresh status**.
 Pending and declined users cannot access maintenance records. A declined user
@@ -129,9 +137,13 @@ The configured Admin is not listed as an approval and cannot be revoked there.
 The Admin can open **Settings** even when reminders are disabled. It opens
 **Users** by default, or **Jobs** when reminders are enabled. **Trigger now**
 runs the same handlers as the scheduler and refreshes
-history, including skipped and failed executions. **In-container scheduler**
-shows the saved automatic scheduling setting and can be changed without
-restarting the app. It defaults to off and does not control **Trigger now**.
+history, including skipped and failed executions. **Scheduler settings** opens
+a dialog showing the saved scheduler status and interval. Select **Edit** to
+change **In-container scheduler**, **Check interval**, or **Interval unit**.
+Select **Save** to apply the changes without restarting the app, or **Cancel**
+to discard them. The scheduler defaults to off and does not control **Trigger now**.
+The default is five minutes. Use whole numbers from 1 to 720 in **Minutes**
+or 1 to 12 in **Hours**. You can save the interval while the scheduler is off.
 See [switching scheduler modes](deployment.md#switch-scheduler-modes) before
 turning it on where an external job is configured. Select **SMTP settings** to
 configure SMTP or replace its secret. Add up to five recipient email addresses

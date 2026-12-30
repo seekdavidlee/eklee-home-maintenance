@@ -3,6 +3,7 @@ using Eklee.HomeMaintenance.Security;
 using Eklee.HomeMaintenance.Services;
 using Eklee.HomeMaintenance.Telemetry;
 using FluentValidation;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -60,19 +61,25 @@ public static class Extensions
         services.AddScoped<EquipmentService>();
         services.AddScoped<IMaintenanceEntryService, MaintenanceEntryService>();
         services.AddScoped<AccessRequestService>();
+        services.AddScoped<IntegrationKeyService>();
         services.AddSingleton<BackupSasSettings>();
         services.AddScoped<IDatabaseBackupStore, AzureDatabaseBackupStore>();
         services.AddSingleton(BackupApplicationVersion.FromReleaseManifest());
         services.AddSingleton<JobExecutionGate>();
         services.AddScoped<DatabaseBackupService>();
-        services.AddScoped<ReminderSettingsService>();
+        services.AddSingleton<ReminderSettingsService>();
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<JobsService>();
         services.AddHostedService<ReminderScheduler>();
         services.AddScoped<IJobHandler, EmailReminderJob>();
         services.AddSingleton<IReminderMailer, ReminderMailer>();
         services.Configure<EntraOptions>(configuration.GetSection(EntraOptions.SectionName));
-        services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
+        services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+            .AddJwtBearer()
+            .AddScheme<AuthenticationSchemeOptions, IntegrationKeyAuthenticationHandler>(IntegrationKeyAuthenticationHandler.SchemeName, null)
+            .AddPolicyScheme(IntegrationKeyAuthenticationHandler.ReadScheme, null, options =>
+                options.ForwardDefaultSelector = context => IntegrationKeyAuthenticationHandler.IsIntegrationCredential(context.Request)
+                    ? IntegrationKeyAuthenticationHandler.SchemeName : JwtBearerDefaults.AuthenticationScheme);
         services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme).Configure<IOptions<EntraOptions>>((options, configured) =>
         {
             var entra = configured.Value;
@@ -132,6 +139,11 @@ public static class Extensions
             var policy = new AuthorizationPolicyBuilder(JwtBearerDefaults.AuthenticationScheme)
                 .RequireAuthenticatedUser().AddRequirements(new SingleUserRequirement()).Build();
             options.AddPolicy(SingleUserRequirement.PolicyName, policy);
+            foreach (var permission in new[] { IntegrationReadRequirement.Activities, IntegrationReadRequirement.MaintenanceEntries })
+            {
+                options.AddPolicy(permission, new AuthorizationPolicyBuilder(IntegrationKeyAuthenticationHandler.ReadScheme)
+                    .RequireAuthenticatedUser().AddRequirements(new IntegrationReadRequirement(permission)).Build());
+            }
             options.AddPolicy(DelegatedIdentityRequirement.PolicyName, new AuthorizationPolicyBuilder(JwtBearerDefaults.AuthenticationScheme)
                 .RequireAuthenticatedUser().AddRequirements(new DelegatedIdentityRequirement()).Build());
             options.AddPolicy(AdminRequirement.PolicyName, new AuthorizationPolicyBuilder(JwtBearerDefaults.AuthenticationScheme)

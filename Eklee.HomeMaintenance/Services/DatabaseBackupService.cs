@@ -43,7 +43,7 @@ public interface IDatabaseBackupStore
 }
 
 public sealed class DatabaseBackupService(SqliteDatabase database, IDatabaseBackupStore store, TimeProvider clock, JobExecutionGate jobs,
-    BackupApplicationVersion applicationVersion)
+    BackupApplicationVersion applicationVersion, ReminderSettingsService reminderSettings)
 {
     private static readonly string MigrationsRoot = Path.Combine(AppContext.BaseDirectory, "database");
 
@@ -108,9 +108,10 @@ public sealed class DatabaseBackupService(SqliteDatabase database, IDatabaseBack
             {
                 await using var candidate = new SqliteConnection(new SqliteConnectionStringBuilder
                 {
-                    DataSource = candidatePath, Mode = SqliteOpenMode.ReadOnly, Pooling = false, ForeignKeys = true
+                    DataSource = candidatePath, Mode = SqliteOpenMode.ReadWrite, Pooling = false, ForeignKeys = true
                 }.ToString());
                 await ValidateAsync(candidate, connection, cancellationToken);
+                await IntegrationKeyService.RevokeRestoredKeysAsync(candidate, cancellationToken);
                 var rollbackPath = Path.Combine(directory.FullName, "before-restore.db");
                 CreateSnapshot(connection, rollbackPath);
                 await using (var rollback = new SqliteConnection(new SqliteConnectionStringBuilder
@@ -131,6 +132,7 @@ public sealed class DatabaseBackupService(SqliteDatabase database, IDatabaseBack
                 candidate.BackupDatabase(connection);
                 return true;
             }, cancellationToken);
+            reminderSettings.NotifyCadenceChanged();
         }
         finally
         {

@@ -37,7 +37,7 @@ public static class OfflineDatabaseRecovery
             await SchemaInitializer.InitializeAsync(reference, Path.Combine(AppContext.BaseDirectory, "database"), cancellationToken);
             await using (var candidate = new SqliteConnection(new SqliteConnectionStringBuilder
             {
-                DataSource = stagingPath, Mode = SqliteOpenMode.ReadOnly, ForeignKeys = true, Pooling = false
+                DataSource = stagingPath, Mode = SqliteOpenMode.ReadWrite, ForeignKeys = true, Pooling = false
             }.ToString()))
             {
                 await DatabaseBackupService.ValidateAsync(candidate, reference, cancellationToken);
@@ -45,6 +45,7 @@ public static class OfflineDatabaseRecovery
                 journalMode.CommandText = "PRAGMA journal_mode;";
                 if (!string.Equals(await journalMode.ExecuteScalarAsync(cancellationToken) as string, "delete", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("The backup must use SQLite DELETE journal mode.");
+                await IntegrationKeyService.RevokeRestoredKeysAsync(candidate, cancellationToken);
             }
 
             string? preservedPath = null;

@@ -1,5 +1,6 @@
 import type { AxiosInstance } from 'axios';
-import type { ActivityReminder, ActivityReminderRequest, JobExecution, ReminderFeatureStatus, ReminderSchedulerStatus, SmtpSettings, SmtpSettingsRequest } from '../types';
+import type { ActivityReminder, ActivityReminderRequest, JobExecution, ReminderFeatureStatus, ReminderSchedulerRequest, ReminderSchedulerStatus, SmtpSettings, SmtpSettingsRequest } from '../types';
+import type { CreatedIntegrationKey, IntegrationKey, IntegrationKeyRequest } from '../types';
 import type { AccessRequest, AccessStatus, Activity, ActivityQuery, ActivityRequest, BackupSasStatus, DatabaseBackup, EntryQuery, EntryRequest, Equipment, EquipmentRequest, MaintenanceEntry, MigrationStatus, PageQuery, PagedResult, RequestStatus } from '../types';
 
 export function createApi(client: AxiosInstance) {
@@ -17,6 +18,11 @@ export function createApi(client: AxiosInstance) {
     createBackup: async () => { await client.post('/database/backups', undefined, { timeout: 230000 }); },
     restoreBackup: async (id: string) => { await client.post(`/database/backups/${encodeURIComponent(id)}/restore`, undefined, { timeout: 230000 }); },
     deleteBackup: async (id: string) => { await client.delete(`/database/backups/${encodeURIComponent(id)}`); },
+    listIntegrationKeys: async (params: PageQuery, signal?: AbortSignal) =>
+      (await client.get<PagedResult<IntegrationKey>>('/integration-keys', { params, signal })).data,
+    createIntegrationKey: async (body: IntegrationKeyRequest) =>
+      (await client.post<CreatedIntegrationKey>('/integration-keys', body)).data,
+    revokeIntegrationKey: async (id: number) => { await client.post(`/integration-keys/${idPath(id)}/revoke`); },
     changeMigration: async (version: string, operation: 'push' | 'rollback') => {
       await client.post<MigrationStatus>(`/database/migrations/${encodeURIComponent(version)}/${operation}`);
     },
@@ -61,7 +67,7 @@ export function createApi(client: AxiosInstance) {
     deleteReminder: async (activityId: number, id: number) => { await client.delete(`/activities/${idPath(activityId)}/reminders/${idPath(id)}`); },
     listJobs: async (params: PageQuery, signal: AbortSignal) => (await client.get<PagedResult<JobExecution>>('/jobs/executions', { params, signal })).data,
     getScheduler: async (signal: AbortSignal) => (await client.get<ReminderSchedulerStatus>('/jobs/scheduler', { signal })).data,
-    saveScheduler: async (enabled: boolean) => (await client.put<ReminderSchedulerStatus>('/jobs/scheduler', { enabled })).data,
+    saveScheduler: async (body: ReminderSchedulerRequest) => (await client.put<ReminderSchedulerStatus>('/jobs/scheduler', body)).data,
     triggerJobs: async () => (await client.post<JobExecution[]>('/jobs/trigger', undefined, { timeout: 230000 })).data,
   };
 }

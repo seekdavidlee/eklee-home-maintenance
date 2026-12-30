@@ -2,9 +2,12 @@ namespace Eklee.HomeMaintenance.Models;
 
 public sealed record ReminderFeatureStatus(bool Enabled, bool SmtpConfigured);
 
-public sealed record ReminderSchedulerStatus(bool Enabled);
+public sealed record ReminderSchedulerStatus(bool Enabled, int Interval, string Unit)
+{
+	internal static ReminderSchedulerStatus Default { get; } = new(false, 5, "minutes");
+}
 
-public sealed record ReminderSchedulerRequest(bool? Enabled);
+public sealed record ReminderSchedulerRequest(bool? Enabled, int? Interval = null, string? Unit = null);
 
 public sealed record SmtpSettings(string Username, string Sender, string Recipient, int Port, string Server);
 

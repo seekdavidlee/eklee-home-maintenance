@@ -25,6 +25,9 @@ export function testApi() {
     createBackup: vi.fn().mockResolvedValue(undefined),
     restoreBackup: vi.fn().mockResolvedValue(undefined),
     deleteBackup: vi.fn().mockResolvedValue(undefined),
+    listIntegrationKeys: vi.fn().mockResolvedValue({ items: [], page: 1, pageSize: 20, totalCount: 0 }),
+    createIntegrationKey: vi.fn(),
+    revokeIntegrationKey: vi.fn().mockResolvedValue(undefined),
     changeMigration: vi.fn().mockResolvedValue(undefined),
     requestAccess: vi.fn().mockResolvedValue({ role: 'None', status: 'Pending' }),
     listAccessRequests: vi.fn().mockResolvedValue({ items: [], page: 1, pageSize: 20, totalCount: 0 }),
@@ -51,7 +54,7 @@ export function testApi() {
     saveReminder: vi.fn(),
     deleteReminder: vi.fn().mockResolvedValue(undefined),
     listJobs: vi.fn().mockResolvedValue({ items: [], page: 1, pageSize: 20, totalCount: 0 }),
-    getScheduler: vi.fn().mockResolvedValue({ enabled: false }),
+    getScheduler: vi.fn().mockResolvedValue({ enabled: false, interval: 5, unit: 'minutes' }),
     saveScheduler: vi.fn(),
     triggerJobs: vi.fn().mockResolvedValue([]),
   };

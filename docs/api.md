@@ -48,7 +48,12 @@ Live Entra metadata discovery and a real delegated-token request have not yet be
 
 ## Routes
 
-Maintenance routes require Admin or approved-member access. Access request routes require a valid delegated token; listing and decisions additionally require the configured Admin. Identifiers are positive generated integers. Maintenance creates return 201 with a Location header; updates replace editable fields. Missing optional text is stored as null.
+Maintenance routes require Admin or approved-member access, except for the two
+collection reads that also accept [integration keys](#integration-keys).
+Access request routes require a valid delegated token; listing and decisions
+additionally require the configured Admin. Identifiers are positive generated
+integers. Maintenance creates return 201 with a Location header; updates
+replace editable fields. Missing optional text is stored as null.
 
 | Method | Path | Contract |
 |--------|------|----------|
@@ -69,6 +74,9 @@ Maintenance routes require Admin or approved-member access. Access request route
 | POST | `/api/access/requests/{id}/approve` | Admin approves a pending or declined request; 204 on success |
 | POST | `/api/access/requests/{id}/decline` | Admin declines a pending request; 204 on success |
 | POST | `/api/access/requests/{id}/revoke` | Admin revokes approved access; 204 on success |
+| GET | `/api/integration-keys` | Admin only; paginated key metadata, newest issued first |
+| POST | `/api/integration-keys` | Admin only; issue a key, returning 201 with its one-time value |
+| POST | `/api/integration-keys/{id}/revoke` | Admin only; revoke and retain metadata, returning 204 or 404 if not found |
 | POST | `/api/activities` | Create `{ name, description?, schedule?, equipmentId? }` |
 | GET | `/api/activities` | List; `page`, `pageSize`, `includeArchived=false` |
 | GET | `/api/activities/{id}` | Retrieve active or archived activity |
@@ -135,6 +143,44 @@ and overlapping app replicas are not coordinated. Offline recovery for a corrupt
 or missing live database is described in the
 [recovery procedure](deployment.md#offline-recovery).
 
+## Integration Keys
+
+Manage integration keys with an Admin's delegated Entra token. To issue a key,
+submit `name` (trimmed, 1 to 200 characters), `readActivities`, and
+`readMaintenanceEntries` to `POST /api/integration-keys`. Select at least one
+permission. The response is `{ metadata, key }` with `Cache-Control: no-store`.
+Store the key in the caller's secret store. The API does not return it again.
+
+The paginated list returns `{ items, page, pageSize, totalCount }`, with the
+same bounds as maintenance lists. Each item contains `id`, `name`, `prefix`
+(the first three characters), `createdAt`, the two read permissions, and
+`revoked`. The API stores a verification digest, not the full key.
+
+Send `Authorization: IntegrationKey <key>` over HTTPS on these routes only:
+
+| Permission | Route |
+|------------|-------|
+| Activities | `GET /api/activities` |
+| Maintenance Entries | `GET /api/maintenance-entries` |
+
+The usual list filters and pagination still apply. The routes return 401 for a
+missing, invalid, or revoked key in the absence of valid Entra authentication,
+and 403 for a valid key without the selected permission. Keys cannot call
+detail routes, write data, or invoke Admin operations. Keep credentials out
+of URLs and do not enable authorization-header or response-body logging.
+
+The API requires HTTPS on the request it receives and does not trust a
+client-supplied `X-Forwarded-Proto` header. The local HTTPS profile supports
+integration requests. The current container proxy forwards to the API over
+HTTP, so integration authentication fails closed there. Configure authenticated
+TLS forwarding to the API before using keys through a proxy; the container
+network and `homeapp` client configuration are outside this change.
+
+Revocation takes effect on the next authentication. Online restore and offline
+recovery mark every integration key in the restored database revoked, so an
+older backup cannot reactivate a credential. Generate replacements after a
+restore.
+
 ## Email Reminders And Jobs
 
 The API defaults to disabled. `EmailReminders__Enabled=true` enables the feature.
@@ -154,8 +200,8 @@ supplies the key from [Key Vault](deployment.md#email-reminders).
 | PUT | `/api/activities/{activityId}/reminders/{id}` | Approved users; replace reminder settings |
 | DELETE | `/api/activities/{activityId}/reminders/{id}` | Approved users; remove the reminder, returns 204 |
 | GET | `/api/jobs/executions` | Admin; paginated execution history, newest first |
-| GET | `/api/jobs/scheduler` | Admin; `{ enabled }` for in-container scheduling, off by default |
-| PUT | `/api/jobs/scheduler` | Admin; replace the SQLite setting with `{ enabled: true }` or `{ enabled: false }`; returns the saved status |
+| GET | `/api/jobs/scheduler` | Admin; `{ enabled, interval, unit }` for in-container scheduling; defaults to off and five minutes |
+| PUT | `/api/jobs/scheduler` | Admin; save `{ enabled, interval, unit }` or send only `{ enabled }` to keep the current interval; returns the saved status |
 | POST | `/api/jobs/trigger` | Admin; run enabled handlers immediately and return execution summaries |
 | POST | `/api/jobs/scheduled` | Scheduler identity only; invoke enabled handlers when in-container scheduling is off |
 
@@ -169,6 +215,12 @@ SMTP `port` is an integer from `1` to `65535`; invalid ports return 422.
 Omitting it on save defaults to `587`. SMTP `server` is required and must be a
 hostname or IP address, not a URL or host and port. Delivery requires STARTTLS.
 Status remains unconfigured until the Admin saves SMTP settings.
+The scheduler `interval` and `unit` must be supplied together when changing the
+cadence. Acceptable intervals are whole numbers from `1` to `720` for `minutes`
+and `1` to `12` for `hours`. Invalid ranges or units return 422; values that
+cannot be read as an integer, such as `1.5`, return 400. Neither changes the
+saved scheduler settings. The interval applies only to the in-container worker.
+
 `daysBefore` is a nonnegative integer of calendar
 days: `0` is the due date and `1` the previous day. `localHour` is an integer from
 `0` to `23`. The supported IANA zones are `America/New_York`, `America/Chicago`,
@@ -273,6 +325,14 @@ setting and re-armed dates, but preserves reminder records and deliveries.
 Migration `20261229204545` adds the in-container scheduler setting without
 changing existing reminders or job history. Rolling it back removes the setting;
 reapplying it defaults the scheduler to off.
+
+Migration `20261230142321` adds an empty integration-key table without changing
+maintenance records. Rolling it back removes the key records and invalidates
+their credentials.
+
+Migration `20261230153124` adds the in-container check interval. Existing
+schedulers keep their enabled setting and start with a five-minute interval.
+Rolling back discards the saved interval but preserves the enabled setting.
 
 Local incremental build or publish output can retain the retired migration
 directories. Remove those directories from generated `bin` and publish output,

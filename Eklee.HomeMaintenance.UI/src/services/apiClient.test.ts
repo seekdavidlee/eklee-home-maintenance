@@ -46,15 +46,16 @@ describe('authenticated live client', () => {
     expect(request.headers.get('Authorization')).toBe('Bearer test-access-token');
   });
   it('authenticates scheduler status and updates through the API service', async () => {
-    const { client, adapter } = setup(200, { enabled: true });
+    const settings = { enabled: true, interval: 2, unit: 'hours' } as const;
+    const { client, adapter } = setup(200, settings);
     const api = createApi(client);
-    await expect(api.getScheduler(new AbortController().signal)).resolves.toEqual({ enabled: true });
-    await expect(api.saveScheduler(true)).resolves.toEqual({ enabled: true });
+    await expect(api.getScheduler(new AbortController().signal)).resolves.toEqual(settings);
+    await expect(api.saveScheduler(settings)).resolves.toEqual(settings);
     expect(adapter.mock.calls.map(([request]) => [request.method, axios.getUri(request), request.headers.get('Authorization')])).toEqual([
       ['get', '/api/jobs/scheduler', 'Bearer test-access-token'],
       ['put', '/api/jobs/scheduler', 'Bearer test-access-token'],
     ]);
-    expect(adapter.mock.calls[1]?.[0].data).toBe(JSON.stringify({ enabled: true }));
+    expect(adapter.mock.calls[1]?.[0].data).toBe(JSON.stringify(settings));
   });
   it('authenticates migration status and actions through the API service', async () => {
     const { client, adapter } = setup();
@@ -90,6 +91,24 @@ describe('authenticated live client', () => {
       ['delete', '/api/database/backups/sas', 'Bearer test-access-token'],
     ]);
     expect(adapter.mock.calls[5]?.[0].data).toBe(JSON.stringify({ connectionString: 'fixture' }));
+  });
+  it('authenticates integration key operations through the API service', async () => {
+    const { client, adapter } = setup();
+    const api = createApi(client);
+    await api.listIntegrationKeys({ page: 1, pageSize: 20 });
+    await api.createIntegrationKey({ name: 'Reports', readActivities: true, readMaintenanceEntries: false });
+    await api.revokeIntegrationKey(1);
+    expect(adapter.mock.calls.map(([request]) => [request.method, axios.getUri(request), request.headers.get('Authorization')])).toEqual([
+      ['get', '/api/integration-keys?page=1&pageSize=20', 'Bearer test-access-token'],
+      ['post', '/api/integration-keys', 'Bearer test-access-token'],
+      ['post', '/api/integration-keys/1/revoke', 'Bearer test-access-token'],
+    ]);
+  });
+  it.each(['/integration-keys/1', '/integration-keys/1/other', '/integration-keys/../revoke'])('blocks unsupported integration key path %s', async url => {
+    const { client, token, adapter } = setup();
+    await expect(client.post(url)).rejects.toThrow();
+    expect(token).not.toHaveBeenCalled();
+    expect(adapter).not.toHaveBeenCalled();
   });
   it('surfaces the sanitized SAS validation message only for backup requests', async () => {
     const { client } = setup(422, { error: { message: 'The SAS has expired.' } });

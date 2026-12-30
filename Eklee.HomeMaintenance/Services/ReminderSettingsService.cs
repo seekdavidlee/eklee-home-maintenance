@@ -8,7 +8,11 @@ namespace Eklee.HomeMaintenance.Services;
 
 public sealed class ReminderSettingsService(SqliteDatabase database, IConfiguration configuration)
 {
+    private TaskCompletionSource cadenceChanged = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     public bool Enabled => configuration.GetValue<bool>("EmailReminders:Enabled");
+
+    internal Task CadenceChanged => Volatile.Read(ref cadenceChanged).Task;
 
     public void RequireEnabled()
     {
@@ -29,25 +33,46 @@ public sealed class ReminderSettingsService(SqliteDatabase database, IConfigurat
         RequireEnabled();
         return database.ExecuteAsync(async connection =>
         {
-            using var command = SqliteDatabase.Command(connection, null, "SELECT Enabled FROM ReminderScheduler WHERE Id = 1;");
-            return new ReminderSchedulerStatus(await command.ExecuteScalarAsync(cancellationToken) is 1L);
+            using var command = SqliteDatabase.Command(connection, null, "SELECT Enabled, Interval, Unit FROM ReminderScheduler WHERE Id = 1;");
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            return await reader.ReadAsync(cancellationToken) ? ReadScheduler(reader) : ReminderSchedulerStatus.Default;
         }, cancellationToken);
     }
 
-    public Task<ReminderSchedulerStatus> SaveSchedulerAsync(ReminderSchedulerRequest request, CancellationToken cancellationToken)
+    public async Task<ReminderSchedulerStatus> SaveSchedulerAsync(ReminderSchedulerRequest request, CancellationToken cancellationToken)
     {
         RequireEnabled();
         var enabled = request.Enabled ?? throw Invalid("Provide an enabled value for automatic scheduling.");
-        return database.ExecuteAsync(async connection =>
+        if ((request.Interval, request.Unit) is not ((null, null) or (>= 1 and <= 720, "minutes") or (>= 1 and <= 12, "hours")))
+        {
+            throw Invalid("Provide a whole-number interval from 1 to 720 minutes or 1 to 12 hours.");
+        }
+        var saved = await database.ExecuteAsync(async connection =>
         {
             using var command = SqliteDatabase.Command(connection, null, """
-                INSERT INTO ReminderScheduler (Id, Enabled) VALUES (1, $enabled)
-                ON CONFLICT (Id) DO UPDATE SET Enabled = excluded.Enabled;
-                """, ("$enabled", enabled));
-            await command.ExecuteNonQueryAsync(cancellationToken);
-            return new ReminderSchedulerStatus(enabled);
+                INSERT INTO ReminderScheduler (Id, Enabled, Interval, Unit)
+                VALUES (1, $enabled, COALESCE($interval, $defaultInterval), COALESCE($unit, $defaultUnit))
+                ON CONFLICT (Id) DO UPDATE SET Enabled = excluded.Enabled,
+                    Interval = COALESCE($interval, Interval), Unit = COALESCE($unit, Unit)
+                RETURNING Enabled, Interval, Unit;
+                """, ("$enabled", enabled), ("$interval", request.Interval), ("$unit", request.Unit),
+                ("$defaultInterval", ReminderSchedulerStatus.Default.Interval), ("$defaultUnit", ReminderSchedulerStatus.Default.Unit));
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            await reader.ReadAsync(cancellationToken);
+            return ReadScheduler(reader);
         }, cancellationToken);
+        if (request.Interval.HasValue)
+        {
+            NotifyCadenceChanged();
+        }
+        return saved;
     }
+
+    internal void NotifyCadenceChanged() =>
+        Interlocked.Exchange(ref cadenceChanged, new(TaskCreationOptions.RunContinuationsAsynchronously)).SetResult();
+
+    private static ReminderSchedulerStatus ReadScheduler(SqliteDataReader reader) =>
+        new(reader.GetBoolean(0), reader.GetInt32(1), reader.GetString(2));
 
     public Task<SmtpSettings?> GetSmtpAsync(CancellationToken cancellationToken)
     {
