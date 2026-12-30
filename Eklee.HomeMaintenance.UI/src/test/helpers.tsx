@@ -54,7 +54,7 @@ export function testApi() {
     saveReminder: vi.fn(),
     deleteReminder: vi.fn().mockResolvedValue(undefined),
     listJobs: vi.fn().mockResolvedValue({ items: [], page: 1, pageSize: 20, totalCount: 0 }),
-    getScheduler: vi.fn().mockResolvedValue({ enabled: false }),
+    getScheduler: vi.fn().mockResolvedValue({ enabled: false, interval: 5, unit: 'minutes' }),
     saveScheduler: vi.fn(),
     triggerJobs: vi.fn().mockResolvedValue([]),
   };

@@ -46,15 +46,16 @@ describe('authenticated live client', () => {
     expect(request.headers.get('Authorization')).toBe('Bearer test-access-token');
   });
   it('authenticates scheduler status and updates through the API service', async () => {
-    const { client, adapter } = setup(200, { enabled: true });
+    const settings = { enabled: true, interval: 2, unit: 'hours' } as const;
+    const { client, adapter } = setup(200, settings);
     const api = createApi(client);
-    await expect(api.getScheduler(new AbortController().signal)).resolves.toEqual({ enabled: true });
-    await expect(api.saveScheduler(true)).resolves.toEqual({ enabled: true });
+    await expect(api.getScheduler(new AbortController().signal)).resolves.toEqual(settings);
+    await expect(api.saveScheduler(settings)).resolves.toEqual(settings);
     expect(adapter.mock.calls.map(([request]) => [request.method, axios.getUri(request), request.headers.get('Authorization')])).toEqual([
       ['get', '/api/jobs/scheduler', 'Bearer test-access-token'],
       ['put', '/api/jobs/scheduler', 'Bearer test-access-token'],
     ]);
-    expect(adapter.mock.calls[1]?.[0].data).toBe(JSON.stringify({ enabled: true }));
+    expect(adapter.mock.calls[1]?.[0].data).toBe(JSON.stringify(settings));
   });
   it('authenticates migration status and actions through the API service', async () => {
     const { client, adapter } = setup();

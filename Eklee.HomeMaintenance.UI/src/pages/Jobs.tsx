@@ -1,14 +1,17 @@
 import { useState } from 'react';
-import { Alert, Button, FormControlLabel, IconButton, Stack, Switch, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography } from '@mui/material';
+import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton, MenuItem, Stack, Switch, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography } from '@mui/material';
 import AddOutlined from '@mui/icons-material/AddOutlined';
 import DeleteOutline from '@mui/icons-material/DeleteOutlined';
+import EditOutlined from '@mui/icons-material/EditOutlined';
 import PlayArrowOutlined from '@mui/icons-material/PlayArrowOutlined';
 import SaveOutlined from '@mui/icons-material/SaveOutlined';
+import SettingsOutlined from '@mui/icons-material/SettingsOutlined';
+import { usePrivateDialogOpen } from '../auth/accessContext';
 import { Pagination } from '../components/Pagination';
 import { Empty, Failure, Loading } from '../components/States';
 import { useRuntime } from '../services/Runtime';
 import { useResource } from '../services/useResource';
-import type { SmtpSettings } from '../types';
+import type { SchedulerCadence, SmtpSettings } from '../types';
 
 export function Jobs() {
   const { api } = useRuntime();
@@ -34,9 +37,11 @@ export function Jobs() {
   return <Stack spacing={2.5}>
     <Stack direction="row" sx={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
       <Typography variant="h2">Jobs</Typography>
-      <Button variant="contained" startIcon={<PlayArrowOutlined />} loading={busy} onClick={() => { void trigger(); }}>Trigger now</Button>
+      <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1 }}>
+        <SchedulerControl />
+        <Button variant="contained" startIcon={<PlayArrowOutlined />} loading={busy} onClick={() => { void trigger(); }}>Trigger now</Button>
+      </Stack>
     </Stack>
-    <SchedulerControl />
     {failed && <Alert severity="error">The job run could not be confirmed.</Alert>}
     {result.loading && <Loading label="Loading job history" />}
     {result.error && <Failure error={result.error} retry={result.retry} />}
@@ -58,32 +63,92 @@ export function Jobs() {
 }
 
 function SchedulerControl() {
+  const [open, setOpen] = useState(false);
+  const canShowDialog = usePrivateDialogOpen();
+  return <>
+    <Button variant="outlined" startIcon={<SettingsOutlined />} onClick={() => setOpen(true)}>Scheduler settings</Button>
+    {open && <SchedulerDialog open={canShowDialog} close={() => setOpen(false)} />}
+  </>;
+}
+
+function SchedulerDialog({ open, close }: { open: boolean; close: () => void }) {
   const { api } = useRuntime();
-  const scheduler = useResource('scheduler', api.getScheduler, true);
+  const scheduler = useResource('scheduler', api.getScheduler);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [draft, setDraft] = useState<{ enabled: boolean; interval: string; unit: SchedulerCadence['unit'] }>();
+  const saved = scheduler.data;
+  const interval = Number(draft?.interval);
+  const max = draft?.unit === 'hours' ? 12 : 720;
+  const invalid = !Number.isInteger(interval) || interval < 1 || interval > max;
+  const busy = saving || scheduler.loading || !!scheduler.error;
+  const changed = draft && saved && (draft.enabled !== saved.enabled || interval !== saved.interval || draft.unit !== saved.unit);
 
-  async function save(enabled: boolean) {
+  function cancelEdit() {
+    setDraft(undefined);
+    setFailed(false);
+  }
+
+  async function save() {
+    if (!draft || busy || invalid || !changed) return;
     setSaving(true);
     setFailed(false);
     try {
-      await api.saveScheduler(enabled);
+      await api.saveScheduler({ enabled: draft.enabled, interval, unit: draft.unit });
+      setDraft(undefined);
+      scheduler.retry();
     } catch {
       setFailed(true);
     } finally {
-      scheduler.retry();
       setSaving(false);
     }
   }
 
-  return <Stack component="section" aria-label="Automatic reminder scheduling" spacing={1}>
-    {failed && <Alert severity="error">The scheduler change could not be confirmed.</Alert>}
-    {scheduler.error && <Failure error={scheduler.error} retry={scheduler.retry} />}
-    {scheduler.loading && !scheduler.data && <Loading label="Loading scheduler status" />}
-    {scheduler.data && <FormControlLabel label="In-container scheduler" control={<Switch
-      checked={scheduler.data.enabled} disabled={saving || scheduler.loading || !!scheduler.error}
-      onChange={event => { void save(event.target.checked); }} slotProps={{ input: { role: 'switch' } }} />} />}
-  </Stack>;
+  return <Dialog open={open} onClose={() => {
+    if (!saving) {
+      if (draft) cancelEdit();
+      else close();
+    }
+  }} fullWidth maxWidth="xs" aria-labelledby="scheduler-dialog-title">
+    <DialogTitle id="scheduler-dialog-title">Scheduler settings</DialogTitle>
+    <form onSubmit={event => { event.preventDefault(); void save(); }}>
+      <DialogContent>
+        <Stack spacing={2}>
+          {failed && <Alert severity="error">The scheduler change could not be confirmed.</Alert>}
+          {scheduler.error && <Failure error={scheduler.error} retry={scheduler.retry} />}
+          {scheduler.loading && <Loading label="Loading scheduler status" />}
+          {draft ? <>
+            <FormControlLabel label="In-container scheduler" control={<Switch checked={draft.enabled} disabled={busy}
+              onChange={event => setDraft({ ...draft, enabled: event.target.checked })} slotProps={{ input: { role: 'switch' } }} />} />
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+              <TextField required fullWidth type="number" size="small" label="Check interval" value={draft.interval} disabled={busy}
+                slotProps={{ htmlInput: { min: 1, max, step: 1 } }} error={invalid}
+                helperText={invalid ? `Enter a whole number from 1 to ${max}.` : undefined}
+                onChange={event => setDraft({ ...draft, interval: event.target.value })} />
+              <TextField select size="small" label="Interval unit" value={draft.unit} disabled={busy} sx={{ minWidth: 120 }}
+                onChange={event => setDraft({ ...draft, unit: event.target.value === 'hours' ? 'hours' : 'minutes' })}>
+                <MenuItem value="minutes">Minutes</MenuItem>
+                <MenuItem value="hours">Hours</MenuItem>
+              </TextField>
+            </Stack>
+          </> : saved && <>
+            <Typography>In-container scheduler: {saved.enabled ? 'Enabled' : 'Disabled'}</Typography>
+            <Typography>Check interval: {saved.interval} {saved.interval === 1 ? saved.unit.slice(0, -1) : saved.unit}</Typography>
+          </>}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        {draft ? <>
+          <Button type="button" disabled={saving} onClick={cancelEdit}>Cancel</Button>
+          <Button type="submit" variant="contained" startIcon={<SaveOutlined />} loading={saving} disabled={busy || invalid || !changed}>Save</Button>
+        </> : <>
+          <Button type="button" onClick={close}>Close</Button>
+          {saved && <Button type="button" variant="contained" startIcon={<EditOutlined />} disabled={busy}
+            onClick={() => setDraft({ enabled: saved.enabled, interval: String(saved.interval), unit: saved.unit })}>Edit</Button>}
+        </>}
+      </DialogActions>
+    </form>
+  </Dialog>;
 }
 
 export function SmtpSettingsPanel() {

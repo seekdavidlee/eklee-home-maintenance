@@ -3,6 +3,8 @@ using System.Net.Http.Json;
 using System.Net.Mail;
 using System.Security.Claims;
 using System.Security.Cryptography;
+using System.Text.Json;
+using System.Threading.Channels;
 using Eklee.HomeMaintenance.Models;
 using Eklee.HomeMaintenance.Services;
 using Microsoft.Extensions.DependencyInjection;
@@ -57,14 +59,59 @@ public sealed class JobsContractTests
         Assert.Empty(mailer.Bodies);
     }
 
-    [Fact]
-    public async Task SchedulerSettingDefaultsOffAndSurvivesReopeningDatabase()
+    [Theory]
+    [InlineData(1, "minutes")]
+    [InlineData(720, "minutes")]
+    [InlineData(1, "hours")]
+    [InlineData(12, "hours")]
+    public async Task SchedulerAcceptsCadenceBoundsAndToggleOnlyPreservesCadence(int interval, string unit)
     {
         using var factory = Factory(new RecordingMailer(), new Clock());
         using var admin = factory.AuthorizedClient();
-        Assert.False((await admin.GetFromJsonAsync<ReminderSchedulerStatus>(SchedulerSettings))!.Enabled);
+        using var save = await admin.PutAsJsonAsync(SchedulerSettings, new { enabled = true, interval, unit });
+        Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        await SetSchedulerAsync(admin, false);
+        Assert.Equal(new ReminderSchedulerStatus(false, interval, unit), await admin.GetFromJsonAsync<ReminderSchedulerStatus>(SchedulerSettings));
+    }
+
+    [Theory]
+    [InlineData("0", "minutes")]
+    [InlineData("721", "minutes")]
+    [InlineData("0", "hours")]
+    [InlineData("13", "hours")]
+    [InlineData("1.5", "minutes", HttpStatusCode.BadRequest)]
+    [InlineData("2", "days")]
+    [InlineData("2", null)]
+    [InlineData("null", "hours")]
+    public async Task SchedulerRejectsInvalidCadenceWithoutChangingSettings(string rawInterval, string? unit,
+        HttpStatusCode expected = HttpStatusCode.UnprocessableEntity)
+    {
+        using var factory = Factory(new RecordingMailer(), new Clock());
+        using var admin = factory.AuthorizedClient();
+        using var save = await admin.PutAsJsonAsync(SchedulerSettings, new { enabled = true, interval = 3, unit = "hours" });
+        Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+
+        using var invalid = await admin.PutAsJsonAsync(SchedulerSettings,
+            new { enabled = false, interval = JsonSerializer.Deserialize<JsonElement>(rawInterval), unit });
+        Assert.Equal(expected, invalid.StatusCode);
+        Assert.Equal(new ReminderSchedulerStatus(true, 3, "hours"), await admin.GetFromJsonAsync<ReminderSchedulerStatus>(SchedulerSettings));
+    }
+
+
+    [Fact]
+    public async Task SchedulerSettingsDefaultAndSurviveReopeningDatabase()
+    {
+        using var factory = Factory(new RecordingMailer(), new Clock());
+        using var admin = factory.AuthorizedClient();
+        var defaults = await admin.GetFromJsonAsync<JsonElement>(SchedulerSettings);
+        Assert.False(defaults.GetProperty("enabled").GetBoolean());
+        Assert.Equal(5, defaults.GetProperty("interval").GetInt32());
+        Assert.Equal("minutes", defaults.GetProperty("unit").GetString());
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await admin.PutAsJsonAsync(SchedulerSettings, new { })).StatusCode);
-        await SetSchedulerAsync(admin, true);
+        using var save = await admin.PutAsJsonAsync(SchedulerSettings, new { enabled = true, interval = 2, unit = "hours" });
+        Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        using var invalid = await admin.PutAsJsonAsync(SchedulerSettings, new { enabled = false, interval = 13, unit = "hours" });
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, invalid.StatusCode);
 
         using var restarted = new ApiFactory(overrides: new()
         {
@@ -72,7 +119,61 @@ public sealed class JobsContractTests
             ["ConnectionStrings:HomeMaintenance"] = factory.Storage.ConnectionString
         });
         using var restartedAdmin = restarted.AuthorizedClient();
-        Assert.True((await restartedAdmin.GetFromJsonAsync<ReminderSchedulerStatus>(SchedulerSettings))!.Enabled);
+        var persisted = await restartedAdmin.GetFromJsonAsync<JsonElement>(SchedulerSettings);
+        Assert.True(persisted.GetProperty("enabled").GetBoolean());
+        Assert.Equal(2, persisted.GetProperty("interval").GetInt32());
+        Assert.Equal("hours", persisted.GetProperty("unit").GetString());
+    }
+
+    [Fact]
+    public async Task HostedSchedulerReplacesPeriodicTimerWhenCadenceChanges()
+    {
+        var clock = new SchedulerClock();
+        using var factory = Factory(new RecordingMailer(), clock);
+        using var admin = factory.AuthorizedClient();
+        var original = await clock.NextTimerAsync();
+        Assert.Equal(TimeSpan.FromMinutes(5), original.DueTime);
+
+        using var save = await admin.PutAsJsonAsync(SchedulerSettings, new { enabled = false, interval = 2, unit = "hours" });
+        Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        var replacement = await clock.NextTimerAsync();
+        Assert.True(original.Disposed);
+        Assert.Equal(TimeSpan.FromHours(2), replacement.DueTime);
+        Assert.Equal(replacement.DueTime, replacement.Period);
+    }
+
+    [Fact]
+    public async Task HostedSchedulerPreservesFirstDeliveryAtMaximumCadenceAfterSlowRun()
+    {
+        var mailer = new RecordingMailer { Pause = true };
+        var clock = new SchedulerClock { Now = new(2026, 12, 5, 2, 59, 0, TimeSpan.Zero) };
+        using var factory = Factory(mailer, clock);
+        using var admin = factory.AuthorizedClient();
+        var activity = await ConfigureDueReminderAsync(factory, admin);
+        Assert.Equal(HttpStatusCode.Created, (await admin.PostAsJsonAsync($"/api/activities/{activity.Id}/reminders",
+            new ActivityReminderRequest(0, 10, "America/New_York"))).StatusCode);
+        await clock.NextTimerAsync();
+        using var save = await admin.PutAsJsonAsync(SchedulerSettings, new { enabled = true, interval = 12, unit = "hours" });
+        Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        var timer = await clock.NextTimerAsync();
+        Assert.Equal(TimeSpan.FromHours(12), timer.DueTime);
+        Assert.Equal(timer.DueTime, timer.Period);
+
+        try
+        {
+            clock.Now = clock.Now.AddHours(12);
+            timer.Tick();
+            await mailer.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            clock.Now = clock.Now.AddMinutes(2);
+            mailer.Release.TrySetResult();
+            clock.Now = clock.Now.AddHours(12).AddMinutes(-2);
+            timer.Tick();
+            await mailer.SecondDelivery.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            mailer.Release.TrySetResult();
+        }
     }
 
     [Fact]
@@ -87,7 +188,7 @@ public sealed class JobsContractTests
         await SetSchedulerAsync(admin, true);
         Assert.Equal(HttpStatusCode.Conflict, (await external.PostAsync(Scheduled, null)).StatusCode);
 
-        var timer = await clock.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var timer = await clock.NextTimerAsync();
         var worker = Assert.Single(factory.Services.GetServices<IHostedService>(), service => service is BackgroundService);
         timer.Tick();
         try
@@ -333,24 +434,32 @@ public sealed class JobsContractTests
 
     private sealed class SchedulerClock : Clock
     {
-        public TaskCompletionSource<TestTimer> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly Channel<TestTimer> timers = Channel.CreateUnbounded<TestTimer>();
+
+        public async Task<TestTimer> NextTimerAsync() =>
+            await timers.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
-            Assert.Equal(TimeSpan.FromMinutes(5), dueTime);
-            Assert.Equal(dueTime, period);
-            var timer = new TestTimer(callback, state);
-            Started.SetResult(timer);
+            var timer = new TestTimer(callback, state, dueTime, period);
+            timers.Writer.TryWrite(timer);
             return timer;
         }
     }
 
-    private sealed class TestTimer(TimerCallback callback, object? state) : ITimer
+    private sealed class TestTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) : ITimer
     {
+        public TimeSpan DueTime => dueTime;
+        public TimeSpan Period => period;
+        public bool Disposed { get; private set; }
         public void Tick() => callback(state);
         public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
-        public void Dispose() { }
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        public void Dispose() => Disposed = true;
+        public ValueTask DisposeAsync()
+        {
+            Dispose();
+            return ValueTask.CompletedTask;
+        }
     }
 
     private sealed class RecordingLogger : ILogger<EmailReminderJob>
@@ -377,12 +486,17 @@ public sealed class JobsContractTests
         public bool Pause { get; init; }
         public SmtpException? Error { get; set; }
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource SecondDelivery { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public async Task SendAsync(string server, string username, string secret, string sender, string recipient, string html, int port, CancellationToken cancellationToken)
         {
             Bodies.Add(html);
             Entered.TrySetResult();
+            if (Bodies.Count == 2)
+            {
+                SecondDelivery.TrySetResult();
+            }
             if (Pause)
             {
                 await Release.Task.WaitAsync(cancellationToken);

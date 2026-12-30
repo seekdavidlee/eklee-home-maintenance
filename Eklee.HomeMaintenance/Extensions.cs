@@ -67,7 +67,7 @@ public static class Extensions
         services.AddSingleton(BackupApplicationVersion.FromReleaseManifest());
         services.AddSingleton<JobExecutionGate>();
         services.AddScoped<DatabaseBackupService>();
-        services.AddScoped<ReminderSettingsService>();
+        services.AddSingleton<ReminderSettingsService>();
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<JobsService>();
         services.AddHostedService<ReminderScheduler>();

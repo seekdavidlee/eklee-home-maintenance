@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from './App';
@@ -256,32 +256,6 @@ describe('application routes', () => {
     expect(await screen.findByRole('heading', { name: 'Users' })).toBeVisible();
     expect(api.listAccessRequests).toHaveBeenCalled();
   });
-  it('changes scheduler mode without disabling manual runs and reports unconfirmed saves', async () => {
-    const api = testApi();
-    const user = userEvent.setup();
-    api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
-    let enabled = false;
-    api.getScheduler.mockImplementation(async () => ({ enabled }));
-    api.saveScheduler.mockImplementation(async next => ({ enabled: enabled = next }));
-    render(<TestProviders api={api} path="/settings/jobs"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
-
-    const scheduler = await screen.findByRole('switch', { name: 'In-container scheduler' });
-    expect(scheduler).not.toBeChecked();
-    await user.click(scheduler);
-    await waitFor(() => expect(scheduler).toBeChecked());
-    expect(api.saveScheduler).toHaveBeenLastCalledWith(true);
-    api.saveScheduler.mockRejectedValueOnce(new ApiError(503, 'Unavailable'));
-    await user.click(scheduler);
-    expect(await screen.findByText('The scheduler change could not be confirmed.')).toBeVisible();
-    expect(scheduler).toBeChecked();
-    await waitFor(() => expect(scheduler).toBeEnabled());
-    await user.click(scheduler);
-    await waitFor(() => expect(scheduler).not.toBeChecked());
-    expect(api.saveScheduler).toHaveBeenLastCalledWith(false);
-    await user.click(screen.getByRole('button', { name: 'Trigger now' }));
-    expect(api.triggerJobs).toHaveBeenCalledOnce();
-  });
-
   it('refreshes Jobs history after a manual run and never prefills the SMTP secret', async () => {
     const api = testApi();
     const user = userEvent.setup();
