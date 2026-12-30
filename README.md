@@ -28,7 +28,7 @@ See the [frontend guide](docs/frontend.md#workflows) for the UI workflows and th
 [API reference](docs/api.md#routes) for endpoints and validation rules.
 
 Consumer deployments can opt in to [email reminders and scheduled jobs](docs/deployment.md#email-reminders).
-Full maintainer setup enables them by default for main, release, and branch.
+Legacy Azure maintainer setup enables them by default; Docker previews disable them.
 Reminders use each activity's next due date. The Admin configures SMTP per app after deployment.
 An always-running web Docker container can also use the opt-in
 [in-container scheduler](docs/deployment.md#in-container-scheduler).
@@ -36,11 +36,10 @@ An always-running web Docker container can also use the opt-in
 ## Build Status
 
 The [CI/CD workflow](.github/workflows/cicd.yml) builds and tests the .NET solution,
-checks the frontend, and runs offline deployment checks on branch pushes. Pull
+checks the frontend, and runs offline Docker deployment checks on branch pushes. Pull
 requests do not trigger this workflow; verify the source commit's push results
-before merging. Branch and release deployments enable
-[Admin migration controls](docs/deployment.md#ci-and-releases); the `main`
-deployment leaves them disabled.
+before merging. CI publishes images for [Docker previews](docs/deployment.md#docker-previews);
+it no longer deploys to Azure Container Apps.
 
 ## Cost
 
@@ -53,10 +52,11 @@ Application Insights. Estimate costs for your region and usage before provisioni
 | Audience           | Entry point                                                      | Purpose                                                       |
 |--------------------|------------------------------------------------------------------|---------------------------------------------------------------|
 | App consumers      | [Setup.ps1](Setup.ps1)                                           | Deploy or update a published image in your Azure environment. |
-| Maintainers        | [Setup-Maintainer.ps1](Deployment/Setup-Maintainer.ps1)          | Set up a dedicated non-production deployment and GitHub OIDC. |
+| Legacy Azure maintainers | [Setup-Maintainer.ps1](Deployment/Setup-Maintainer.ps1) | Manage an existing Azure setup manually. |
+| Docker server operators | [Docker previews](docs/deployment.md#docker-previews)      | Run three non-production previews behind Caddy. |
 | Local contributors | [Local development](#local-development)                          | Run the frontend and API without deploying.                   |
 
-Both deployment scripts run from the repository root and use
+Both Azure deployment scripts run from the repository root and use
 [azure.yaml](azure.yaml). Maintainer setup is not required for local development.
 
 ## Prerequisites
@@ -147,14 +147,9 @@ covers publishing the first image, dry runs, custom domains, and recovery.
 
 ## Maintainer Deployment
 
-Use [Setup-Maintainer.ps1](Deployment/Setup-Maintainer.ps1) with a dedicated
-non-production profile. It resolves the latest stable release to a published
-image digest, provisions the dev app, and configures GitHub OIDC for image
-deployment. Do not point maintainer CI at consumer data. Configure branch
-restrictions and required reviewers in the GitHub `dev` environment before using it.
-
-See [maintainer setup and releases](docs/deployment.md#maintainer-profile) for
-the profile, GitHub variables, release promotion, and health-check behavior.
+Use the [Docker preview setup](docs/deployment.md#docker-previews) for new
+non-production environments. [Azure maintainer setup](docs/deployment.md#maintainer-profile)
+is retained for existing installations and no longer receives updates from CI.
 
 ## License
 

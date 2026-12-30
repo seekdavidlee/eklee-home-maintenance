@@ -32,16 +32,13 @@ WORKDIR /app
 COPY Deployment/nginx.conf /etc/nginx/nginx.conf
 COPY Deployment/container-entrypoint.sh /app/container-entrypoint.sh
 COPY Deployment/invoke-scheduled-jobs.sh /app/invoke-scheduled-jobs.sh
-RUN chmod +x /app/container-entrypoint.sh && mkdir /srv/www && chown app:app /srv/www
+RUN chmod +x /app/container-entrypoint.sh && mkdir /srv/www /data && chown app:app /srv/www /data
 ENV ASPNETCORE_URLS=http://127.0.0.1:8081 ASPNETCORE_ENVIRONMENT=Production
 USER app
 EXPOSE 8080
 ENTRYPOINT ["/app/container-entrypoint.sh"]
 
 FROM runtime-base AS runner-e2e
-USER root
-RUN mkdir /data && chown app:app /data
-USER app
 COPY --from=backend-e2e /out/ ./
 COPY --from=frontend-e2e --chown=app:app /src/Eklee.HomeMaintenance.UI/dist/ /srv/www/
 

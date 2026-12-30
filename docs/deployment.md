@@ -1,9 +1,13 @@
 ---
-title: Azure Deployment
-description: Consumer and maintainer azd setup with persistent single-writer SQLite storage
+title: Deployment
+description: Docker preview automation and legacy manual Azure setup with persistent SQLite storage
 ---
 
 ## Setup Paths
+
+Use [Docker previews](#docker-previews) for automated deployments. Azure
+Container Apps deployment from GitHub Actions is retired; existing Azure
+installations are not removed and can still be managed manually.
 
 The setup follows the profile, azd, Entra registration, and GitHub OIDC patterns in
 [eklee-keyvault](https://github.com/seekdavidlee/eklee-keyvault).
@@ -181,8 +185,7 @@ jobs. Reruns show the saved choice; older profiles default to 1 hour. Each app h
 its own job, scheduler identity, encryption vault, and SMTP settings. Each job calls only
 its matching app. Rerun full maintainer setup with an image that includes the
 scheduler launcher to add these resources to an existing environment. The
-`-E2eOnly` mode and image-only CI updates do not provision schedulers. Image-only
-CI updates synchronize an existing enabled scheduler after the app becomes healthy.
+`-E2eOnly` mode does not provision schedulers.
 
 ### Configure SMTP
 
@@ -448,8 +451,7 @@ Each target has its own Container App and SQLite file share. The existing
 maintainer app and `sqlite` share remain the dev target; release and branch
 start with empty databases. Full setup stops all three apps while replacing
 their revisions. Release branches share one release target, and all other
-non-main branches share one branch target: the last deployment to each target
-wins. Restrict the GitHub `dev` environment to trusted branches and reviewers.
+non-main branches formerly shared one branch target under Azure CI.
 
 ```powershell
 ./Deployment/Setup-Maintainer.ps1 -GitHubRepository <owner>/<repository> -WhatIf
@@ -474,17 +476,16 @@ is not required or granted. Maintainer setup also provisions the separate
 [runner-local browser test identity](#runner-local-browser-tests), which has no
 Azure resource permissions.
 
-GitHub deployment jobs use `environment: dev` and `id-token: write`. Contributor
-does not grant Entra application-management rights; CI only updates the image and
-does not run registration hooks, change authentication settings, or provision
-resources.
+The Azure `dev` environment and deployment identity are legacy configuration
+and no longer used by CI. Do not confuse them with the separate `runner-e2e`
+environment or the Docker preview promotion environments.
 
 ## CI And Releases
 
 [CI/CD](../.github/workflows/cicd.yml) runs on every branch push, including
 documentation-only changes. It restores, builds, and tests the .NET solution,
 runs frontend lint, Vitest, and the runtime-config build on Node 24, and runs
-offline setup and deployment tests. Pull requests do not trigger this workflow.
+offline Docker reconciliation tests. Pull requests do not trigger this workflow.
 Before merging, verify that the source commit's push checks passed. Push checks
 do not test the proposed merge result, and fork pushes do not run this repository's
 workflow.
@@ -494,27 +495,18 @@ Successful branch pushes publish Linux amd64 images to
 release tags, `latest` for `main`, and a `sha-<full-commit-sha>` companion tag.
 Each `main` run also publishes `run-<run-id>-<attempt>` so promotion uses the exact CI
 run's image even if the commit is rebuilt later.
-`main` deploys to dev, `release/*` to release, and other branches to the shared
-branch app. Each deployment uses the image digest produced by that run.
-CI sets `DEV_MODE=true` on the branch and release apps and
-`false` on the `main` deploy target. The flag is a runtime setting, not part of
-the published image. It enables [Settings > Database](frontend.md#workflows)
-for the configured Admin. Use it only on test databases and back up before
-rolling back a migration.
+The [Docker preview workflow](#docker-previews) promotes tested digests to the
+preview aliases; the server pulls them. CI does not deploy to Azure.
 GHCR publication needs package write permission. Make the package public before
 setup or deployment because the app pulls images anonymously.
 
-The deploy job requires the Azure identity, resource group, and three app name
-and URL pairs configured by maintainer setup in the GitHub `dev` environment.
-Restrict the environment to trusted branches and configure required reviewers.
-No `VITE_*`, Key Vault, Blob Storage, or E2E identity variables are needed by the
-deployment job itself. Protect `main` with the separate
+Protect `main` with the separate
 `release/promotion-policy` pull request check. Verify the source commit's push
 checks before merging rather than relying on a pull-request-triggered CI run.
 
 [Release validation](../.github/workflows/validate-release-promotion.yml) allows
 only same-repository `release/MAJOR.MINOR.PATCH` pull requests into `main`.
-After that merge passes CI and the dev health check,
+After that merge passes CI,
 [release promotion](../.github/workflows/release-promotion.yml) creates the Git
 tag and GitHub Release and gives the tested image its semantic version tag.
 It does not rebuild the image, and an existing version with a different commit
@@ -535,6 +527,163 @@ default-branch code after a PR merges into `release/*`. It closes only explicit
 same-repository issue-closing links and comments on the PR. Issue and pull-request
 write permissions are required. Publish the workflow and its shared script
 dependencies on the default branch before relying on this automation.
+
+## Docker Previews
+
+The [Docker Compose project](../Docker/compose.yaml) runs `dev`, `release`, and
+one shared `branch` slot on a Linux amd64 Docker host. GitHub-hosted CI publishes
+images; a user systemd timer checks for updates every five minutes. CI has no
+host access, and no container mounts the Docker socket. This is separate from
+Azure deployment and never updates the manually pinned production container.
+
+### Configure Image Promotion
+
+CI publishes `:preview-dev`, `:preview-release`, and `:preview-branch` to the
+existing `ghcr.io/seekdavidlee/eklee-home-maintenance` package using the workflow's
+built-in `GITHUB_TOKEN`. No custom GitHub environment, publisher token, or separate
+package is needed. Preview tags share write permissions with other image tags in
+this package, so restrict repository and package write access to trusted
+maintainers. Preview promotion does not modify version tags such as `:0.5.0`.
+
+1. Push to a branch that contains the updated workflow. After CI passes, `main`
+  publishes `:preview-dev`, the highest numeric `release/MAJOR.MINOR.PATCH`
+  branch publishes `:preview-release`, and `feature/*`, `fix/*`, and `refactor/*`
+  publish `:preview-branch`. CI checks the release refs on GitHub at promotion
+  time. Older releases, non-versioned release branches, and other branches do
+  not promote. A new highest release branch updates the preview only after its
+  build passes. No release ref variable is needed.
+2. The last successful promotion to the shared branch tag wins, and the slot
+  keeps its data across branch changes.
+3. If the package is public, the server can pull anonymously. If it is private,
+  log in to `ghcr.io` as the server user with a package read-only credential.
+  On an existing server, remove any old `PREVIEW_*_IMAGE` overrides that point
+  to the separate preview package, then rerun `bash Docker/setup.sh` to install
+  the updated Compose defaults. Wait for the relevant tags to be published
+  before expecting all three health checks to pass.
+
+### Configure the Server
+
+Use the Linux account that will own the timer. It needs Docker daemon access,
+Compose v2 with `up --wait`, `jq`, and a systemd user manager. If it must keep running
+after logout, have the server administrator enable lingering with
+`loginctl enable-linger <server-user>`. Docker daemon access is privileged;
+restrict access to that account and its local files.
+
+1. In `~/.config/homemaint`, add `domains.env` using the
+  [domains template](../Docker/domains.env.example). Use three distinct preview
+  hostnames with no scheme, port, or path. Add the prefixed settings from the
+  [Entra template](../Docker/entra.env.example) to your existing `entra.env`;
+  don't replace it. Keep both files local and readable only by the server user.
+  Compose passes only explicitly mapped settings to the containers.
+2. Give each slot dedicated single-tenant non-production API and SPA app
+  registrations and a test Admin identity. Expose `access_as_user`, grant it
+  to the matching SPA, and register exactly `https://<preview-domain>` as a
+  SPA redirect. Follow [Entra authorization](api.md#entra-authorization).
+  No client secret is needed. Use test users and empty preview databases, not
+  production identities, secrets, or database copies. The three Compose volumes
+  are independent; live email and scheduled reminders are disabled.
+3. Point DNS for all three hostnames to Caddy. Use the
+  [Caddy template](../Docker/Caddyfile.example) with the same hostnames from
+  `domains.env`; validate and reload your Caddy configuration. This template
+  assumes Caddy runs on the Docker host's network, where it can reach
+  `127.0.0.1:18081` to `127.0.0.1:18083`. Caddy terminates HTTPS; the apps
+  listen on container port `8080`, published only on loopback. Do not expose
+  the three upstream ports to the LAN. For containerized Caddy, see
+  [Shared Caddy Network](#shared-caddy-network).
+4. With the aliases seeded and the env files in place, run setup from the
+  checkout on the server. It installs a server-owned copy in
+  `~/.config/homemaint/docker-preview`, enables the user timer, and immediately
+  runs reconciliation. It lists the preview containers after they pass their
+  health checks. If reconciliation fails, setup prints the service journal and
+  exits with an error; the timer remains enabled and will retry. Rerun setup
+  when updating templates or scripts.
+
+  ```bash
+  bash Docker/setup.sh
+  ```
+
+### Shared Caddy Network
+
+When Caddy is a container, set `PREVIEW_PROXY_NETWORK` in
+`~/.config/homemaint/domains.env` to the actual name of an existing user-defined
+Docker network that Caddy already joins:
+
+```dotenv
+PREVIEW_PROXY_NETWORK=proxy
+```
+
+Rerun `bash Docker/setup.sh` to install the updated reconciler. It joins each
+successfully reconciled preview to the shared network and repeats this when a
+preview container is replaced. In the corresponding Caddy site blocks, use
+`homemaint-preview-dev-1:8080`, `homemaint-preview-release-1:8080`, and
+`homemaint-preview-branch-1:8080` instead of the loopback upstreams. Keep your
+existing TLS and access restrictions. Other containers on the shared network
+can also reach the previews directly, so use a trusted network.
+
+Preview teardown does not remove the shared network. If you change or unset
+`PREVIEW_PROXY_NETWORK`, disconnect the old network from existing previews
+manually if you need to remove that access before the containers are replaced.
+
+### Optional Host Data Directories
+
+Each preview defaults to its own Docker-managed volume. To store its database
+in a host directory instead, add the corresponding setting to
+`~/.config/homemaint/domains.env`:
+
+```dotenv
+PREVIEW_DEV_DATA_DIR=/srv/homemaint-data-dev
+PREVIEW_RELEASE_DATA_DIR=/srv/homemaint-data-release
+PREVIEW_BRANCH_DATA_DIR=/srv/homemaint-data-branch
+```
+
+Setup creates missing directories with mode `0700` and owner `1654:1654`, the
+standard image's `app` user and group. Run `sudo -v` first if setup needs to
+create directories under `/srv`, then run setup as your normal server user.
+Alternatively, have an administrator create the directories ahead of time.
+Setup leaves existing permissions and ownership unchanged, so make sure the
+app can write to existing directories. Use distinct absolute paths, never the
+production data directory. Unset or empty settings keep the corresponding
+Docker volume. The app still opens `/data/home-maintenance.db` inside each container.
+
+When updating an existing install, run `bash Docker/setup.sh` to install the
+updated Compose file. Changing a mount does not copy an existing database:
+back up and restore it to the new directory before reconciling, or start with
+an empty preview database. Teardown does not delete host data directories.
+
+### Verify and Roll Back
+
+- Check `https://<preview-domain>/api/health` for each hostname. In a browser,
+  sign in as the matching test Admin, then confirm an unauthenticated request and
+  a non-approved test user cannot read maintenance records. A successful health
+  check only verifies readiness, not Entra configuration or authorization.
+- After a failed CI build or a push to an unrelated branch, confirm the applicable
+  preview alias digest did not change. After a trusted promotion, verify only
+  the target slot changes container ID on the next poll. Record IDs before and
+  after with `docker ps --filter label=com.docker.compose.project=homemaint-preview`.
+  For a disposable preview, temporarily set its image override to a nonexistent
+  tag and verify the journal reports a pull failure while the running container
+  and other slots stay up. Remove the override after the check.
+- For an image rollback, pin only the affected slot in `domains.env` with
+  `PREVIEW_DEV_IMAGE`, `PREVIEW_RELEASE_IMAGE`, or `PREVIEW_BRANCH_IMAGE` set
+  to the previous known-good `ghcr.io/seekdavidlee/eklee-home-maintenance@sha256:<digest>`.
+  Record a known-good digest and back up that slot's SQLite data before upgrades.
+  A binary rollback does not revert schema changes; restore a matching backup if
+  necessary. Start `homemaint-preview.service` to apply the pin and check health.
+  Remove the override and reconcile again to resume following the alias.
+
+### Tear Down Previews
+
+Run the [teardown script](../Docker/teardown.sh) from the checkout as the same
+server user who ran setup:
+
+```bash
+bash Docker/teardown.sh
+```
+
+It disables the timer, stops any running reconciliation, and removes only the
+preview containers and their Compose network. It keeps the SQLite volumes, local
+configuration, and installed systemd files. Caddy and production are untouched.
+Run `bash Docker/setup.sh` to enable the previews again.
 
 ## Runner-Local Browser Tests
 
@@ -563,9 +712,9 @@ when upgrading the previous `main` and `release/*` policy. It stops on unexpecte
 branch or tag rules rather than replacing them. Use `-WhatIf` to preview changes.
 
 The suite runs automatically on pushes to allowed branches and must pass before
-the workflow publishes the runtime image or deploys. Pull requests do not trigger
+the workflow publishes the runtime image. Pull requests do not trigger
 the suite. Pushes outside the allowed patterns cannot use the `runner-e2e`
-environment and cannot publish or deploy through this workflow.
+environment and cannot publish through this workflow.
 
 The E2E image is built as `runner-e2e` and is never published. The Playwright
 runner attaches the access token only to requests to the loopback API, while
@@ -686,12 +835,8 @@ postprovision hook checks exactly one active revision and the fixed scale limits
 
 Updates intentionally interrupt availability. Never run simultaneous setup or
 deployment jobs, manually reactivate an old revision, or use rolling image updates:
-replica limits apply per revision, not across revisions. Serialize any future
-deployment automation for this app. CI serializes deployments per target, deactivates old
-revisions, waits for every old replica list to become empty, then activates the
-new digest and verifies that it alone is active, healthy, and receives all traffic.
-This queue does not coordinate with manual setup runs. Do not share the SQLite
-file with other apps.
+replica limits apply per revision, not across revisions. Serialize manual updates
+for this app and do not share the SQLite file with other apps.
 If provisioning fails after shutdown, fix the failure and rerun setup; the app
 may remain offline until the new revision becomes healthy.
 
@@ -725,7 +870,7 @@ the release version, image digest reference, and minimum revision.
 An untagged environment requires one full setup even if the application version
 is unchanged. For the `0.4.0` backup rollout, use the checkout with the backup
 infrastructure and revision `1`. Maintainers should complete full maintainer setup
-before retrying blocked CI deployments. Don't add or raise the tag manually.
+before retrying a blocked Azure update. Don't add or raise the tag manually.
 If the image lacks revision metadata, select a published image that includes it;
 if Azure can't read the tag, check sign-in, subscription, and permissions.
 
@@ -899,7 +1044,13 @@ recovery drill; local tests do not prove Azure SMB behavior or writer shutdown.
 
 ## Verification
 
-With Bash and jq installed, run the offline CI deployment tests:
+Run the offline Docker preview checks used in CI:
+
+```bash
+bash .github/scripts/test-docker-previews.sh
+```
+
+With Bash and jq installed, you can still run the legacy Azure checks manually:
 
 ```bash
 bash .github/scripts/test-workflows.sh

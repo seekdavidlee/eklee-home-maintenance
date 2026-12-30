@@ -1,0 +1,6 @@
+[Unit]
+Description=Pull and reconcile Home Maintenance Docker previews
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash "%h/.config/homemaint/docker-preview/reconcile.sh"

@@ -1,0 +1,68 @@
+name: homemaint-preview
+
+x-preview: &preview
+  platform: linux/amd64
+  restart: unless-stopped
+  healthcheck:
+    test: [CMD-SHELL, 'curl -fsS -H "Host: $$AllowedHosts" http://127.0.0.1:8080/api/health >/dev/null']
+    interval: 10s
+    timeout: 5s
+    start_period: 20s
+    retries: 5
+
+x-environment: &environment
+  ConnectionStrings__HomeMaintenance: Data Source=/data/home-maintenance.db;Foreign Keys=True
+  EmailReminders__Enabled: 'false'
+  Entra__RequiredScope: access_as_user
+
+services:
+  dev:
+    <<: *preview
+    image: ${PREVIEW_DEV_IMAGE:-ghcr.io/seekdavidlee/eklee-home-maintenance:preview-dev}
+    ports: ['127.0.0.1:18081:8080']
+    volumes: ['${PREVIEW_DEV_DATA_DIR:-dev-data}:/data']
+    environment:
+      <<: *environment
+      AllowedHosts: ${PREVIEW_DEV_DOMAIN:?Set PREVIEW_DEV_DOMAIN in domains.env}
+      Entra__TenantId: ${PREVIEW_DEV_TENANT_ID:?Set PREVIEW_DEV_TENANT_ID in entra.env}
+      Entra__Audience: ${PREVIEW_DEV_API_CLIENT_ID:?Set PREVIEW_DEV_API_CLIENT_ID in entra.env}
+      Entra__AllowedUserObjectId: ${PREVIEW_DEV_ADMIN_OBJECT_ID:?Set PREVIEW_DEV_ADMIN_OBJECT_ID in entra.env}
+      VITE_AZURE_AD_CLIENT_ID: ${PREVIEW_DEV_SPA_CLIENT_ID:?Set PREVIEW_DEV_SPA_CLIENT_ID in entra.env}
+      VITE_AZURE_AD_AUTHORITY: https://login.microsoftonline.com/${PREVIEW_DEV_TENANT_ID}
+      VITE_AZURE_AD_REDIRECT_URI: https://${PREVIEW_DEV_DOMAIN}
+      VITE_API_SCOPE: api://${PREVIEW_DEV_API_CLIENT_ID}/access_as_user
+  release:
+    <<: *preview
+    image: ${PREVIEW_RELEASE_IMAGE:-ghcr.io/seekdavidlee/eklee-home-maintenance:preview-release}
+    ports: ['127.0.0.1:18082:8080']
+    volumes: ['${PREVIEW_RELEASE_DATA_DIR:-release-data}:/data']
+    environment:
+      <<: *environment
+      AllowedHosts: ${PREVIEW_RELEASE_DOMAIN:?Set PREVIEW_RELEASE_DOMAIN in domains.env}
+      Entra__TenantId: ${PREVIEW_RELEASE_TENANT_ID:?Set PREVIEW_RELEASE_TENANT_ID in entra.env}
+      Entra__Audience: ${PREVIEW_RELEASE_API_CLIENT_ID:?Set PREVIEW_RELEASE_API_CLIENT_ID in entra.env}
+      Entra__AllowedUserObjectId: ${PREVIEW_RELEASE_ADMIN_OBJECT_ID:?Set PREVIEW_RELEASE_ADMIN_OBJECT_ID in entra.env}
+      VITE_AZURE_AD_CLIENT_ID: ${PREVIEW_RELEASE_SPA_CLIENT_ID:?Set PREVIEW_RELEASE_SPA_CLIENT_ID in entra.env}
+      VITE_AZURE_AD_AUTHORITY: https://login.microsoftonline.com/${PREVIEW_RELEASE_TENANT_ID}
+      VITE_AZURE_AD_REDIRECT_URI: https://${PREVIEW_RELEASE_DOMAIN}
+      VITE_API_SCOPE: api://${PREVIEW_RELEASE_API_CLIENT_ID}/access_as_user
+  branch:
+    <<: *preview
+    image: ${PREVIEW_BRANCH_IMAGE:-ghcr.io/seekdavidlee/eklee-home-maintenance:preview-branch}
+    ports: ['127.0.0.1:18083:8080']
+    volumes: ['${PREVIEW_BRANCH_DATA_DIR:-branch-data}:/data']
+    environment:
+      <<: *environment
+      AllowedHosts: ${PREVIEW_BRANCH_DOMAIN:?Set PREVIEW_BRANCH_DOMAIN in domains.env}
+      Entra__TenantId: ${PREVIEW_BRANCH_TENANT_ID:?Set PREVIEW_BRANCH_TENANT_ID in entra.env}
+      Entra__Audience: ${PREVIEW_BRANCH_API_CLIENT_ID:?Set PREVIEW_BRANCH_API_CLIENT_ID in entra.env}
+      Entra__AllowedUserObjectId: ${PREVIEW_BRANCH_ADMIN_OBJECT_ID:?Set PREVIEW_BRANCH_ADMIN_OBJECT_ID in entra.env}
+      VITE_AZURE_AD_CLIENT_ID: ${PREVIEW_BRANCH_SPA_CLIENT_ID:?Set PREVIEW_BRANCH_SPA_CLIENT_ID in entra.env}
+      VITE_AZURE_AD_AUTHORITY: https://login.microsoftonline.com/${PREVIEW_BRANCH_TENANT_ID}
+      VITE_AZURE_AD_REDIRECT_URI: https://${PREVIEW_BRANCH_DOMAIN}
+      VITE_API_SCOPE: api://${PREVIEW_BRANCH_API_CLIENT_ID}/access_as_user
+
+volumes:
+  dev-data:
+  release-data:
+  branch-data:
