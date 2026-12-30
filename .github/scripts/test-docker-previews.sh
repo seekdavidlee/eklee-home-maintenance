@@ -7,6 +7,20 @@ trap 'rm -rf "$test_directory"' EXIT
 export COMMAND_LOG="$test_directory/commands"
 
 docker() {
+  case "$*" in
+    'network inspect --format {{.Name}} -- proxy')
+      printf '%s\n' "$*" >> "$COMMAND_LOG"
+      [[ "$SCENARIO" != missing-network ]] ;;
+    'container inspect --format {{json .NetworkSettings.Networks}} container-dev')
+      printf '%s\n' '{"proxy":{}}' ;;
+    'container inspect --format {{json .NetworkSettings.Networks}} container-release'|'container inspect --format {{json .NetworkSettings.Networks}} container-branch')
+      printf '%s\n' '{"homemaint-preview_default":{}}' ;;
+    'network connect --alias homemaint-preview-release -- proxy container-release'|'network connect --alias homemaint-preview-branch -- proxy container-branch')
+      printf '%s\n' "$*" >> "$COMMAND_LOG"
+      [[ "$SCENARIO" != network-connect-failure || "$*" == *container-branch ]] ;;
+    *) false ;;
+  esac && return 0
+  [[ "$1" != network ]] || return 1
   if [[ "$*" == 'ps --filter label=com.docker.compose.project=homemaint-preview' ]]; then
     printf '%s\n' "$*" >> "$COMMAND_LOG"
     [[ "$SCENARIO" == setup-success ]]
@@ -26,6 +40,11 @@ docker() {
   case "$*" in
     down) [[ "$SCENARIO" == teardown ]] ;;
     'config --quiet') [[ "$SCENARIO" != bad-config ]] ;;
+    'config --environment')
+      case "$SCENARIO" in
+        shared-network|missing-network|network-connect-failure) printf '%s\n' PREVIEW_PROXY_NETWORK=proxy ;;
+      esac ;;
+    'ps --quiet dev'|'ps --quiet release'|'ps --quiet branch') printf 'container-%s\n' "$3" ;;
     'config --no-path-resolution --format json')
       [[ "$SCENARIO" == setup-* ]] || return 1
       jq -n --arg missing "$MISSING_DATA_DIR" --arg existing "$EXISTING_DATA_DIR" '{services:{
@@ -65,6 +84,27 @@ for scenario in healthy bad-config bad-pull bad-health; do
     fi
   fi
   echo "PASS preview reconciliation: $scenario"
+done
+
+for scenario in shared-network missing-network network-connect-failure; do
+  : > "$COMMAND_LOG"
+  if SCENARIO="$scenario" bash Docker/reconcile.sh > "$test_directory/output" 2>&1; then
+    [[ "$scenario" == shared-network ]]
+  else
+    [[ "$scenario" != shared-network ]]
+  fi
+  if [[ "$scenario" == missing-network ]]; then
+    ! grep -q '^pull ' "$COMMAND_LOG" || exit 1
+    grep -q 'must name an existing user-defined Docker network' "$test_directory/output"
+  else
+    [[ $(grep -c '^network connect ' "$COMMAND_LOG") == 2 ]]
+    grep -qx 'network connect --alias homemaint-preview-release -- proxy container-release' "$COMMAND_LOG"
+    grep -qx 'network connect --alias homemaint-preview-branch -- proxy container-branch' "$COMMAND_LOG"
+    if [[ "$scenario" == network-connect-failure ]]; then
+      grep -q 'Preview release: could not join proxy network proxy' "$test_directory/output"
+    fi
+  fi
+  echo "PASS preview proxy network: $scenario"
 done
 
 systemctl() {

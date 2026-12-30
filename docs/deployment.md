@@ -588,7 +588,8 @@ restrict access to that account and its local files.
   assumes Caddy runs on the Docker host's network, where it can reach
   `127.0.0.1:18081` to `127.0.0.1:18083`. Caddy terminates HTTPS; the apps
   listen on container port `8080`, published only on loopback. Do not expose
-  the three upstream ports to the network.
+  the three upstream ports to the LAN. For containerized Caddy, see
+  [Shared Caddy Network](#shared-caddy-network).
 4. With the aliases seeded and the env files in place, run setup from the
   checkout on the server. It installs a server-owned copy in
   `~/.config/homemaint/docker-preview`, enables the user timer, and immediately
@@ -600,6 +601,28 @@ restrict access to that account and its local files.
   ```bash
   bash Docker/setup.sh
   ```
+
+### Shared Caddy Network
+
+When Caddy is a container, set `PREVIEW_PROXY_NETWORK` in
+`~/.config/homemaint/domains.env` to the actual name of an existing user-defined
+Docker network that Caddy already joins:
+
+```dotenv
+PREVIEW_PROXY_NETWORK=proxy
+```
+
+Rerun `bash Docker/setup.sh` to install the updated reconciler. It joins each
+successfully reconciled preview to the shared network and repeats this when a
+preview container is replaced. In the corresponding Caddy site blocks, use
+`homemaint-preview-dev-1:8080`, `homemaint-preview-release-1:8080`, and
+`homemaint-preview-branch-1:8080` instead of the loopback upstreams. Keep your
+existing TLS and access restrictions. Other containers on the shared network
+can also reach the previews directly, so use a trusted network.
+
+Preview teardown does not remove the shared network. If you change or unset
+`PREVIEW_PROXY_NETWORK`, disconnect the old network from existing previews
+manually if you need to remove that access before the containers are replaced.
 
 ### Optional Host Data Directories
 
