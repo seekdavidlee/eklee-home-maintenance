@@ -15,7 +15,6 @@ import type { IntegrationKey } from '../types';
 /** Manages integration credentials without retaining their full value in the list. */
 export function Integrations() {
   const { api, revision, changed } = useRuntime();
-  const visible = usePrivateDialogOpen();
   const [query, setQuery] = useState({ page: 1, pageSize: 20 });
   const [generating, setGenerating] = useState(false);
   const [revoking, setRevoking] = useState<IntegrationKey | null>(null);
@@ -49,7 +48,7 @@ export function Integrations() {
       </TableContainer>
       <Pagination data={keys.data} change={(page, pageSize) => setQuery({ page, pageSize })} />
     </>)}
-    {visible && generating && <GenerateKeyDialog close={() => setGenerating(false)} created={() => {
+    {generating && <GenerateKeyDialog close={() => setGenerating(false)} created={() => {
       setQuery(previous => ({ ...previous, page: 1 }));
       changed();
     }} />}
@@ -63,12 +62,15 @@ export function Integrations() {
 
 function GenerateKeyDialog({ close, created }: { close: () => void; created: () => void }) {
   const { api } = useRuntime();
+  const visible = usePrivateDialogOpen();
   const create = useMutation();
   const [name, setName] = useState('');
   const [readActivities, setReadActivities] = useState(false);
   const [readMaintenanceEntries, setReadMaintenanceEntries] = useState(false);
   const [secret, setSecret] = useState<string | null>(null);
   const [copyStatus, setCopyStatus] = useState<'copied' | 'failed' | null>(null);
+
+  if (!visible) return null;
 
   async function copy() {
     if (!secret) return;

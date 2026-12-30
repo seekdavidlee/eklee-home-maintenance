@@ -91,6 +91,24 @@ describe('authenticated live client', () => {
     ]);
     expect(adapter.mock.calls[5]?.[0].data).toBe(JSON.stringify({ connectionString: 'fixture' }));
   });
+  it('authenticates integration key operations through the API service', async () => {
+    const { client, adapter } = setup();
+    const api = createApi(client);
+    await api.listIntegrationKeys({ page: 1, pageSize: 20 });
+    await api.createIntegrationKey({ name: 'Reports', readActivities: true, readMaintenanceEntries: false });
+    await api.revokeIntegrationKey(1);
+    expect(adapter.mock.calls.map(([request]) => [request.method, axios.getUri(request), request.headers.get('Authorization')])).toEqual([
+      ['get', '/api/integration-keys?page=1&pageSize=20', 'Bearer test-access-token'],
+      ['post', '/api/integration-keys', 'Bearer test-access-token'],
+      ['post', '/api/integration-keys/1/revoke', 'Bearer test-access-token'],
+    ]);
+  });
+  it.each(['/integration-keys/1', '/integration-keys/1/other', '/integration-keys/../revoke'])('blocks unsupported integration key path %s', async url => {
+    const { client, token, adapter } = setup();
+    await expect(client.post(url)).rejects.toThrow();
+    expect(token).not.toHaveBeenCalled();
+    expect(adapter).not.toHaveBeenCalled();
+  });
   it('surfaces the sanitized SAS validation message only for backup requests', async () => {
     const { client } = setup(422, { error: { message: 'The SAS has expired.' } });
     await expect(createApi(client).saveBackupSas('fixture')).rejects.toThrow('The SAS has expired.');
