@@ -8,7 +8,6 @@ namespace Eklee.HomeMaintenance.Controllers;
 
 [ApiController]
 [Route("api/activities")]
-[Authorize(Policy = SingleUserRequirement.PolicyName)]
 [Produces("application/json")]
 [ProducesResponseType<ErrorEnvelope>(400)]
 [ProducesResponseType<ErrorEnvelope>(401)]
@@ -19,6 +18,7 @@ namespace Eklee.HomeMaintenance.Controllers;
 public sealed class ActivitiesController(IActivityService service) : ControllerBase
 {
     [HttpPost]
+    [Authorize(Policy = SingleUserRequirement.PolicyName)]
     [ProducesResponseType<Activity>(201)]
     [ProducesResponseType<ErrorEnvelope>(422)]
     public async Task<ActionResult<Activity>> Create(ActivityRequest request, CancellationToken cancellationToken)
@@ -28,6 +28,7 @@ public sealed class ActivitiesController(IActivityService service) : ControllerB
     }
 
     [HttpGet]
+    [Authorize(Policy = IntegrationReadRequirement.Activities)]
     public async Task<ActionResult<PagedResult<Activity>>> List(int page = 1, int pageSize = 20,
         bool includeArchived = false, CancellationToken cancellationToken = default)
     {
@@ -35,12 +36,14 @@ public sealed class ActivitiesController(IActivityService service) : ControllerB
     }
 
     [HttpGet("{id}")]
+    [Authorize(Policy = SingleUserRequirement.PolicyName)]
     public async Task<ActionResult<Activity>> Get(long id, CancellationToken cancellationToken)
     {
         return Ok(await service.GetAsync(id, cancellationToken));
     }
 
     [HttpPut("{id}")]
+    [Authorize(Policy = SingleUserRequirement.PolicyName)]
     [ProducesResponseType<ErrorEnvelope>(422)]
     public async Task<ActionResult<Activity>> Update(long id, ActivityRequest request, CancellationToken cancellationToken)
     {
@@ -48,6 +51,7 @@ public sealed class ActivitiesController(IActivityService service) : ControllerB
     }
 
     [HttpPost("{id}/archive")]
+    [Authorize(Policy = SingleUserRequirement.PolicyName)]
     public async Task<ActionResult<Activity>> Archive(long id, CancellationToken cancellationToken)
     {
         return Ok(await service.ArchiveAsync(id, cancellationToken));

@@ -4,6 +4,7 @@ import ScheduleOutlined from '@mui/icons-material/ScheduleOutlined';
 import PeopleAltOutlined from '@mui/icons-material/PeopleAltOutlined';
 import StorageOutlined from '@mui/icons-material/StorageOutlined';
 import BackupOutlined from '@mui/icons-material/BackupOutlined';
+import VpnKeyOutlined from '@mui/icons-material/VpnKeyOutlined';
 import { NavLink, Outlet } from 'react-router-dom';
 
 const reminderSections = [
@@ -15,6 +16,7 @@ export function Settings({ showReminders, showDatabase }: { showReminders: boole
   const sections = [
     { path: 'users', label: 'Users', icon: PeopleAltOutlined },
     { path: 'backups', label: 'Backups', icon: BackupOutlined },
+    { path: 'integrations', label: 'Integrations', icon: VpnKeyOutlined },
     ...(showReminders ? reminderSections : []),
     ...(showDatabase ? [{ path: 'database', label: 'Database', icon: StorageOutlined }] : []),
   ];

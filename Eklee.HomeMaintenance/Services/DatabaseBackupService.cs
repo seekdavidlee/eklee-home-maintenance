@@ -108,9 +108,10 @@ public sealed class DatabaseBackupService(SqliteDatabase database, IDatabaseBack
             {
                 await using var candidate = new SqliteConnection(new SqliteConnectionStringBuilder
                 {
-                    DataSource = candidatePath, Mode = SqliteOpenMode.ReadOnly, Pooling = false, ForeignKeys = true
+                    DataSource = candidatePath, Mode = SqliteOpenMode.ReadWrite, Pooling = false, ForeignKeys = true
                 }.ToString());
                 await ValidateAsync(candidate, connection, cancellationToken);
+                await IntegrationKeyService.RevokeRestoredKeysAsync(candidate, cancellationToken);
                 var rollbackPath = Path.Combine(directory.FullName, "before-restore.db");
                 CreateSnapshot(connection, rollbackPath);
                 await using (var rollback = new SqliteConnection(new SqliteConnectionStringBuilder

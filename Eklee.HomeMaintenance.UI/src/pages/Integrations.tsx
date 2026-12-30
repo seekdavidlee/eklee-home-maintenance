@@ -1,0 +1,131 @@
+import { useState } from 'react';
+import { Alert, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, FormControlLabel, FormGroup, FormLabel, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import Block from '@mui/icons-material/Block';
+import ContentCopyOutlined from '@mui/icons-material/ContentCopyOutlined';
+import VpnKeyOutlined from '@mui/icons-material/VpnKeyOutlined';
+import { Confirmation } from '../components/Confirmation';
+import { Pagination } from '../components/Pagination';
+import { Empty, Failure, Loading } from '../components/States';
+import { usePrivateDialogOpen } from '../auth/accessContext';
+import { useRuntime } from '../services/Runtime';
+import { useMutation } from '../services/useMutation';
+import { useResource } from '../services/useResource';
+import type { IntegrationKey } from '../types';
+
+/** Manages integration credentials without retaining their full value in the list. */
+export function Integrations() {
+  const { api, revision, changed } = useRuntime();
+  const visible = usePrivateDialogOpen();
+  const [query, setQuery] = useState({ page: 1, pageSize: 20 });
+  const [generating, setGenerating] = useState(false);
+  const [revoking, setRevoking] = useState<IntegrationKey | null>(null);
+  const keys = useResource(`integration-keys:${query.page}:${query.pageSize}:${revision}`,
+    signal => api.listIntegrationKeys(query, signal));
+
+  return <Stack spacing={2}>
+    <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+      <Typography variant="h2">Integrations</Typography>
+      <Button variant="contained" startIcon={<VpnKeyOutlined />} onClick={() => setGenerating(true)}>Generate key</Button>
+    </Stack>
+    {keys.loading && <Loading label="Loading integration keys" />}
+    {keys.error && <Failure error={keys.error} retry={keys.retry} />}
+    {keys.data && (keys.data.totalCount === 0 ? <Empty title="No integration keys" /> : <>
+      <TableContainer sx={{ border: 1, borderColor: 'divider', borderRadius: 1 }}>
+        <Table aria-label="Integration keys" size="small" sx={{ minWidth: 650 }}>
+          <TableHead><TableRow>
+            <TableCell>Integration</TableCell><TableCell>Key prefix</TableCell><TableCell>Read access</TableCell>
+            <TableCell>Created</TableCell><TableCell>Status</TableCell><TableCell>Actions</TableCell>
+          </TableRow></TableHead>
+          <TableBody>{keys.data.items.map(key => <TableRow key={key.id}>
+            <TableCell component="th" scope="row" sx={{ maxWidth: 240, overflowWrap: 'anywhere' }}>{key.name}</TableCell>
+            <TableCell><code>{key.prefix}</code></TableCell>
+            <TableCell>{[key.readActivities && 'Activities', key.readMaintenanceEntries && 'Maintenance Entries'].filter(Boolean).join(', ')}</TableCell>
+            <TableCell><time dateTime={key.createdAt}>{new Date(key.createdAt).toLocaleString()}</time></TableCell>
+            <TableCell><Chip size="small" label={key.revoked ? 'Revoked' : 'Active'} color={key.revoked ? 'default' : 'success'} /></TableCell>
+            <TableCell>{!key.revoked && <Button size="small" color="error" startIcon={<Block />}
+              aria-label={`Revoke ${key.name} key (${key.prefix})`} onClick={() => setRevoking(key)}>Revoke</Button>}</TableCell>
+          </TableRow>)}</TableBody>
+        </Table>
+      </TableContainer>
+      <Pagination data={keys.data} change={(page, pageSize) => setQuery({ page, pageSize })} />
+    </>)}
+    {visible && generating && <GenerateKeyDialog close={() => setGenerating(false)} created={() => {
+      setQuery(previous => ({ ...previous, page: 1 }));
+      changed();
+    }} />}
+    {revoking && <Confirmation title="Revoke integration key?" label="Revoke key" icon={<Block />}
+      write={() => api.revokeIntegrationKey(revoking.id)} close={() => setRevoking(null)}
+      done={() => { setRevoking(null); changed(); }}>
+      Revoke the {revoking.name} key ({revoking.prefix})? Requests using it will no longer be authorized.
+    </Confirmation>}
+  </Stack>;
+}
+
+function GenerateKeyDialog({ close, created }: { close: () => void; created: () => void }) {
+  const { api } = useRuntime();
+  const create = useMutation();
+  const [name, setName] = useState('');
+  const [readActivities, setReadActivities] = useState(false);
+  const [readMaintenanceEntries, setReadMaintenanceEntries] = useState(false);
+  const [secret, setSecret] = useState<string | null>(null);
+  const [copyStatus, setCopyStatus] = useState<'copied' | 'failed' | null>(null);
+
+  async function copy() {
+    if (!secret) return;
+    try {
+      await navigator.clipboard.writeText(secret);
+      setCopyStatus('copied');
+    } catch {
+      setCopyStatus('failed');
+    }
+  }
+
+  return <Dialog open fullWidth maxWidth="sm" aria-labelledby="integration-key-title"
+    onClose={create.pending || secret !== null ? undefined : close}>
+    <DialogTitle id="integration-key-title">{secret === null ? 'Generate integration key' : 'Integration key generated'}</DialogTitle>
+    {secret === null ? <form onSubmit={event => {
+      event.preventDefault();
+      if (!name.trim() || !(readActivities || readMaintenanceEntries)) return;
+      void create.run(() => api.createIntegrationKey({ name: name.trim(), readActivities, readMaintenanceEntries }), result => {
+        setSecret(result.key);
+        created();
+      });
+    }}>
+      <DialogContent>
+        <Stack spacing={2}>
+          <TextField autoFocus label="Integration name" required fullWidth value={name} disabled={create.pending}
+            onChange={event => setName(event.target.value)} slotProps={{ htmlInput: { maxLength: 200 } }} />
+          <FormControl component="fieldset" disabled={create.pending}>
+            <FormLabel component="legend">Read permissions</FormLabel>
+            <FormGroup>
+              <FormControlLabel label="Activities" control={<Checkbox checked={readActivities} onChange={event => setReadActivities(event.target.checked)} />} />
+              <FormControlLabel label="Maintenance Entries" control={<Checkbox checked={readMaintenanceEntries} onChange={event => setReadMaintenanceEntries(event.target.checked)} />} />
+            </FormGroup>
+          </FormControl>
+          {create.error && <Failure error={create.error} />}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={close} disabled={create.pending}>Cancel</Button>
+        <Button type="submit" variant="contained" disabled={create.pending || !name.trim() || !(readActivities || readMaintenanceEntries)}>
+          {create.pending ? 'Generating...' : 'Generate key'}
+        </Button>
+      </DialogActions>
+    </form> : <>
+      <DialogContent>
+        <Stack spacing={2}>
+          <Alert severity="warning">Copy and store this key securely. It cannot be retrieved after you close this dialog.</Alert>
+          <TextField autoFocus label="Integration key" value={secret} fullWidth multiline
+            slotProps={{ input: { readOnly: true }, htmlInput: { spellCheck: false, autoComplete: 'off' } }}
+            sx={{ '& textarea': { fontFamily: 'monospace', overflowWrap: 'anywhere' } }} />
+          {copyStatus === 'copied' && <Alert severity="success">Key copied.</Alert>}
+          {copyStatus === 'failed' && <Alert severity="error">Clipboard unavailable. Select and copy the key manually.</Alert>}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button startIcon={<ContentCopyOutlined />} onClick={() => { void copy(); }}>Copy key</Button>
+        <Button variant="contained" onClick={close}>Done</Button>
+      </DialogActions>
+    </>}
+  </Dialog>;
+}

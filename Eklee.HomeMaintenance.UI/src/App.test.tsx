@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from './App';
 import { activity, TestProviders, testApi } from './test/helpers';
 import { ApiError } from './services/errors';
@@ -8,6 +8,73 @@ import { localToday } from './services/validation';
 import { AccessGate } from './auth/AccessGate';
 
 describe('application routes', () => {
+  it('creates an integration key with independently selected permissions and shows it only once', async () => {
+    const api = testApi();
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText');
+    const key = 'abc' + '1'.repeat(61);
+    const metadata = { id: 1, name: 'homeapp', prefix: 'abc', createdAt: '2026-12-30T12:00:00Z',
+      readActivities: false, readMaintenanceEntries: true, revoked: false };
+    api.createIntegrationKey.mockResolvedValue({ key, metadata });
+    api.listIntegrationKeys.mockResolvedValueOnce({ items: [], page: 1, pageSize: 20, totalCount: 0 })
+      .mockResolvedValue({ items: [metadata], page: 1, pageSize: 20, totalCount: 1 });
+    render(<TestProviders api={api} path="/settings/integrations"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
+    expect(await screen.findByRole('link', { name: 'Integrations' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Generate key' }));
+    const form = within(await screen.findByRole('dialog', { name: 'Generate integration key' }));
+    await user.type(form.getByRole('textbox', { name: 'Integration name' }), 'homeapp');
+    const submit = form.getByRole('button', { name: 'Generate key' });
+    const activities = form.getByRole('checkbox', { name: 'Activities' });
+    const entries = form.getByRole('checkbox', { name: 'Maintenance Entries' });
+    expect(activities).not.toBeChecked();
+    expect(entries).not.toBeChecked();
+    expect(submit).toBeDisabled();
+    await user.click(activities);
+    await user.click(entries);
+    expect(activities).toBeChecked();
+    expect(entries).toBeChecked();
+    await user.click(activities);
+    expect(entries).toBeChecked();
+    await user.click(submit);
+    expect(api.createIntegrationKey).toHaveBeenCalledWith({ name: 'homeapp', readActivities: false, readMaintenanceEntries: true });
+    const confirmation = within(await screen.findByRole('dialog', { name: 'Integration key generated' }));
+    expect(confirmation.getByText(/cannot be retrieved/)).toBeVisible();
+    expect(confirmation.getByRole('textbox', { name: 'Integration key' })).toHaveValue(key);
+    await user.click(confirmation.getByRole('button', { name: 'Copy key' }));
+    expect(writeText).toHaveBeenCalledWith(key);
+    await user.click(confirmation.getByRole('button', { name: 'Done' }));
+    expect(await screen.findByRole('cell', { name: 'abc' })).toBeVisible();
+    expect(screen.queryByDisplayValue(key)).not.toBeInTheDocument();
+    writeText.mockRestore();
+  });
+
+  it('confirms revocation and keeps the metadata visible', async () => {
+    const api = testApi();
+    const user = userEvent.setup();
+    const metadata = { id: 1, name: 'homeapp', prefix: 'abc', createdAt: '2026-12-30T12:00:00Z',
+      readActivities: true, readMaintenanceEntries: true, revoked: false };
+    const result = { items: [metadata], page: 1, pageSize: 20, totalCount: 1 };
+    api.listIntegrationKeys.mockResolvedValueOnce(result).mockResolvedValue({ ...result, items: [{ ...metadata, revoked: true }] });
+    render(<TestProviders api={api} path="/settings/integrations"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
+    await user.click(await screen.findByRole('button', { name: 'Revoke homeapp key (abc)' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Revoke integration key?' }));
+    expect(api.revokeIntegrationKey).not.toHaveBeenCalled();
+    await user.click(dialog.getByRole('button', { name: 'Revoke key' }));
+    expect(api.revokeIntegrationKey).toHaveBeenCalledWith(1);
+    expect(await screen.findByText('Revoked')).toBeVisible();
+    expect(screen.getByRole('cell', { name: 'abc' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: /revoke/i })).not.toBeInTheDocument();
+  });
+
+  it('does not expose the integrations page or fetch keys for a member', async () => {
+    const api = testApi();
+    api.getAccess.mockResolvedValue({ role: 'Member', status: 'Approved' });
+    render(<TestProviders api={api} path="/settings/integrations"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
+    expect(await screen.findByText('Page not found')).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'Integrations' })).not.toBeInTheDocument();
+    expect(api.listIntegrationKeys).not.toHaveBeenCalled();
+  });
+
   it('requires confirmation before deleting a backup and refreshes the list', async () => {
     const api = testApi();
     const user = userEvent.setup();

@@ -94,6 +94,7 @@ export function Backups() {
     {selected?.action === 'restore' && <Confirmation title="Restore this backup?" label="Restore backup" icon={<RestoreOutlined />}
       write={() => api.restoreBackup(selected.backup.id)} done={() => { setSelected(null); setMessage('Backup restored.'); changed(true); }} close={() => setSelected(null)}>
       Current data will be replaced. A backup of the current database will be saved before restoring.
+      Integration keys must be generated again after the restore.
     </Confirmation>}
     {selected?.action === 'delete' && <Confirmation title="Delete this backup?" label="Delete backup" icon={<DeleteOutline />}
       write={() => api.deleteBackup(selected.backup.id)} done={() => { setSelected(null); setMessage('Backup deleted.'); changed(); }} close={() => setSelected(null)}>
