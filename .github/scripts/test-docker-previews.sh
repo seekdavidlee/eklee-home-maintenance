@@ -142,6 +142,20 @@ setup_commands=$'config --no-path-resolution --format json\n'"-n install -d -m 0
 start_commands=$'\n--user daemon-reload\n--user enable --now homemaint-preview.timer\n--user start homemaint-preview.service'
 [[ $(<"$COMMAND_LOG") == "$setup_commands$start_commands"$'\nps --filter label=com.docker.compose.project=homemaint-preview' ]]
 
+key_dir="$HOME/.config/homemaint/docker-preview"
+for slot in dev release branch; do
+  key_file="$key_dir/smtp-$slot.env"
+  [[ $(stat -c '%a' "$key_file") == 600 ]]
+  grep -Eq '^EmailReminders__EncryptionKey=[A-Za-z0-9+/]{43}=$' "$key_file"
+  cp -- "$key_file" "$test_directory/smtp-$slot.env"
+done
+[[ $(sort -u "$key_dir"/smtp-*.env | wc -l) == 3 ]]
+SCENARIO=setup-success bash Docker/setup.sh > "$test_directory/output"
+for slot in dev release branch; do
+  cmp -s "$key_dir/smtp-$slot.env" "$test_directory/smtp-$slot.env"
+done
+echo 'PASS preview setup: creates and preserves distinct private SMTP encryption keys'
+
 : > "$COMMAND_LOG"
 if SCENARIO=setup-health-failure bash Docker/setup.sh > "$test_directory/output" 2>&1; then
   echo 'Setup unexpectedly succeeded after initial reconciliation failed.' >&2

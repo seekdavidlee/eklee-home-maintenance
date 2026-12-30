@@ -12,12 +12,13 @@ x-preview: &preview
 
 x-environment: &environment
   ConnectionStrings__HomeMaintenance: Data Source=/data/home-maintenance.db;Foreign Keys=True
-  EmailReminders__Enabled: 'false'
+  EmailReminders__Enabled: 'true'
   Entra__RequiredScope: access_as_user
 
 services:
   dev:
     <<: *preview
+    env_file: ${HOME}/.config/homemaint/docker-preview/smtp-dev.env
     image: ${PREVIEW_DEV_IMAGE:-ghcr.io/seekdavidlee/eklee-home-maintenance:preview-dev}
     ports: ['127.0.0.1:18081:8080']
     volumes: ['${PREVIEW_DEV_DATA_DIR:-dev-data}:/data']
@@ -33,6 +34,7 @@ services:
       VITE_API_SCOPE: api://${PREVIEW_DEV_API_CLIENT_ID}/access_as_user
   release:
     <<: *preview
+    env_file: ${HOME}/.config/homemaint/docker-preview/smtp-release.env
     image: ${PREVIEW_RELEASE_IMAGE:-ghcr.io/seekdavidlee/eklee-home-maintenance:preview-release}
     ports: ['127.0.0.1:18082:8080']
     volumes: ['${PREVIEW_RELEASE_DATA_DIR:-release-data}:/data']
@@ -48,6 +50,7 @@ services:
       VITE_API_SCOPE: api://${PREVIEW_RELEASE_API_CLIENT_ID}/access_as_user
   branch:
     <<: *preview
+    env_file: ${HOME}/.config/homemaint/docker-preview/smtp-branch.env
     image: ${PREVIEW_BRANCH_IMAGE:-ghcr.io/seekdavidlee/eklee-home-maintenance:preview-branch}
     ports: ['127.0.0.1:18083:8080']
     volumes: ['${PREVIEW_BRANCH_DATA_DIR:-branch-data}:/data']

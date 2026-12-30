@@ -564,7 +564,7 @@ maintainers. Preview promotion does not modify version tags such as `:0.5.0`.
 ### Configure the Server
 
 Use the Linux account that will own the timer. It needs Docker daemon access,
-Compose v2 with `up --wait`, `jq`, and a systemd user manager. If it must keep running
+Compose v2 with `up --wait`, `jq`, `openssl`, and a systemd user manager. If it must keep running
 after logout, have the server administrator enable lingering with
 `loginctl enable-linger <server-user>`. Docker daemon access is privileged;
 restrict access to that account and its local files.
@@ -581,7 +581,7 @@ restrict access to that account and its local files.
   SPA redirect. Follow [Entra authorization](api.md#entra-authorization).
   No client secret is needed. Use test users and empty preview databases, not
   production identities, secrets, or database copies. The three Compose volumes
-  are independent; live email and scheduled reminders are disabled.
+  are independent. Use test SMTP credentials and recipients for reminder testing.
 3. Point DNS for all three hostnames to Caddy. Use the
   [Caddy template](../Docker/Caddyfile.example) with the same hostnames from
   `domains.env`; validate and reload your Caddy configuration. This template
@@ -601,6 +601,19 @@ restrict access to that account and its local files.
   ```bash
   bash Docker/setup.sh
   ```
+
+Setup enables the reminder feature in each preview and generates a separate
+SMTP encryption key for each slot on first run. Rerunning setup preserves the
+keys in `~/.config/homemaint/docker-preview`. Keep each key file private and
+retain it with the corresponding database to recover saved SMTP credentials.
+On an existing preview server, update the checkout and rerun `bash Docker/setup.sh`
+as the timer owner to apply the change. The timer alone does not update the
+installed Compose file.
+
+Sign in as the matching Admin, open **Settings > SMTP settings**, and configure
+a test SMTP account. Add a reminder on an active activity. For automatic
+delivery, turn on **Settings > Jobs > In-container scheduler**; it defaults to
+off. For a one-off run, use **Trigger now** instead.
 
 ### Shared Caddy Network
 

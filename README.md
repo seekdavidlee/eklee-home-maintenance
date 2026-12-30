@@ -28,7 +28,7 @@ See the [frontend guide](docs/frontend.md#workflows) for the UI workflows and th
 [API reference](docs/api.md#routes) for endpoints and validation rules.
 
 Consumer deployments can opt in to [email reminders and scheduled jobs](docs/deployment.md#email-reminders).
-Legacy Azure maintainer setup enables them by default; Docker previews disable them.
+Legacy Azure maintainer setup and Docker preview setup enable the reminder feature by default.
 Reminders use each activity's next due date. The Admin configures SMTP per app after deployment.
 An always-running web Docker container can also use the opt-in
 [in-container scheduler](docs/deployment.md#in-container-scheduler).

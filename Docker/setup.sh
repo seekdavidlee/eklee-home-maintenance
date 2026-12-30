@@ -4,6 +4,21 @@ set -euo pipefail
 config_dir="$HOME/.config/homemaint"
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+install_dir="$config_dir/docker-preview"
+
+install -d -m 0700 "$install_dir"
+for slot in dev release branch; do
+  key_file="$install_dir/smtp-$slot.env"
+  if [[ ! -e "$key_file" ]]; then
+    (
+      temp_file=$(mktemp "$install_dir/.smtp-$slot.XXXXXX")
+      trap 'rm -f -- "$temp_file"' EXIT
+      key=$(openssl rand -base64 32)
+      printf 'EmailReminders__EncryptionKey=%s\n' "$key" > "$temp_file"
+      ln -T -- "$temp_file" "$key_file"
+    )
+  fi
+done
 
 data_dirs=$(docker compose --project-name homemaint-preview --file "$script_dir/compose.yaml" \
   --env-file "$config_dir/entra.env" --env-file "$config_dir/domains.env" \
@@ -25,9 +40,9 @@ while IFS= read -r data_dir; do
   fi
 done <<< "$data_dirs"
 
-install -d -m 0700 "$config_dir/docker-preview" "$unit_dir"
-install -m 0600 "$script_dir/compose.yaml" "$config_dir/docker-preview/"
-install -m 0700 "$script_dir/reconcile.sh" "$config_dir/docker-preview/"
+install -d -m 0700 "$unit_dir"
+install -m 0600 "$script_dir/compose.yaml" "$install_dir/"
+install -m 0700 "$script_dir/reconcile.sh" "$install_dir/"
 install -m 0644 "$script_dir/homemaint-preview.service" "$script_dir/homemaint-preview.timer" "$unit_dir/"
 systemctl --user daemon-reload
 systemctl --user enable --now homemaint-preview.timer
