@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Button, FormControlLabel, IconButton, Stack, Switch, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography } from '@mui/material';
+import { Alert, Button, FormControlLabel, IconButton, MenuItem, Stack, Switch, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography } from '@mui/material';
 import AddOutlined from '@mui/icons-material/AddOutlined';
 import DeleteOutline from '@mui/icons-material/DeleteOutlined';
 import PlayArrowOutlined from '@mui/icons-material/PlayArrowOutlined';
@@ -8,7 +8,7 @@ import { Pagination } from '../components/Pagination';
 import { Empty, Failure, Loading } from '../components/States';
 import { useRuntime } from '../services/Runtime';
 import { useResource } from '../services/useResource';
-import type { SmtpSettings } from '../types';
+import type { ReminderSchedulerRequest, SchedulerCadence, SmtpSettings } from '../types';
 
 export function Jobs() {
   const { api } = useRuntime();
@@ -62,12 +62,20 @@ function SchedulerControl() {
   const scheduler = useResource('scheduler', api.getScheduler, true);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [draft, setDraft] = useState<{ interval: string; unit: SchedulerCadence['unit'] }>();
+  const saved = scheduler.data;
+  const interval = draft?.interval ?? (saved ? String(saved.interval) : '');
+  const unit = draft?.unit ?? saved?.unit ?? 'minutes';
+  const max = unit === 'hours' ? 12 : 720;
+  const invalid = interval.trim() === '' || !Number.isInteger(Number(interval)) || Number(interval) < 1 || Number(interval) > max;
+  const busy = saving || scheduler.loading || !!scheduler.error;
 
-  async function save(enabled: boolean) {
+  async function save(request: ReminderSchedulerRequest) {
     setSaving(true);
     setFailed(false);
     try {
-      await api.saveScheduler(enabled);
+      await api.saveScheduler(request);
+      if (request.interval !== undefined) setDraft(undefined);
     } catch {
       setFailed(true);
     } finally {
@@ -80,9 +88,27 @@ function SchedulerControl() {
     {failed && <Alert severity="error">The scheduler change could not be confirmed.</Alert>}
     {scheduler.error && <Failure error={scheduler.error} retry={scheduler.retry} />}
     {scheduler.loading && !scheduler.data && <Loading label="Loading scheduler status" />}
-    {scheduler.data && <FormControlLabel label="In-container scheduler" control={<Switch
-      checked={scheduler.data.enabled} disabled={saving || scheduler.loading || !!scheduler.error}
-      onChange={event => { void save(event.target.checked); }} slotProps={{ input: { role: 'switch' } }} />} />}
+    {saved && <>
+      <FormControlLabel label="In-container scheduler" control={<Switch
+        checked={saved.enabled} disabled={busy}
+        onChange={event => { void save({ enabled: event.target.checked }); }} slotProps={{ input: { role: 'switch' } }} />} />
+      <Stack component="form" direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'flex-start' } }}
+        onSubmit={event => {
+          event.preventDefault();
+          if (!busy && !invalid && draft) void save({ enabled: saved.enabled, interval: Number(interval), unit });
+        }}>
+        <TextField required type="number" size="small" label="Check interval" value={interval} disabled={busy}
+          slotProps={{ htmlInput: { min: 1, max, step: 1 } }} error={invalid}
+          helperText={invalid ? `Enter a whole number from 1 to ${max}.` : undefined}
+          onChange={event => { setFailed(false); setDraft({ interval: event.target.value, unit }); }} />
+        <TextField select size="small" label="Interval unit" value={unit} disabled={busy} sx={{ minWidth: 120 }}
+          onChange={event => { setFailed(false); setDraft({ interval, unit: event.target.value === 'hours' ? 'hours' : 'minutes' }); }}>
+          <MenuItem value="minutes">Minutes</MenuItem>
+          <MenuItem value="hours">Hours</MenuItem>
+        </TextField>
+        <Button type="submit" variant="outlined" startIcon={<SaveOutlined />} disabled={busy || invalid || !draft}>Save interval</Button>
+      </Stack>
+    </>}
   </Stack>;
 }
 

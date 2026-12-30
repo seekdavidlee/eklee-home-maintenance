@@ -200,8 +200,8 @@ supplies the key from [Key Vault](deployment.md#email-reminders).
 | PUT | `/api/activities/{activityId}/reminders/{id}` | Approved users; replace reminder settings |
 | DELETE | `/api/activities/{activityId}/reminders/{id}` | Approved users; remove the reminder, returns 204 |
 | GET | `/api/jobs/executions` | Admin; paginated execution history, newest first |
-| GET | `/api/jobs/scheduler` | Admin; `{ enabled }` for in-container scheduling, off by default |
-| PUT | `/api/jobs/scheduler` | Admin; replace the SQLite setting with `{ enabled: true }` or `{ enabled: false }`; returns the saved status |
+| GET | `/api/jobs/scheduler` | Admin; `{ enabled, interval, unit }` for in-container scheduling; defaults to off and five minutes |
+| PUT | `/api/jobs/scheduler` | Admin; save `{ enabled, interval, unit }` or send only `{ enabled }` to keep the current interval; returns the saved status |
 | POST | `/api/jobs/trigger` | Admin; run enabled handlers immediately and return execution summaries |
 | POST | `/api/jobs/scheduled` | Scheduler identity only; invoke enabled handlers when in-container scheduling is off |
 
@@ -215,6 +215,12 @@ SMTP `port` is an integer from `1` to `65535`; invalid ports return 422.
 Omitting it on save defaults to `587`. SMTP `server` is required and must be a
 hostname or IP address, not a URL or host and port. Delivery requires STARTTLS.
 Status remains unconfigured until the Admin saves SMTP settings.
+The scheduler `interval` and `unit` must be supplied together when changing the
+cadence. Acceptable intervals are whole numbers from `1` to `720` for `minutes`
+and `1` to `12` for `hours`. Invalid ranges or units return 422; values that
+cannot be read as an integer, such as `1.5`, return 400. Neither changes the
+saved scheduler settings. The interval applies only to the in-container worker.
+
 `daysBefore` is a nonnegative integer of calendar
 days: `0` is the due date and `1` the previous day. `localHour` is an integer from
 `0` to `23`. The supported IANA zones are `America/New_York`, `America/Chicago`,
@@ -323,6 +329,10 @@ reapplying it defaults the scheduler to off.
 Migration `20261230142321` adds an empty integration-key table without changing
 maintenance records. Rolling it back removes the key records and invalidates
 their credentials.
+
+Migration `20261230153124` adds the in-container check interval. Existing
+schedulers keep their enabled setting and start with a five-minute interval.
+Rolling back discards the saved interval but preserves the enabled setting.
 
 Local incremental build or publish output can retain the retired migration
 directories. Remove those directories from generated `bin` and publish output,

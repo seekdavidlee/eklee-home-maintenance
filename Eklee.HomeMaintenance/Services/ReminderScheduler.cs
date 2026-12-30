@@ -2,21 +2,30 @@ using Eklee.HomeMaintenance.Models;
 
 namespace Eklee.HomeMaintenance.Services;
 
-internal sealed class ReminderScheduler(IServiceScopeFactory scopes, TimeProvider clock, ILogger<ReminderScheduler> logger)
+internal sealed class ReminderScheduler(IServiceScopeFactory scopes, ReminderSettingsService settings, TimeProvider clock, ILogger<ReminderScheduler> logger)
     : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(5), clock);
-        using var stopTimer = stoppingToken.Register(timer.Dispose);
-        while (await timer.WaitForNextTickAsync())
+        while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                await using var scope = scopes.CreateAsyncScope();
-                var settings = scope.ServiceProvider.GetRequiredService<ReminderSettingsService>();
-                if (settings.Enabled && (await settings.GetSchedulerAsync(stoppingToken)).Enabled)
+                var changed = settings.CadenceChanged;
+                var interval = await ReadIntervalAsync(stoppingToken);
+                using var waitCancellation = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+                var tick = Task.Delay(interval, clock, waitCancellation.Token);
+                await Task.WhenAny(tick, changed);
+                if (changed.IsCompleted)
                 {
+                    await waitCancellation.CancelAsync();
+                    continue;
+                }
+                await tick;
+
+                if (settings.Enabled && (await settings.GetSchedulerAsync(stoppingToken)).Enabled && !changed.IsCompleted)
+                {
+                    await using var scope = scopes.CreateAsyncScope();
                     await scope.ServiceProvider.GetRequiredService<JobsService>().RunInContainerAsync();
                 }
             }
@@ -33,5 +42,22 @@ internal sealed class ReminderScheduler(IServiceScopeFactory scopes, TimeProvide
                 logger.LogError("Automatic reminder run could not start or complete ({FailureType}).", exception.GetType().Name);
             }
         }
+    }
+
+    private async Task<TimeSpan> ReadIntervalAsync(CancellationToken cancellationToken)
+    {
+        var status = ReminderSchedulerStatus.Default;
+        try
+        {
+            if (settings.Enabled)
+            {
+                status = await settings.GetSchedulerAsync(cancellationToken);
+            }
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogError("Automatic reminder cadence could not be read ({FailureType}).", exception.GetType().Name);
+        }
+        return status.Unit == "hours" ? TimeSpan.FromHours(status.Interval) : TimeSpan.FromMinutes(status.Interval);
     }
 }

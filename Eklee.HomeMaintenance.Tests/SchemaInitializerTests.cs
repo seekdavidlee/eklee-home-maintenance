@@ -11,6 +11,7 @@ public sealed class SchemaInitializerTests : IDisposable
     private const string RecurrenceVersion = "20261212215015";
     private const string SchedulerVersion = "20261229204545";
     private const string IntegrationKeysVersion = "20261230142321";
+    private const string SchedulerCadenceVersion = "20261230153124";
     private const string TestVersion = "20991231000000";
     private readonly SqliteFixture fixture = new();
 
@@ -39,7 +40,7 @@ public sealed class SchemaInitializerTests : IDisposable
         var activity = await fixture.Activities.CreateAsync(new("Existing", null));
         await using var connection = await fixture.OpenAsync();
         using (var reminderRollback = SqliteDatabase.Command(connection, null,
-            await ReadRollbackAsync(IntegrationKeysVersion) + await ReadRollbackAsync(SchedulerVersion)
+            await ReadRollbackAsync(SchedulerCadenceVersion) + await ReadRollbackAsync(IntegrationKeysVersion) + await ReadRollbackAsync(SchedulerVersion)
             + await ReadRollbackAsync(RecurrenceVersion) + await ReadRollbackAsync(ReminderVersion)))
         {
             await reminderRollback.ExecuteNonQueryAsync();
@@ -81,6 +82,8 @@ public sealed class SchemaInitializerTests : IDisposable
             Assert.Equal(SchedulerVersion, history.GetString(0));
             Assert.True(await history.ReadAsync());
             Assert.Equal(IntegrationKeysVersion, history.GetString(0));
+            Assert.True(await history.ReadAsync());
+            Assert.Equal(SchedulerCadenceVersion, history.GetString(0));
             Assert.False(await history.ReadAsync());
         }
         using var keys = SqliteDatabase.Command(connection, null, "SELECT COUNT(*) FROM IntegrationKeys;");
@@ -142,7 +145,7 @@ public sealed class SchemaInitializerTests : IDisposable
         await SchemaInitializer.InitializeAsync(connection, root);
         await SchemaInitializer.InitializeAsync(connection, root);
         using var count = SqliteDatabase.Command(connection, null, "SELECT COUNT(*) FROM SchemaMigrations;");
-        Assert.Equal(7, Convert.ToInt32(await count.ExecuteScalarAsync()));
+        Assert.Equal(8, Convert.ToInt32(await count.ExecuteScalarAsync()));
     }
 
     [Fact]
@@ -155,6 +158,7 @@ public sealed class SchemaInitializerTests : IDisposable
         Assert.Null(await SchemaInitializer.ChangeAsync(connection, root, ReminderVersion, true, default));
         Assert.Null(await SchemaInitializer.ChangeAsync(connection, root, RecurrenceVersion, true, default));
         Assert.Null(await SchemaInitializer.ChangeAsync(connection, root, SchedulerVersion, true, default));
+        Assert.NotNull(await SchemaInitializer.ChangeAsync(connection, root, SchedulerCadenceVersion, true, default));
         Assert.NotNull(await SchemaInitializer.ChangeAsync(connection, root, IntegrationKeysVersion, true, default));
         Assert.NotNull(await SchemaInitializer.ChangeAsync(connection, root, SchedulerVersion, true, default));
         Assert.NotNull(await SchemaInitializer.ChangeAsync(connection, root, RecurrenceVersion, true, default));
@@ -166,7 +170,8 @@ public sealed class SchemaInitializerTests : IDisposable
         await SchemaInitializer.InitializeAsync(connection, root, devMode: true);
         var restarted = await SchemaInitializer.GetStatusAsync(connection, root, default);
         Assert.Null(restarted.PushVersion);
-        Assert.Equal(IntegrationKeysVersion, restarted.RollbackVersion);
+        Assert.Equal(SchedulerCadenceVersion, restarted.RollbackVersion);
+        Assert.NotNull(await SchemaInitializer.ChangeAsync(connection, root, SchedulerCadenceVersion, true, default));
         Assert.NotNull(await SchemaInitializer.ChangeAsync(connection, root, IntegrationKeysVersion, true, default));
         Assert.NotNull(await SchemaInitializer.ChangeAsync(connection, root, SchedulerVersion, true, default));
         Assert.NotNull(await SchemaInitializer.ChangeAsync(connection, root, RecurrenceVersion, true, default));
@@ -191,6 +196,7 @@ public sealed class SchemaInitializerTests : IDisposable
         var currentRoot = Path.Combine(AppContext.BaseDirectory, "database");
         var legacyRoot = Path.Combine(fixture.Root, "legacy-migrations");
         CopyCurrentMigrations(legacyRoot);
+        Directory.Delete(Path.Combine(legacyRoot, SchedulerCadenceVersion), recursive: true);
         Directory.Delete(Path.Combine(legacyRoot, IntegrationKeysVersion), recursive: true);
         Directory.Delete(Path.Combine(legacyRoot, SchedulerVersion), recursive: true);
         Directory.Delete(Path.Combine(legacyRoot, RecurrenceVersion), recursive: true);
@@ -219,7 +225,7 @@ public sealed class SchemaInitializerTests : IDisposable
         var entry = await fixture.Entries.CreateAsync(new(activity.Id, "2026-01-01", null));
         await using var connection = await fixture.OpenAsync();
         using (var rollback = SqliteDatabase.Command(connection, null,
-            await ReadRollbackAsync(IntegrationKeysVersion) + await ReadRollbackAsync(SchedulerVersion)
+            await ReadRollbackAsync(SchedulerCadenceVersion) + await ReadRollbackAsync(IntegrationKeysVersion) + await ReadRollbackAsync(SchedulerVersion)
             + await ReadRollbackAsync(RecurrenceVersion) + await ReadRollbackAsync(ReminderVersion)))
         {
             await rollback.ExecuteNonQueryAsync();
@@ -245,7 +251,7 @@ public sealed class SchemaInitializerTests : IDisposable
         await SchemaInitializer.InitializeAsync(connection, currentRoot, devMode: devMode);
         var status = await SchemaInitializer.GetStatusAsync(connection, currentRoot, default);
         Assert.Null(status.PushVersion);
-        Assert.Equal(IntegrationKeysVersion, status.RollbackVersion);
+        Assert.Equal(SchedulerCadenceVersion, status.RollbackVersion);
         using var preserved = SqliteDatabase.Command(connection, null, """
             SELECT (SELECT COUNT(*) FROM Activities WHERE Id = $activity),
                    (SELECT COUNT(*) FROM MaintenanceEntries WHERE Id = $entry),
@@ -273,7 +279,7 @@ public sealed class SchemaInitializerTests : IDisposable
     {
         var root = Path.Combine(AppContext.BaseDirectory, "database");
         await using var connection = await fixture.OpenAsync();
-        Assert.NotNull(await SchemaInitializer.ChangeAsync(connection, root, IntegrationKeysVersion, true, default));
+        Assert.NotNull(await SchemaInitializer.ChangeAsync(connection, root, SchedulerCadenceVersion, true, default));
         using (var hold = SqliteDatabase.Command(connection, null,
             "CREATE TABLE SchemaMigrationHold (Id INTEGER PRIMARY KEY CHECK (Id = 1)); INSERT INTO SchemaMigrationHold VALUES (1);"))
         {
@@ -283,7 +289,7 @@ public sealed class SchemaInitializerTests : IDisposable
         await SchemaInitializer.InitializeAsync(connection, root, devMode: devMode);
         var status = await SchemaInitializer.GetStatusAsync(connection, root, default);
         Assert.Null(status.PushVersion);
-        Assert.Equal(IntegrationKeysVersion, status.RollbackVersion);
+        Assert.Equal(SchedulerCadenceVersion, status.RollbackVersion);
         using var table = SqliteDatabase.Command(connection, null,
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'SchemaMigrationHold';");
         Assert.Equal(0, Convert.ToInt32(await table.ExecuteScalarAsync()));
@@ -301,7 +307,7 @@ public sealed class SchemaInitializerTests : IDisposable
         await using var connection = await fixture.OpenAsync();
         await Assert.ThrowsAsync<SqliteException>(() => SchemaInitializer.InitializeAsync(connection, root));
         using var count = SqliteDatabase.Command(connection, null, "SELECT COUNT(*) FROM SchemaMigrations;");
-        Assert.Equal(6, Convert.ToInt32(await count.ExecuteScalarAsync()));
+        Assert.Equal(7, Convert.ToInt32(await count.ExecuteScalarAsync()));
         using var table = SqliteDatabase.Command(connection, null, "SELECT COUNT(*) FROM sqlite_master WHERE name = 'MigrationTest';");
         Assert.Equal(0, Convert.ToInt32(await table.ExecuteScalarAsync()));
     }
@@ -311,7 +317,7 @@ public sealed class SchemaInitializerTests : IDisposable
     {
         await using var connection = await fixture.OpenAsync();
         using var transaction = connection.BeginTransaction();
-        foreach (var version in new[] { IntegrationKeysVersion, SchedulerVersion, RecurrenceVersion, ReminderVersion, "20261204000000", "20261203000000" })
+        foreach (var version in new[] { SchedulerCadenceVersion, IntegrationKeysVersion, SchedulerVersion, RecurrenceVersion, ReminderVersion, "20261204000000", "20261203000000" })
         {
             using var rollback = SqliteDatabase.Command(connection, transaction, await ReadRollbackAsync(version));
             await rollback.ExecuteNonQueryAsync();
@@ -332,7 +338,8 @@ public sealed class SchemaInitializerTests : IDisposable
         var activity = await fixture.Activities.CreateAsync(new("Existing", null));
         await using var connection = await fixture.OpenAsync();
         using (var rollback = SqliteDatabase.Command(connection, null,
-            await ReadRollbackAsync(IntegrationKeysVersion) + await ReadRollbackAsync(SchedulerVersion) + await ReadRollbackAsync(RecurrenceVersion) + await ReadRollbackAsync(ReminderVersion)))
+            await ReadRollbackAsync(SchedulerCadenceVersion) + await ReadRollbackAsync(IntegrationKeysVersion)
+            + await ReadRollbackAsync(SchedulerVersion) + await ReadRollbackAsync(RecurrenceVersion) + await ReadRollbackAsync(ReminderVersion)))
         {
             await rollback.ExecuteNonQueryAsync();
         }
@@ -364,6 +371,7 @@ public sealed class SchemaInitializerTests : IDisposable
         var root = Path.Combine(AppContext.BaseDirectory, "database");
         var activity = await fixture.Activities.CreateAsync(new("Existing", null));
         await using var connection = await fixture.OpenAsync();
+        Assert.NotNull(await SchemaInitializer.ChangeAsync(connection, root, SchedulerCadenceVersion, true, default));
         Assert.NotNull(await SchemaInitializer.ChangeAsync(connection, root, IntegrationKeysVersion, true, default));
         Assert.NotNull(await SchemaInitializer.ChangeAsync(connection, root, SchedulerVersion, true, default));
         Assert.NotNull(await SchemaInitializer.ChangeAsync(connection, root, RecurrenceVersion, true, default));
@@ -386,6 +394,29 @@ public sealed class SchemaInitializerTests : IDisposable
             WHERE r.ActivityId = $activity AND r.DaysBefore = 7 AND d.DueDate = '2026-12-12';
             """, ("$activity", activity.Id));
         Assert.Equal("Sent", await history.ExecuteScalarAsync());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SchedulerCadenceMigrationPreservesEnabledSettingAndDefaultsToFiveMinutes(bool enabled)
+    {
+        var root = Path.Combine(AppContext.BaseDirectory, "database");
+        await using var connection = await fixture.OpenAsync();
+        Assert.NotNull(await SchemaInitializer.ChangeAsync(connection, root, SchedulerCadenceVersion, true, default));
+        using (var insert = SqliteDatabase.Command(connection, null,
+            "INSERT INTO ReminderScheduler (Id, Enabled) VALUES (1, $enabled);", ("$enabled", enabled)))
+        {
+            await insert.ExecuteNonQueryAsync();
+        }
+
+        Assert.NotNull(await SchemaInitializer.ChangeAsync(connection, root, SchedulerCadenceVersion, false, default));
+        using var select = SqliteDatabase.Command(connection, null, "SELECT Enabled, Interval, Unit FROM ReminderScheduler;");
+        await using var reader = await select.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(enabled, reader.GetBoolean(0));
+        Assert.Equal(5, reader.GetInt32(1));
+        Assert.Equal("minutes", reader.GetString(2));
     }
 
     [Fact]
@@ -506,7 +537,7 @@ public sealed class SchemaInitializerTests : IDisposable
         Assert.Empty((await fixture.Activities.ListAsync()).Items);
         await using var connection = await fixture.OpenAsync();
         using var version = SqliteDatabase.Command(connection, null, "SELECT COUNT(*) FROM SchemaMigrations;");
-        Assert.Equal(6, Convert.ToInt32(await version.ExecuteScalarAsync()));
+        Assert.Equal(7, Convert.ToInt32(await version.ExecuteScalarAsync()));
     }
 
     private static Task<string> ReadRollbackAsync(string version) =>

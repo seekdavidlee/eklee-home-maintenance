@@ -140,6 +140,9 @@ runs the same handlers as the scheduler and refreshes
 history, including skipped and failed executions. **In-container scheduler**
 shows the saved automatic scheduling setting and can be changed without
 restarting the app. It defaults to off and does not control **Trigger now**.
+Set **Check interval** and **Interval unit**, then select **Save interval**.
+The default is five minutes. Use whole numbers from 1 to 720 in **Minutes**
+or 1 to 12 in **Hours**. You can save the interval while the scheduler is off.
 See [switching scheduler modes](deployment.md#switch-scheduler-modes) before
 turning it on where an external job is configured. Select **SMTP settings** to
 configure SMTP or replace its secret. Add up to five recipient email addresses

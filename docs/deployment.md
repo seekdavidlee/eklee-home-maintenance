@@ -223,10 +223,13 @@ identity or separate scheduler container is needed. Keep the same database and
 encryption key across restarts.
 
 Configure SMTP and a reminder, then turn on **Settings > Jobs > In-container
-scheduler** as the Admin. The app checks the persisted setting every five
-minutes, starting five minutes after the API starts. An enabled tick runs the
-same delivery and retry logic as the external job. A tick blocked by an active
-run or restore is skipped until the next tick. The scheduler cannot run while
+scheduler** as the Admin. The worker waits five minutes before its first check
+and between checks unless a different interval is saved in **Settings > Jobs**.
+Saving the interval replaces the pending wait without restarting the app; the
+saved interval also applies after a restart. An enabled check runs the same
+delivery and retry logic as the external job. A check blocked by an active run
+or restore is skipped until the next check. The interval does not change manual
+runs or the external Azure job schedule. The scheduler cannot run while
 the web container is stopped or scaled to zero; use the external scheduler if
 the web app is not continuously running. Use only one active web replica or
 revision with this mode enabled.
