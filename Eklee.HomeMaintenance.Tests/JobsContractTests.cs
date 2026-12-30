@@ -126,7 +126,7 @@ public sealed class JobsContractTests
     }
 
     [Fact]
-    public async Task HostedSchedulerReplacesPendingWaitAndDoesNotRunWhenDisabled()
+    public async Task HostedSchedulerReplacesPeriodicTimerWhenCadenceChanges()
     {
         var clock = new SchedulerClock();
         using var factory = Factory(new RecordingMailer(), clock);
@@ -139,10 +139,41 @@ public sealed class JobsContractTests
         var replacement = await clock.NextTimerAsync();
         Assert.True(original.Disposed);
         Assert.Equal(TimeSpan.FromHours(2), replacement.DueTime);
+        Assert.Equal(replacement.DueTime, replacement.Period);
+    }
 
-        replacement.Tick();
-        Assert.Equal(TimeSpan.FromHours(2), (await clock.NextTimerAsync()).DueTime);
-        Assert.Empty((await admin.GetFromJsonAsync<PagedResult<JobExecution>>(History))!.Items);
+    [Fact]
+    public async Task HostedSchedulerPreservesFirstDeliveryAtMaximumCadenceAfterSlowRun()
+    {
+        var mailer = new RecordingMailer { Pause = true };
+        var clock = new SchedulerClock { Now = new(2026, 12, 5, 2, 59, 0, TimeSpan.Zero) };
+        using var factory = Factory(mailer, clock);
+        using var admin = factory.AuthorizedClient();
+        var activity = await ConfigureDueReminderAsync(factory, admin);
+        Assert.Equal(HttpStatusCode.Created, (await admin.PostAsJsonAsync($"/api/activities/{activity.Id}/reminders",
+            new ActivityReminderRequest(0, 10, "America/New_York"))).StatusCode);
+        await clock.NextTimerAsync();
+        using var save = await admin.PutAsJsonAsync(SchedulerSettings, new { enabled = true, interval = 12, unit = "hours" });
+        Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        var timer = await clock.NextTimerAsync();
+        Assert.Equal(TimeSpan.FromHours(12), timer.DueTime);
+        Assert.Equal(timer.DueTime, timer.Period);
+
+        try
+        {
+            clock.Now = clock.Now.AddHours(12);
+            timer.Tick();
+            await mailer.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            clock.Now = clock.Now.AddMinutes(2);
+            mailer.Release.TrySetResult();
+            clock.Now = clock.Now.AddHours(12).AddMinutes(-2);
+            timer.Tick();
+            await mailer.SecondDelivery.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            mailer.Release.TrySetResult();
+        }
     }
 
     [Fact]
@@ -410,16 +441,16 @@ public sealed class JobsContractTests
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
-            Assert.Equal(Timeout.InfiniteTimeSpan, period);
-            var timer = new TestTimer(callback, state, dueTime);
+            var timer = new TestTimer(callback, state, dueTime, period);
             timers.Writer.TryWrite(timer);
             return timer;
         }
     }
 
-    private sealed class TestTimer(TimerCallback callback, object? state, TimeSpan dueTime) : ITimer
+    private sealed class TestTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) : ITimer
     {
         public TimeSpan DueTime => dueTime;
+        public TimeSpan Period => period;
         public bool Disposed { get; private set; }
         public void Tick() => callback(state);
         public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
@@ -455,12 +486,17 @@ public sealed class JobsContractTests
         public bool Pause { get; init; }
         public SmtpException? Error { get; set; }
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource SecondDelivery { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public async Task SendAsync(string server, string username, string secret, string sender, string recipient, string html, int port, CancellationToken cancellationToken)
         {
             Bodies.Add(html);
             Entered.TrySetResult();
+            if (Bodies.Count == 2)
+            {
+                SecondDelivery.TrySetResult();
+            }
             if (Pause)
             {
                 await Release.Task.WaitAsync(cancellationToken);

@@ -13,34 +13,43 @@ internal sealed class ReminderScheduler(IServiceScopeFactory scopes, ReminderSet
             {
                 var changed = settings.CadenceChanged;
                 var interval = await ReadIntervalAsync(stoppingToken);
-                using var waitCancellation = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-                var tick = Task.Delay(interval, clock, waitCancellation.Token);
-                await Task.WhenAny(tick, changed);
-                if (changed.IsCompleted)
+                using var timer = new PeriodicTimer(interval, clock);
+                while (!changed.IsCompleted)
                 {
-                    await waitCancellation.CancelAsync();
-                    continue;
-                }
-                await tick;
+                    var tick = timer.WaitForNextTickAsync(stoppingToken).AsTask();
+                    await Task.WhenAny(tick, changed);
+                    if (changed.IsCompleted || !await tick)
+                    {
+                        break;
+                    }
 
-                if (settings.Enabled && (await settings.GetSchedulerAsync(stoppingToken)).Enabled && !changed.IsCompleted)
-                {
-                    await using var scope = scopes.CreateAsyncScope();
-                    await scope.ServiceProvider.GetRequiredService<JobsService>().RunInContainerAsync();
+                    await RunScheduledAsync(changed, stoppingToken);
                 }
-            }
-            catch (ApiException exception) when (exception.Code == ErrorCode.CONFLICT)
-            {
-                logger.LogDebug("Automatic reminder run skipped because a job or restore is in progress.");
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
                 return;
             }
-            catch (Exception exception)
+        }
+    }
+
+    private async Task RunScheduledAsync(Task changed, CancellationToken stoppingToken)
+    {
+        try
+        {
+            if (settings.Enabled && (await settings.GetSchedulerAsync(stoppingToken)).Enabled && !changed.IsCompleted)
             {
-                logger.LogError("Automatic reminder run could not start or complete ({FailureType}).", exception.GetType().Name);
+                await using var scope = scopes.CreateAsyncScope();
+                await scope.ServiceProvider.GetRequiredService<JobsService>().RunInContainerAsync();
             }
+        }
+        catch (ApiException exception) when (exception.Code == ErrorCode.CONFLICT)
+        {
+            logger.LogDebug("Automatic reminder run skipped because a job or restore is in progress.");
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
+        {
+            logger.LogError("Automatic reminder run could not start or complete ({FailureType}).", exception.GetType().Name);
         }
     }
 
