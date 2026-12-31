@@ -171,7 +171,7 @@ public static class Extensions
             {
                 var headers = context.Response.Headers;
                 headers.XContentTypeOptions = "nosniff";
-                headers.CacheControl = "no-store";
+                headers.TryAdd("Cache-Control", "no-store");
                 headers["Referrer-Policy"] = "same-origin";
                 headers.ContentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://login.microsoftonline.com; frame-src https://login.microsoftonline.com; form-action 'self' https://login.microsoftonline.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
                 var isIngressHttps = hasContainerAppsIngress && context.Connection.LocalPort == 8080 &&
@@ -235,7 +235,19 @@ public static class Extensions
             };
             await response.WriteAsJsonAsync(Envelope(code, message), status.HttpContext.RequestAborted);
         });
-        app.UseWhen(context => !context.Request.Path.StartsWithSegments("/api"), branch => branch.UseStaticFiles());
+        app.UseWhen(context => !context.Request.Path.StartsWithSegments("/api"), branch =>
+            branch.UseStaticFiles(new StaticFileOptions
+            {
+                OnPrepareResponse = file =>
+                {
+                    if (file.Context.Request.Path.StartsWithSegments("/assets") &&
+                        file.Context.Response.StatusCode is StatusCodes.Status200OK or
+                            StatusCodes.Status206PartialContent or StatusCodes.Status304NotModified)
+                    {
+                        file.Context.Response.Headers.CacheControl = "public, no-cache";
+                    }
+                }
+            }));
         app.UseRouting();
         var indexFile = app.Environment.WebRootFileProvider.GetFileInfo("index.html");
         app.Use(async (context, next) =>

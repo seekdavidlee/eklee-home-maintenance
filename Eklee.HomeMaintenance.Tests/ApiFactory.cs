@@ -15,7 +15,7 @@ using Microsoft.IdentityModel.Tokens;
 namespace Eklee.HomeMaintenance.Tests;
 
 public sealed class ApiFactory(bool configured = true, string environment = "Development",
-    Action<IServiceCollection>? customize = null, Dictionary<string, string?>? overrides = null)
+    Action<IServiceCollection>? customize = null, Dictionary<string, string?>? overrides = null, string? webRoot = null)
     : WebApplicationFactory<Program>
 {
     public const string Tenant = "9cb814c5-a708-4e44-8563-4dba1382a7d2";
@@ -46,6 +46,10 @@ public sealed class ApiFactory(bool configured = true, string environment = "Dev
             }
         }
         builder.UseEnvironment(environment);
+        if (webRoot is not null)
+        {
+            builder.UseWebRoot(webRoot);
+        }
         builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(settings));
         builder.ConfigureServices(services =>
         {
