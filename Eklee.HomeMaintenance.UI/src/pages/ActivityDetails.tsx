@@ -42,7 +42,8 @@ function Details({ id, showReminders }: { id: number; showReminders: boolean }) 
         </Stack>
         {logging && <CompletionDialog activity={resource.data} close={() => setLogging(false)} />}
       </>}
-      <ActivityForm activity={resource.data} saved={() => {
+      <ActivityForm activity={resource.data} saved={savedActivity => {
+        resource.replaceData(savedActivity);
         if (equipmentReturn(location.state)) void navigate(location.pathname, { replace: true, state: null });
         resource.retry();
       }} cancel={() => navigate('/activities')} />

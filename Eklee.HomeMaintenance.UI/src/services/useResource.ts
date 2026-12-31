@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useState } from 'react';
 import { normalizeError } from './errors';
 
-export function useResource<T>(key: string, load: (signal: AbortSignal) => Promise<T>, retainData = false): { data?: T; error?: Error; loading: boolean; retry: () => void } {
+export function useResource<T>(key: string, load: (signal: AbortSignal) => Promise<T>, retainData = false): { data?: T; error?: Error; loading: boolean; retry: () => void; replaceData: (data: T) => void } {
   const [attempt, setAttempt] = useState(0);
   const identity = `${key}:${attempt}`;
   const [state, setState] = useState<{ identity: string; data?: T; error?: Error; loading: boolean }>({ identity: '', loading: true });
@@ -19,5 +19,6 @@ export function useResource<T>(key: string, load: (signal: AbortSignal) => Promi
   return {
     ...(state.identity === identity ? state : { data: retainData ? state.data : undefined, loading: true }),
     retry: () => setAttempt(value => value + 1),
+    replaceData: data => setState(previous => ({ ...previous, data })),
   };
 }

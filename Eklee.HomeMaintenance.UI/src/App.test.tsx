@@ -441,6 +441,25 @@ describe('application routes', () => {
     expect(screen.queryByText('Paused (log only)')).not.toBeInTheDocument();
     expect(api.saveReminder).not.toHaveBeenCalled();
   });
+  it('keeps reminders paused when log-only save succeeds but reloading the activity fails', async () => {
+    const api = scheduledActivityApi();
+    api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
+    api.listReminders.mockResolvedValue([{ id: 8, daysBefore: 2, localHour: 9, timeZone: 'America/Chicago', recurring: true, delivery: null }]);
+    api.updateActivity.mockImplementation(async (_id, body) => {
+      api.getActivity.mockRejectedValue(new ApiError(503, 'Activity refresh failed.'));
+      return { ...activity, ...body, nextDueDate: null };
+    });
+    render(<TestProviders api={api} path="/activities/1"><AppRoutes /></TestProviders>);
+    expect(await screen.findByRole('button', { name: 'Add reminder' })).toBeVisible();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Log only' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save activity' }));
+    expect(await screen.findByText('Activity refresh failed.')).toBeVisible();
+    expect(screen.getByText('Next due: Not scheduled')).toBeVisible();
+    const reminders = within(screen.getByRole('region', { name: 'Email reminders' }));
+    expect(reminders.getByText('Paused (log only)')).toBeVisible();
+    expect(reminders.queryByRole('button', { name: /Add|Edit|Duplicate/ })).not.toBeInTheDocument();
+    expect(reminders.getByRole('button', { name: 'Remove reminder' })).toBeEnabled();
+  });
   it.each([[0, '12:00 AM'], [12, '12:00 PM'], [19, '7:00 PM'], [23, '11:00 PM']] as const)(
     'shows hour %s as %s in the reminder and selector', async (hour, label) => {
       const api = scheduledActivityApi();
