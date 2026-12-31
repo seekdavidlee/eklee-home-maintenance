@@ -27,20 +27,19 @@ FROM backend-source AS backend-e2e
 RUN dotnet publish Eklee.HomeMaintenance/Eklee.HomeMaintenance.csproj -c Release --no-restore -p:DefineConstants=RUNNER_E2E -o /out
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-alpine AS runtime-base
-RUN apk add --no-cache nginx jq sqlite util-linux bash curl tzdata
+RUN apk add --no-cache jq sqlite util-linux bash curl tzdata
 WORKDIR /app
-COPY Deployment/nginx.conf /etc/nginx/nginx.conf
 COPY Deployment/container-entrypoint.sh /app/container-entrypoint.sh
 COPY Deployment/invoke-scheduled-jobs.sh /app/invoke-scheduled-jobs.sh
-RUN chmod +x /app/container-entrypoint.sh && mkdir /srv/www /data && chown app:app /srv/www /data
-ENV ASPNETCORE_URLS=http://127.0.0.1:8081 ASPNETCORE_ENVIRONMENT=Production
+RUN chmod +x /app/container-entrypoint.sh && mkdir /app/wwwroot /data && chown app:app /app/wwwroot /data
+ENV ASPNETCORE_HTTP_PORTS=8080 ASPNETCORE_ENVIRONMENT=Production
 USER app
 EXPOSE 8080
 ENTRYPOINT ["/app/container-entrypoint.sh"]
 
 FROM runtime-base AS runner-e2e
 COPY --from=backend-e2e /out/ ./
-COPY --from=frontend-e2e --chown=app:app /src/Eklee.HomeMaintenance.UI/dist/ /srv/www/
+COPY --from=frontend-e2e /src/Eklee.HomeMaintenance.UI/dist/ ./wwwroot/
 
 FROM runtime-base AS runtime
 ARG INFRA_REVISION
@@ -48,4 +47,4 @@ ARG APP_VERSION
 LABEL io.eklee.home-maintenance.minimum-infra-revision="$INFRA_REVISION" \
 	org.opencontainers.image.version="$APP_VERSION"
 COPY --from=backend /out/ ./
-COPY --from=frontend --chown=app:app /src/Eklee.HomeMaintenance.UI/dist/ /srv/www/
+COPY --from=frontend /src/Eklee.HomeMaintenance.UI/dist/ ./wwwroot/
