@@ -32,6 +32,10 @@ Create or reuse one PR using
 
 Preview, `-WhatIf`, and reuse of a verified existing PR perform no GitHub writes.
 
+Automatic issue PR routing uses the same
+[active release rules as issue branch creation](../create-issue-branch/SKILL.md#outputs).
+Pass the verified `-Base` from the issue handoff to preserve the original target.
+
 ## Issue Commit References
 
 Every commit created for the associated issue must include `#<issue-number>`

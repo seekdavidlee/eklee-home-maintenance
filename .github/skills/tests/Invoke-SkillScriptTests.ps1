@@ -173,6 +173,10 @@ function gh {
             if ($Endpoint -match '/(?:pulls|reviews|alerts)\?') {
                 Assert-Equal ($args -contains '--paginate' -and $args -contains '--slurp') $true 'paginated collection'
             }
+            if ($Endpoint -eq 'repos/owner/repo/releases?per_page=100') {
+                Assert-Equal ($args -contains '--paginate' -and $args -contains '--slurp') $true 'paginated releases'
+                return (ConvertTo-Json -InputObject $SkillTestState.ReleasePages -Depth 10 -Compress)
+            }
             if ($Endpoint -like '*requested_reviewers') {
                 $Users = @()
                 if ($SkillTestState.Pending) { $Users = @(@{ login = 'copilot-pull-request-reviewer[bot]' }) }
@@ -279,6 +283,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     $SkillTestState = @{
         Branch = 'feature/60'; Head = ('a' * 40); Published = ('a' * 40); BaseSha = ('b' * 40)
         Releases = @('release/1.2.0'); Worktree = ''; Working = @(); Committed = @('LICENSE'); Untracked = @()
+        ReleasePages = @()
         GhWrites = 0; GitWrites = 0; Pending = $false; AcceptRequest = $true; Reviews = @(); SourcePrs = @()
         AuthFailure = $false; ApiFailure = $false; FetchFailure = $false; NativeFailure = $false
         IssueUrl = 'https://github.com/owner/repo/issues/60'; Passed = 2; Skipped = 0; Alerts = @()
@@ -428,8 +433,27 @@ if ($MyInvocation.InvocationName -ne '.') {
         Assert-Equal (& $BranchScript -Issue 60 -Type fix -RepoRoot $Fixture).Status 'BaseSelectionRequired' 'branch lookup without a release'
         $SkillTestState.Releases = @('release/1.2.0', 'release/1.3.0')
         Assert-Equal (& $BranchScript -Issue 60 -Type fix -RepoRoot $Fixture).Status 'BaseSelectionRequired' 'ambiguous branch release'
-        Assert-Equal (& $BranchScript -Issue 60 -Type doc -Base release/1.2.0 -RepoRoot $Fixture).Base 'release/1.2.0' 'explicit branch release selection'
+        $SkillTestState.Releases = @('release/1.1.0', 'release/1.2.0')
+        $SkillTestState.ReleasePages = @(
+            @(
+                @{ tag_name = '1.2.0'; draft = $true; prerelease = $false }
+                @{ tag_name = '1.2.0-preview'; draft = $false; prerelease = $true }
+            ),
+            @(@{ tag_name = '1.1.0'; draft = $false; prerelease = $false })
+        )
+        $AfterPublication = & $BranchScript -Issue 60 -Type fix -RepoRoot $Fixture
+        Assert-Equal $AfterPublication.Status 'Resolved' 'published branch does not cause ambiguity'
+        Assert-Equal $AfterPublication.Base 'release/1.2.0' 'draft and preview do not retire a release branch'
         $SkillTestState.Releases = @('release/1.2.0')
+        $SkillTestState.ReleasePages = ,@(@{ tag_name = '1.2.0'; draft = $false; prerelease = $false })
+        $OnlyPublished = & $BranchScript -Issue 60 -Type fix -RepoRoot $Fixture
+        Assert-Equal $OnlyPublished.Status 'BaseSelectionRequired' 'only published release is not selected'
+        Assert-Equal $OnlyPublished.Candidates.Count 0 'published branches are not offered'
+        Assert-Equal (& $BranchScript -Issue 60 -Type doc -Base release/1.2.0 -RepoRoot $Fixture).Base 'release/1.2.0' 'explicit published release selection'
+        $SkillTestState.ReleasePages = @()
+        $SkillTestState.ApiFailure = $true
+        Assert-Throws { & $BranchScript -Issue 60 -Type fix -RepoRoot $Fixture } '*API denied*'
+        $SkillTestState.ApiFailure = $false
         $SkillTestState.FetchFailure = $true
         Assert-Throws { & $BranchScript @BranchArguments -Confirm:$false } '*fetch failed*'
         $SkillTestState.FetchFailure = $false

@@ -86,7 +86,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     Push-Location $RepoRoot
     try {
         $Context = Get-SkillContext
-        $Routing = Get-SkillRouting -Source $Context.Source -Base $Base
+        $Routing = Get-SkillRouting -Source $Context.Source -Repository $Context.Repository -Base $Base
         if ($Routing.Status -eq 'BaseSelectionRequired') { return $Routing }
         if ($Action -eq 'Resolve') {
             return [pscustomobject]@{ Status = 'Resolved'; Context = $Context; Routing = $Routing }

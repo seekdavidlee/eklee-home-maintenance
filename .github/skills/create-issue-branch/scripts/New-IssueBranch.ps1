@@ -85,7 +85,7 @@ if ($MyInvocation.InvocationName -ne '.') {
                 ($ExpectedBaseSha -and $ExpectedBaseSha -cne $CreationEvidence.BaseSha)) {
                 throw 'Resume evidence does not match the checkout repository, issue, source, or selected release.'
             }
-            $Routing = Get-SkillRouting -Source $Context.Source -Base $CreationEvidence.Base
+            $Routing = Get-SkillRouting -Source $Context.Source -Repository $Context.Repository -Base $CreationEvidence.Base
             try {
                 $null = Invoke-SkillCommand git @('merge-base', '--is-ancestor', $CreationEvidence.BaseSha, 'HEAD')
             }
@@ -113,7 +113,7 @@ if ($MyInvocation.InvocationName -ne '.') {
             throw "Branch name must be fewer than 50 characters (received $($Source.Length)). Supply a shorter meaningful -Slug and resolve again."
         }
         $null = Invoke-SkillCommand git @('check-ref-format', '--branch', $Source)
-        $Routing = Get-SkillRouting -Source $Source -Base $Base
+        $Routing = Get-SkillRouting -Source $Source -Repository $InputContext.Context.Repository -Base $Base
         if ($Routing.Status -eq 'BaseSelectionRequired') { return $Routing }
         $BaseSha = (Invoke-SkillCommand git @('rev-parse', "refs/remotes/origin/$($Routing.Base)")).Trim()
         if ($ExpectedBaseSha -and $ExpectedBaseSha -cne $BaseSha) {
