@@ -162,11 +162,26 @@ public static class Extensions
 
     public static WebApplication UseHomeMaintenance(this WebApplication app)
     {
+        var hasContainerAppsIngress = !string.IsNullOrWhiteSpace(app.Configuration["CONTAINER_APP_REVISION"]) &&
+            app.Configuration["CONTAINER_APP_PORT"] == "8080";
         app.Use(async (context, next) =>
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
-            context.Response.Headers.XContentTypeOptions = "nosniff";
-            context.Response.Headers.CacheControl = "no-store";
+            context.Response.OnStarting(() =>
+            {
+                var headers = context.Response.Headers;
+                headers.XContentTypeOptions = "nosniff";
+                headers.TryAdd("Cache-Control", "no-store");
+                headers["Referrer-Policy"] = "same-origin";
+                headers.ContentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://login.microsoftonline.com; frame-src https://login.microsoftonline.com; form-action 'self' https://login.microsoftonline.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+                var isIngressHttps = hasContainerAppsIngress && context.Connection.LocalPort == 8080 &&
+                    string.Equals(context.Request.Headers["X-Forwarded-Proto"], "https", StringComparison.Ordinal);
+                if ((context.Request.IsHttps || isIngressHttps) && !app.Environment.IsDevelopment())
+                {
+                    headers.StrictTransportSecurity = "max-age=31536000";
+                }
+                return Task.CompletedTask;
+            });
             try
             {
                 await next(context);
@@ -178,7 +193,6 @@ public static class Extensions
             catch (Exception exception) when (!context.Response.HasStarted)
             {
                 context.Response.Clear();
-                context.Response.Headers.CacheControl = "no-store";
                 if (exception is ApiException error)
                 {
                     context.Response.StatusCode = error.StatusCode;
@@ -221,10 +235,40 @@ public static class Extensions
             };
             await response.WriteAsJsonAsync(Envelope(code, message), status.HttpContext.RequestAborted);
         });
-        if (!app.Environment.IsDevelopment())
+        app.UseWhen(context => !context.Request.Path.StartsWithSegments("/api"), branch =>
+            branch.UseStaticFiles(new StaticFileOptions
+            {
+                OnPrepareResponse = file =>
+                {
+                    if (file.Context.Request.Path.StartsWithSegments("/assets") &&
+                        file.Context.Response.StatusCode is StatusCodes.Status200OK or
+                            StatusCodes.Status206PartialContent or StatusCodes.Status304NotModified)
+                    {
+                        file.Context.Response.Headers.CacheControl = "public, no-cache";
+                    }
+                }
+            }));
+        app.UseRouting();
+        var indexFile = app.Environment.WebRootFileProvider.GetFileInfo("index.html");
+        app.Use(async (context, next) =>
         {
-            app.UseHsts();
-        }
+            if (context.GetEndpoint() is not null)
+            {
+                await next(context);
+                return;
+            }
+            var request = context.Request;
+            if (indexFile.Exists && !request.Path.StartsWithSegments("/api") &&
+                !request.Path.StartsWithSegments("/assets") && !Path.HasExtension(request.Path.Value?.TrimEnd('/')) &&
+                (HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method)) &&
+                request.GetTypedHeaders().Accept.Any(media => media.MediaType.Equals("text/html", StringComparison.OrdinalIgnoreCase) &&
+                    media.Quality.GetValueOrDefault(1) > 0))
+            {
+                await Results.File(indexFile.CreateReadStream(), "text/html").ExecuteAsync(context);
+                return;
+            }
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+        });
         app.UseAuthentication();
         app.UseAuthorization();
         app.MapControllers();
