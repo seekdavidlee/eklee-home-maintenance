@@ -644,15 +644,15 @@ manually if you need to remove that access before the containers are replaced.
 
 ### Integration Keys Behind Caddy
 
-The API requires HTTPS for integration-key requests. The default Docker preview
-route terminates HTTPS before the request reaches the API, so integration-key
-requests on that route return 401 even when the key is valid. To use integration
-keys behind Caddy, configure an HTTPS listener on the API and use an HTTPS
-upstream whose certificate Caddy verifies.
+Caddy terminates public HTTPS and forwards requests over HTTP to the Docker
+preview ports bound to `127.0.0.1`. Integration keys work through this route
+without an HTTPS listener on the API. Keep the published ports bound to loopback
+and do not expose the HTTP upstream directly to external clients: the API does
+not enforce HTTPS itself.
 
 Upgrading from 0.6.1 drops saved proxy settings without changing integration
-keys. Remove `IntegrationKeys__TrustedProxyIp` and retire any HTTP upstream or
-extra listener configured only for integration-key requests.
+keys. Remove `IntegrationKeys__TrustedProxyIp` and retire any extra listener
+configured only for integration-key requests.
 
 ### Optional Host Data Directories
 

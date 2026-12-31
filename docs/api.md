@@ -169,11 +169,11 @@ and 403 for a valid key without the selected permission. Keys cannot call
 detail routes, write data, or invoke Admin operations. Keep credentials out
 of URLs and do not enable authorization-header or response-body logging.
 
-The API itself must receive the integration-key request over HTTPS. The local
-HTTPS profile supports these requests. A forwarded scheme header alone does
-not satisfy this requirement. See
+Clients must send integration keys over HTTPS. Use the local HTTPS profile for
+direct local requests. In Docker, Caddy terminates public HTTPS and the API does
+not enforce HTTPS itself. See
 [Integration Keys Behind Caddy](deployment.md#integration-keys-behind-caddy)
-for the Docker deployment implications.
+for the deployment boundary.
 
 Revocation takes effect on the next authentication. Online restore and offline
 recovery mark every integration key in the restored database revoked, so an
