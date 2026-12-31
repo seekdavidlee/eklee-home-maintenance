@@ -57,14 +57,25 @@ describe('activities workflow', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByRole('button', { name: 'View maintenance history for Activity one' })).toBeVisible();
   });
-  it('shows history after logging the first completion', async () => {
+  it('logs a dated completion with notes and shows history without scheduling a log-only activity', async () => {
     const api = testApi();
     api.listEntries.mockResolvedValueOnce({ items: [], page: 1, pageSize: 1, totalCount: 0 });
     render(<TestProviders api={api}><Activities /></TestProviders>);
     await userEvent.click(await screen.findByRole('button', { name: 'Log completion for Activity one' }));
     expect(screen.queryByRole('button', { name: /View maintenance history/ })).not.toBeInTheDocument();
-    await userEvent.click(within(screen.getByRole('dialog', { name: 'Log completion' })).getByRole('button', { name: 'Save entry' }));
-    expect(await screen.findByRole('button', { name: 'View maintenance history for Activity one' })).toBeVisible();
+    const form = within(screen.getByRole('dialog', { name: 'Log completion' }));
+    fireEvent.change(form.getByLabelText(/Completion date/), { target: { value: entry.maintenanceDate } });
+    fireEvent.change(form.getByRole('textbox', { name: /Notes/ }), { target: { value: entry.notes } });
+    await userEvent.click(form.getByRole('button', { name: 'Save entry' }));
+    const history = await screen.findByRole('button', { name: 'View maintenance history for Activity one' });
+    expect(api.createEntry).toHaveBeenCalledExactlyOnceWith({ activityId: 1, maintenanceDate: entry.maintenanceDate, notes: entry.notes });
+    const row = within(screen.getByRole('row', { name: /Activity one/ }));
+    expect(row.queryByText('Overdue')).not.toBeInTheDocument();
+    expect(row.queryByText(entry.maintenanceDate)).not.toBeInTheDocument();
+    await userEvent.click(history);
+    const log = within(screen.getByRole('dialog', { name: 'Maintenance history for Activity one' }));
+    expect(await log.findByText(entry.maintenanceDate)).toBeVisible();
+    expect(log.getByText(entry.notes)).toBeVisible();
   });
   it('logs a completion for the selected active activity and refreshes the list', async () => {
     const api = testApi();

@@ -46,7 +46,7 @@ function Details({ id, showReminders }: { id: number; showReminders: boolean }) 
         if (equipmentReturn(location.state)) void navigate(location.pathname, { replace: true, state: null });
         resource.retry();
       }} cancel={() => navigate('/activities')} />
-      {showReminders && !resource.data.isArchived && <ActivityReminders activityId={id} />}
+      {showReminders && !resource.data.isArchived && <ActivityReminders activityId={id} paused={!resource.data.schedule} />}
       {!resource.data.isArchived && <Button variant="outlined" color="secondary" startIcon={<ArchiveOutlined />} onClick={() => setArchiving(true)} sx={{ alignSelf: 'flex-end' }}>Archive activity</Button>}
       {archiving && <Confirmation title="Archive activity" label="Archive activity" icon={<ArchiveOutlined />} close={() => setArchiving(false)} write={async () => { await api.archiveActivity(id); changed(true); }} done={() => setArchiving(false)}>
         Archive {resource.data.name}? This cannot be restored.
