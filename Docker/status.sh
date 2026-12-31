@@ -116,6 +116,17 @@ report_schedule() {
   if [[ -n "$last_check" && "$last_check" != n/a ]]; then
     printf 'Last scheduled update check: %s\n' "$last_check"
   fi
+  if service=$(systemctl --user show homemaint-preview.service \
+    --property=ActiveState,ExecMainStartTimestamp,InvocationID 2>/dev/null); then
+    while IFS='=' read -r property value; do
+      case "$property" in
+        ActiveState) service_state=$value ;;
+        ExecMainStartTimestamp) started=$value ;;
+        InvocationID) invocation=$value ;;
+      esac
+    done <<< "$service"
+  fi
+
   if [[ -n "$next_check" && "$next_check" != n/a ]]; then
     if next_epoch=$(date -d "$next_check" +%s 2>/dev/null) && now_epoch=$(date +%s); then
       remaining=$((next_epoch - now_epoch))
@@ -126,34 +137,25 @@ report_schedule() {
     else
       printf 'Next scheduled update check: %s\n' "$next_check"
     fi
-  elif [[ "$timer_state" == running ]] &&
-    service=$(systemctl --user show homemaint-preview.service \
-      --property=ActiveState,ExecMainStartTimestamp,InvocationID 2>/dev/null); then
-    while IFS='=' read -r property value; do
-      case "$property" in
-        ActiveState) service_state=$value ;;
-        ExecMainStartTimestamp) started=$value ;;
-        InvocationID) invocation=$value ;;
-      esac
-    done <<< "$service"
-
+  elif [[ "$timer_state" == running && -n "$service" ]]; then
     printf 'Next scheduled update check: not yet scheduled (updater: %s)\n' "${service_state:-unknown}"
-    if [[ "$service_state" == activating || "$service_state" == active ]]; then
-      printf 'Update in progress (started: %s)\n' "${started:-unknown}"
-      if [[ "$invocation" =~ ^[[:xdigit:]]{32}$ ]] &&
-        latest=$(journalctl --user --user-unit=homemaint-preview.service \
-          "_SYSTEMD_INVOCATION_ID=$invocation" --lines=1 --output=json --no-pager --quiet 2>/dev/null |
-          jq -er '[ (.__REALTIME_TIMESTAMP | tonumber / 1000000 | floor | todateiso8601),
-            (.MESSAGE | strings | gsub("[[:cntrl:]]"; " ")) ] | join(" | ")') && [[ -n "$latest" ]]; then
-        printf 'Latest update log: %s\n' "$latest"
-      else
-        printf 'Latest update log: no entry available for this run\n'
-      fi
-    fi
   elif [[ "$load_state" != loaded ]]; then
     printf 'Next scheduled update check: timer not loaded (%s)\n' "${load_state:-unknown}"
   else
     printf 'Next scheduled update check: none reported (timer: %s)\n' "${timer_state:-unknown}"
+  fi
+
+  if [[ "$service_state" == activating || "$service_state" == active ]]; then
+    printf 'Update in progress (started: %s)\n' "${started:-unknown}"
+    if [[ "$invocation" =~ ^[[:xdigit:]]{32}$ ]] &&
+      latest=$(journalctl --user --user-unit=homemaint-preview.service \
+        "_SYSTEMD_INVOCATION_ID=$invocation" --lines=1 --output=json --no-pager --quiet 2>/dev/null |
+        jq -er '[ (.__REALTIME_TIMESTAMP | tonumber / 1000000 | floor | todateiso8601),
+          (.MESSAGE | strings | gsub("[[:cntrl:]]"; " ")) ] | join(" | ")') && [[ -n "$latest" ]]; then
+      printf 'Latest update log: %s\n' "$latest"
+    else
+      printf 'Latest update log: no entry available for this run\n'
+    fi
   fi
 }
 
