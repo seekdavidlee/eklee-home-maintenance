@@ -127,8 +127,9 @@ metadata are available later. Revoke a key from the list and confirm the action
 to stop further access. See the [integration key API](api.md#integration-keys)
 for the exact routes and HTTPS requirements.
 
-Select **Edit trusted proxy** to add up to 16 proxy IPs, one per line, without restarting the app.
-Save the field empty to disable proxy trust. The Docker listener and network
+Select **Edit trusted proxy**, then use **Add IP address** to add up to 16 proxy IPs.
+Edit or remove addresses in the list and select **Save** to apply the changes
+without restarting the app. Save an empty list to disable proxy trust. The Docker listener and network
 still need the [Caddy deployment setup](deployment.md#integration-keys-behind-caddy).
 
 An unapproved user can select **Request access** and then **Refresh status**.
