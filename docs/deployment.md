@@ -78,8 +78,8 @@ The package path comes from the checkout's GitHub `origin`; no Key Vault image
 or arbitrary registry is used. Maintainer setup resolves the latest stable
 release automatically. Building requires Node 24 and .NET 10 inside the
 build stages; the frontend uses the repository's lockfile and npm registry.
-The image serves the SPA and proxies `/api` to the API. Browser configuration is
-generated as JSON from public container environment variables at startup and
+Browser configuration is generated as JSON from public container environment
+variables at startup and
 validated before MSAL initializes. Local Vite builds retain build-time settings.
 
 ## Container HTTP And HTTPS
