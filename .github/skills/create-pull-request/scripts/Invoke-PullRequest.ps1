@@ -101,20 +101,23 @@ function Get-ReleaseClosingIssues {
     param([string]$Repository, [string]$Source, [string]$Head)
 
     $Numbers = [System.Collections.Generic.HashSet[int]]::new()
+    $ReferencePattern = '(?m)^Refs #([1-9][0-9]*)[ \t]*\r?$'
     $Commits = (Invoke-SkillCommand git @('rev-list', "refs/remotes/origin/main..$Head")) -split "`n"
     foreach ($Commit in $Commits | Where-Object { $_ }) {
         $Message = Invoke-SkillCommand git @('show', '-s', '--format=%B', $Commit)
-        $References = [regex]::Matches($Message, '(?m)^Refs #([1-9][0-9]*)[ \t]*\r?$')
-        if ($References.Count -eq 0) { continue }
+        $CommitReferences = [regex]::Matches($Message, $ReferencePattern)
         $Pages = Invoke-SkillJson @(
             'api', '--method', 'GET', '--paginate', '--slurp', "repos/$Repository/commits/$Commit/pulls?per_page=100"
         )
         $Merged = @($Pages | ForEach-Object { $_ | ForEach-Object { $_ } } | Where-Object {
             $_.merged_at -and $_.base.ref -ceq $Source -and $_.base.repo.full_name -ieq $Repository
         })
+        if ($Merged.Count -eq 0 -and $CommitReferences.Count -eq 0) { continue }
         if ($Merged.Count -ne 1) {
-            throw "Commit $Commit has release issue references but no unique associated PR merged into '$Source'. Verify the association before retrying."
+            throw "Commit $Commit has no unique associated PR merged into '$Source'. Verify the association before retrying."
         }
+        $References = [regex]::Matches([string]$Merged[0].body, $ReferencePattern)
+        if ($References.Count -eq 0) { $References = $CommitReferences }
         foreach ($Reference in $References) { $null = $Numbers.Add([int]$Reference.Groups[1].Value) }
     }
     foreach ($Number in $Numbers | Sort-Object) {

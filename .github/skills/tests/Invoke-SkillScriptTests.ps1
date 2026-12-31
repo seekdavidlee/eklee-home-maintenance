@@ -633,8 +633,9 @@ if ($MyInvocation.InvocationName -ne '.') {
             $SkillTestState.ResolutionPr.head.ref = 'release/1.2.0'
             $SkillTestState.ResolutionPr.base.ref = 'main'
             $SkillTestState.Branch = 'release/1.2.0'
-            $SkillTestState.CommitMessage = "feat: unrelated #999`n`nRefs #60`nRefs #60`nRefs #59"
+            $SkillTestState.CommitMessage = 'feat: unrelated (#999)'
             $SkillTestState.AssociatedReleasePrs = @(@{
+                body = "Refs #60`nRefs #60`nRefs #59`nRelated to #999"
                 merged_at = '2026-12-01T00:00:00Z'; base = @{ ref = 'release/1.2.0'; repo = @{ full_name = 'owner/repo' } }
             })
             $SkillTestState.ResolutionIssues = @{ 59 = @{ number = 59 }; 60 = @{ number = 60 } }
@@ -650,6 +651,7 @@ if ($MyInvocation.InvocationName -ne '.') {
             $SkillTestState.ResolutionIssues[59].Remove('pull_request')
             $AssociatedPrs = $SkillTestState.AssociatedReleasePrs
             $SkillTestState.AssociatedReleasePrs = @()
+            $SkillTestState.CommitMessage = "feat: release issues`n`nRefs #59`nRefs #60"
             Assert-Throws { & $PrScript @ReleaseArgs } '*no unique associated PR*'
             $SkillTestState.CommitMessage = 'chore: no issue references (#999)'
             Assert-Equal (& $PrScript @ReleaseArgs).Body "## Issues Closed On Merge`n`nNone`n`nfixture" 'release with no issues'
