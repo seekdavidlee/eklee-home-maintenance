@@ -82,6 +82,49 @@ The image serves the SPA and proxies `/api` to the API. Browser configuration is
 generated as JSON from public container environment variables at startup and
 validated before MSAL initializes. Local Vite builds retain build-time settings.
 
+## Container HTTP And HTTPS
+
+Kestrel serves the SPA, `/config.json`, and `/api` from one origin. The image
+listens on HTTP port `8080` by default, without a certificate or an application
+HTTPS redirect. Keep the persistent `/data` mount and the SQLite DELETE journal
+mode in every hosting mode. Use `GET /api/health` for anonymous readiness checks.
+Set `AllowedHosts` to the public hostname without its scheme or port.
+
+Azure Container Apps terminates public HTTPS and forwards requests to port
+`8080`. Keep insecure ingress disabled. On the Container Apps target port,
+Kestrel uses the platform-supplied `X-Forwarded-Proto` only to emit HSTS. Azure
+ingress overwrites that header. Do not expose the target listener outside the
+ingress or set the platform's `CONTAINER_APP_*` variables on standalone
+containers. The app does not rewrite the request scheme or trust forwarded
+hosts or client addresses. Caddy deployments set HSTS in the HTTPS site blocks
+instead. Reload existing Caddy configurations with the updated
+[Caddy template](../Docker/Caddyfile.example) when upgrading the image.
+
+For standalone HTTPS, publish container port `8443`, mount a PKCS#12 (`.pfx`)
+certificate read-only, and supply these settings to the container:
+
+| Setting | Value |
+|---------|-------|
+| `ASPNETCORE_HTTPS_PORTS` | `8443` |
+| `ASPNETCORE_Kestrel__Certificates__Default__Path` | Mounted path, such as `/certs/site.pfx`, readable by the container's `app` user |
+| `ASPNETCORE_Kestrel__Certificates__Default__Password` | Certificate password from protected runtime configuration |
+| `VITE_AZURE_AD_REDIRECT_URI` | Exact public origin, for example `https://maintenance.example.com:8443` |
+
+Use a certificate trusted by clients and valid for the public hostname. Keep
+the certificate and password outside the image and source control. Register the
+same origin, including the nondefault port, as a **Single-page application**
+redirect URI in the Entra SPA registration. Keep `/api` on that same origin.
+Kestrel emits HSTS on direct HTTPS responses. Do not publish `8080` publicly in
+this mode; it remains available for internal HTTP probes and does not redirect.
+
+The former in-container proxy's 225-second read timeout no longer applies.
+[Azure Container Apps HTTP ingress](https://learn.microsoft.com/en-us/azure/container-apps/ingress-overview#http)
+still limits requests to 240 seconds. The Caddy template does not set an upstream
+response-header timeout; limits configured on Caddy, other proxies, and clients
+still apply. After an ingress timeout on a job trigger or backup operation,
+check job history or backup state before retrying. A timeout does not confirm
+that the operation failed.
+
 ## Consumer Setup
 
 Run from the repository root:
@@ -591,7 +634,8 @@ restrict access to that account and its local files.
   `domains.env`; validate and reload your Caddy configuration. This template
   assumes Caddy runs on the Docker host's network, where it can reach
   `127.0.0.1:18081` to `127.0.0.1:18083`. Caddy terminates HTTPS; the apps
-  listen on container port `8080`, published only on loopback. Do not expose
+  listen on container port `8080`, published only on loopback. Keep the template's
+  HSTS directive on each HTTPS site. Do not expose
   the three upstream ports to the LAN. For containerized Caddy, see
   [Shared Caddy Network](#shared-caddy-network).
 4. With the aliases seeded and the env files in place, run setup from the
@@ -759,7 +803,7 @@ Full setup provisions `${prefix}-logs`, a Log Analytics workspace with 30-day
 retention, and `${prefix}-insights`, a workspace-based Application Insights
 resource. Application Insights tables explicitly use 30 days for both analytics
 and total retention. The Container Apps environment forwards console and system
-logs to the same workspace, including nginx and container startup failures.
+logs to the same workspace, including Kestrel logs and container startup failures.
 
 The API enables Application Insights when `APPLICATIONINSIGHTS_CONNECTION_STRING`
 is configured by Bicep. It collects request and dependency telemetry and API logs.
@@ -777,7 +821,9 @@ remain subject to trace sampling and may not be exported. This filtering require
 no additional deployment settings and does not disable the readiness probe or
 change its anonymous `200` and `503` responses.
 The API also omits its own completion log for successful health probes. Container
-Apps console, nginx, and platform logs are separate from this export filter.
+Apps console and platform logs are separate from this export filter. For Docker
+previews, check container logs for Kestrel and startup failures and check Caddy
+logs separately for public TLS or reverse proxy failures.
 
 Persistence failures log the original exception, stack trace, and SQLite error
 codes before returning a generic `503`. Unexpected API failures also log the

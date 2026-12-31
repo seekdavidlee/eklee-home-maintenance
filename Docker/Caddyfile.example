@@ -1,11 +1,18 @@
+(preview_security) {
+    header >Strict-Transport-Security "max-age=31536000"
+}
+
 dev.example.com {
+    import preview_security
     reverse_proxy 127.0.0.1:18081
 }
 
 release.example.com {
+    import preview_security
     reverse_proxy 127.0.0.1:18082
 }
 
 branch.example.com {
+    import preview_security
     reverse_proxy 127.0.0.1:18083
 }
