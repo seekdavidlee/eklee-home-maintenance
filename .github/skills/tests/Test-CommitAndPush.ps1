@@ -25,17 +25,17 @@ function git {
         'remote' { return 'https://github.com/owner/repo.git' }
         'diff' { return ($State.Staged -join "`0") }
         '--literal-pathspecs' { $State.Staged = @($args[3..($args.Count - 1)]); $State.Writes++; return '' }
-        'commit' {
-            if ($args[1] -cne '--cleanup=verbatim' -or $args[2] -cne '-m') { throw 'Commit must preserve the approved message verbatim.' }
+        '-c' {
+            if ($args[1] -ceq 'push.followTags=false') { $State.Published = $State.Head; $State.Writes++; return '' }
+            if ($args[1] -cne 'i18n.commitEncoding=UTF-8' -or $args[2] -cne 'commit' -or $args[3] -cne '--cleanup=verbatim' -or $args[4] -cne '-m') { throw 'Commit must preserve the approved UTF-8 message verbatim.' }
             $State.Parent = $State.Head
             $State.Head = ('b' * 40)
-            $State.Message = $args[3]
+            $State.Message = $args[5]
             $State.Writes++
             return ''
         }
         'show' { return $State.Message }
         'diff-tree' { return ($State.Staged -join "`0") }
-        '-c' { $State.Published = $State.Head; $State.Writes++; return '' }
         'ls-remote' { return "$($State.Published)`trefs/heads/$($State.Branch)" }
         default { throw "Unexpected git command: $args" }
     }

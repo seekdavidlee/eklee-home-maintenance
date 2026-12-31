@@ -651,8 +651,10 @@ and do not expose the HTTP upstream directly to external clients: the API does
 not enforce HTTPS itself.
 
 Upgrading from 0.6.1 drops saved proxy settings without changing integration
-keys. Remove `IntegrationKeys__TrustedProxyIp` and retire any extra listener
-configured only for integration-key requests.
+keys. If you configured an `@integrationReads` route, remove its dedicated
+`reverse_proxy` rule so integration reads use the regular upstream. Reload
+Caddy before retiring the extra listener. Remove `IntegrationKeys__TrustedProxyIp`
+after switching to the regular upstream.
 
 ### Optional Host Data Directories
 
