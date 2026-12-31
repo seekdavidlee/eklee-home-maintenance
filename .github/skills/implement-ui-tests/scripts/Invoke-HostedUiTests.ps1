@@ -10,11 +10,12 @@
 .PARAMETER Action
     Begin, Validate, Publish, Inspect, or Wait. Inspect is the read-only default.
 .PARAMETER TaskScope
-    Scope returned by Begin before editing; preserves initial dirty-file boundaries.
+    Original scope returned by Begin before editing. Publish verifies the
+    repository, source branch, push endpoint, dev target, and task file set.
 .PARAMETER TestFiles
-    Existing spec paths relative to Eklee.KeyVault.UI, under e2e.
+    Existing spec paths relative to Eklee.HomeMaintenance.UI, under e2e.
 .PARAMETER TaskFiles
-    Exact repository-relative files to commit. Required for Publish.
+    Exact repository-relative files. Begin captures them; Publish requires the same set.
 .PARAMETER ExpectedBranch
     Previously resolved source branch. Begin defaults to the current branch.
     Required for Publish; use TaskScope.Source.
@@ -36,7 +37,7 @@
 .PARAMETER RepoRoot
     Checkout containing the UI and CI/CD workflow.
 .EXAMPLE
-    ./Invoke-HostedUiTests.ps1 -Action Inspect -TestFiles e2e/categories-crud.spec.ts
+    ./Invoke-HostedUiTests.ps1 -Action Validate -TestFiles e2e/maintenance.spec.ts
 .NOTES
     Requires PowerShell 7.4, Git, gh, and installed npm tooling for local checks.
     Returns structured statuses. Never installs packages, provisions Azure,
@@ -88,7 +89,7 @@ function Invoke-UiLocalValidation {
     [CmdletBinding()]
     param([string]$Root, [string[]]$Specs)
 
-    $UiRoot = Join-Path $Root 'Eklee.KeyVault.UI'
+    $UiRoot = Join-Path $Root 'Eklee.HomeMaintenance.UI'
     Assert-UiTestPaths $UiRoot $Specs -Specs
     foreach ($Package in @('typescript', 'eslint', '@playwright/test')) {
         if (-not (Test-Path -LiteralPath (Join-Path $UiRoot "node_modules/$Package/package.json"))) {
@@ -156,8 +157,13 @@ function Assert-UiTaskScope {
 
     if (-not $Scope -or $Scope.Status -ne 'ScopeCaptured' -or
         -not ($Scope.PSObject.Properties.Name -contains 'InitialDirtyFiles') -or
+        -not $Scope.TaskFiles -or
         $Scope.Repository -ine $Context.Repository -or $Scope.Source -cne $Context.Source -or
         $Scope.PushUrl -cne $PushUrl) { throw 'Supply the original Begin task scope; repository, branch, and push endpoint must remain unchanged.' }
+    $ApprovedFiles = [Collections.Generic.HashSet[string]]::new([string[]]$Scope.TaskFiles, [StringComparer]::Ordinal)
+    if (-not $ApprovedFiles.SetEquals([string[]]$Files)) {
+        throw 'Task files must match the original Begin scope; stop and resolve the changed file scope.'
+    }
     if (-not $Scope.TestUrl -or $Scope.TestUrl -cne (Get-UiCloudTarget $Context.Repository)) {
         throw 'The cloud dev target changed or is missing from Begin scope; stop and resolve target consent.'
     }
@@ -269,7 +275,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     try {
         $Root = (Get-Location).Path
         $TestFiles = @($TestFiles | Where-Object { $_ } | ForEach-Object { $_.Replace('\', '/') })
-        $TaskFiles = @($TaskFiles | Where-Object { $_ } | ForEach-Object { $_.Replace('\', '/') } | Sort-Object -Unique)
+        $TaskFiles = @($TaskFiles | Where-Object { $_ } | ForEach-Object { $_.Replace('\', '/') } | Sort-Object -CaseSensitive -Unique)
         if ($Action -eq 'Validate') {
             if (-not $PSCmdlet.ShouldProcess($Root, 'Build, lint, and discover tests without running a browser')) { return [pscustomobject]@{ Status = 'Preview' } }
             return Invoke-UiLocalValidation $Root $TestFiles
@@ -286,7 +292,7 @@ if ($MyInvocation.InvocationName -ne '.') {
             return [pscustomobject]@{
                 Status = 'ScopeCaptured'; Repository = $Context.Repository; Source = $Context.Source
                 InitialHead = $Context.Head; PushUrl = $PushUrl
-                TestUrl = $TestUrl
+                TestUrl = $TestUrl; TaskFiles = $TaskFiles
                 InitialDirtyFiles = @($Dirty + $Untracked | Sort-Object -Unique)
             }
         }

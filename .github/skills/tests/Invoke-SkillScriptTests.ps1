@@ -1042,16 +1042,18 @@ if ($MyInvocation.InvocationName -ne '.') {
                 $HostedState.Unmerged = ''
                 Assert-Throws { Assert-UiTaskScope $null $Context $HostedState.Urls[0] @('LICENSE') } '*original Begin task scope*'
                 $Scope = [pscustomobject]@{
-                    Status = 'ScopeCaptured'; Repository = 'owner/repo'; Source = 'feature/60'
+                    Status = 'ScopeCaptured'; Repository = 'owner/repo'; Source = 'feature/60'; TaskFiles = @('LICENSE')
                     PushUrl = $HostedState.Urls[0]; InitialDirtyFiles = @('LICENSE'); TestUrl = 'https://branch.example'
                 }
                 Assert-Throws { Assert-UiTaskScope $Scope $Context $HostedState.Urls[0] @('LICENSE') } '*pre-existing edits*'
+                $Scope.TaskFiles = @('license')
                 if ($IsWindows) {
                     Assert-Throws { Assert-UiTaskScope $Scope $Context $HostedState.Urls[0] @('license') } '*pre-existing edits*'
                 }
                 else {
                     Assert-UiTaskScope $Scope $Context $HostedState.Urls[0] @('license')
                 }
+                $Scope.TaskFiles = @('LICENSE')
                 $Scope.InitialDirtyFiles = @('unrelated.txt')
                 Assert-UiTaskScope $Scope $Context $HostedState.Urls[0] @('LICENSE')
                 $HostedState.ConfiguredTarget = 'https://other.example/'
@@ -1068,11 +1070,11 @@ if ($MyInvocation.InvocationName -ne '.') {
                 Assert-Equal $HostedState.Writes 0 'hosted guard tests never commit or push'
                 $Context.Source = 'feature/60'
                 foreach ($Package in @('typescript', 'eslint', '@playwright/test')) {
-                    $PackageDirectory = Join-Path $Fixture "Eklee.KeyVault.UI/node_modules/$Package"
+                    $PackageDirectory = Join-Path $Fixture "Eklee.HomeMaintenance.UI/node_modules/$Package"
                     $null = [IO.Directory]::CreateDirectory($PackageDirectory)
                     Set-Content -LiteralPath (Join-Path $PackageDirectory 'package.json') -Value '{}'
                 }
-                $SpecDirectory = Join-Path $Fixture 'Eklee.KeyVault.UI/e2e'
+                $SpecDirectory = Join-Path $Fixture 'Eklee.HomeMaintenance.UI/e2e'
                 $null = [IO.Directory]::CreateDirectory($SpecDirectory)
                 Set-Content -LiteralPath (Join-Path $SpecDirectory 'categories-crud.spec.ts') -Value 'fixture'
                 $HostedState.Dirty = @('unrelated.txt')
@@ -1081,6 +1083,7 @@ if ($MyInvocation.InvocationName -ne '.') {
                 Assert-Equal $Begin.Repository 'owner/repo' 'Begin resolves repository input'
                 Assert-Equal $Begin.Source 'feature/60' 'Begin resolves source branch input'
                 Assert-Equal $Begin.TestUrl 'https://branch.example' 'Begin captures configured cloud target'
+                Assert-Equal ($Begin.TaskFiles -join ',') 'LICENSE' 'Begin captures exact task files'
                 Assert-Equal ($Begin.InitialDirtyFiles -join ',') 'unrelated.txt' 'Begin preserves initial dirty file evidence'
                 $PublishArgs = @{
                     Action = 'Publish'; Repository = 'owner/repo'; ExpectedBranch = 'feature/60'
@@ -1092,6 +1095,11 @@ if ($MyInvocation.InvocationName -ne '.') {
                 Assert-Throws { & $HostedScript @PublishArgs -Confirm:$false } "*include '#60'*"
                 Assert-Equal $HostedState.Writes 0 'missing commit issue blocks staging and publication'
                 $PublishArgs.Message = $ValidMessage
+                $PublishArgs.TaskFiles = @('LICENSE', 'unrelated.txt')
+                Assert-Throws { & $HostedScript @PublishArgs -Confirm:$false } '*Task files must match the original Begin scope*'
+                Assert-Equal $HostedState.Writes 0 'expanded file scope never staged'
+                Assert-Equal $HostedState.LocalChecks 0 'expanded file scope rejected before validation'
+                $PublishArgs.TaskFiles = @('LICENSE')
                 Assert-Equal (& $HostedScript @PublishArgs -WhatIf).Status 'Preview' 'publish preview does not commit or push'
                 Assert-Equal $HostedState.Writes 0 'publication preview has no Git mutations'
                 Assert-Equal $HostedState.LocalChecks 0 'publication preview has no local check side effects'
