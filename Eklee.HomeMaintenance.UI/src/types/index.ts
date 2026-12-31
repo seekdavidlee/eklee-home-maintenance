@@ -80,7 +80,7 @@ export interface EntryRequest {
 }
 
 /** Includes only the permissions to assign at creation; at least one must be true. */
-/** A null address disables forwarded HTTPS trust for integration keys. */
+/** Comma-separated exact proxy IPs; null disables forwarded HTTPS trust. */
 export interface IntegrationProxySetting {
   trustedProxyIp: string | null;
 }

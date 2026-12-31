@@ -22,20 +22,20 @@ public sealed class IntegrationKeysController(IntegrationKeyService service, Int
 
     [HttpGet("proxy")]
     public async Task<IntegrationProxySetting> GetProxy(CancellationToken cancellationToken) =>
-        new((await proxySettings.GetAsync(cancellationToken))?.ToString());
+        new(IntegrationProxySettings.FormatAddresses(await proxySettings.GetAsync(cancellationToken)));
 
     [HttpPut("proxy")]
     public async Task<ActionResult<IntegrationProxySetting>> SetProxy(IntegrationProxySetting request,
         CancellationToken cancellationToken)
     {
-        var address = IntegrationProxySettings.ParseAddress(request.TrustedProxyIp);
-        if (request.TrustedProxyIp is not null && address is null)
+        var addresses = IntegrationProxySettings.ParseAddresses(request.TrustedProxyIp);
+        if (addresses is null)
         {
-            return BadRequest(Extensions.Envelope(ErrorCode.BAD_REQUEST, "Enter a single non-loopback unicast IP address."));
+            return BadRequest(Extensions.Envelope(ErrorCode.BAD_REQUEST, "Enter up to 16 non-loopback unicast IP addresses."));
         }
 
-        await proxySettings.SaveAsync(address, cancellationToken);
-        return new IntegrationProxySetting(address?.ToString());
+        await proxySettings.SaveAsync(addresses, cancellationToken);
+        return new IntegrationProxySetting(IntegrationProxySettings.FormatAddresses(addresses));
     }
 
     [HttpPost]

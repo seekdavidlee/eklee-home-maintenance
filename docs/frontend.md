@@ -127,7 +127,7 @@ metadata are available later. Revoke a key from the list and confirm the action
 to stop further access. See the [integration key API](api.md#integration-keys)
 for the exact routes and HTTPS requirements.
 
-Select **Edit trusted proxy** to set Caddy's IP without restarting the app.
+Select **Edit trusted proxy** to add up to 16 proxy IPs, one per line, without restarting the app.
 Save the field empty to disable proxy trust. The Docker listener and network
 still need the [Caddy deployment setup](deployment.md#integration-keys-behind-caddy).
 

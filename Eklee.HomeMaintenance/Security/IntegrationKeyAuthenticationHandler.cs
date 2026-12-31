@@ -64,8 +64,8 @@ public sealed class IntegrationKeyAuthenticationHandler(IOptionsMonitor<Authenti
             return false;
         }
 
-        var proxy = await proxySettings.GetAsync(Context.RequestAborted);
-        return proxy is not null && proxy.Equals(IntegrationProxySettings.NormalizeAddress(peer));
+        var proxies = await proxySettings.GetAsync(Context.RequestAborted);
+        return proxies.Contains(IntegrationProxySettings.NormalizeAddress(peer));
     }
 
     protected override Task HandleChallengeAsync(AuthenticationProperties properties)

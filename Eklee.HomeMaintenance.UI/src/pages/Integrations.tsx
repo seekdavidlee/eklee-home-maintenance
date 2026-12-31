@@ -32,9 +32,9 @@ export function Integrations() {
     {proxy.loading && <Loading label="Loading trusted proxy" />}
     {proxy.error && <Failure error={proxy.error} retry={proxy.retry} />}
     {proxy.data && <Stack direction="row" sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
-      <Typography>Trusted proxy IP: {proxy.data.trustedProxyIp ?? 'Disabled'}</Typography>
+      <Typography sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>Trusted proxy IPs: {proxy.data.trustedProxyIp ?? 'Disabled'}</Typography>
       <Button size="small" startIcon={<EditOutlined />} onClick={() => setEditingProxy(true)}>Edit trusted proxy</Button>
-      {editingProxy && <TrustedProxyDialog initialAddress={proxy.data.trustedProxyIp ?? ''}
+      {editingProxy && <TrustedProxyDialog initialAddress={proxy.data.trustedProxyIp?.split(', ').join('\n') ?? ''}
         close={() => setEditingProxy(false)} saved={() => { setEditingProxy(false); changed(); }} />}
     </Stack>}
     {keys.loading && <Loading label="Loading integration keys" />}
@@ -83,12 +83,13 @@ function TrustedProxyDialog({ initialAddress, close, saved }: { initialAddress: 
     <DialogTitle id="trusted-proxy-title">Edit trusted proxy</DialogTitle>
     <form onSubmit={event => {
       event.preventDefault();
-      void save.run(() => api.saveIntegrationProxy({ trustedProxyIp: address.trim() || null }), saved);
+      const addresses = address.split(/\r?\n/).map(line => line.trim()).filter(Boolean).join(',');
+      void save.run(() => api.saveIntegrationProxy({ trustedProxyIp: addresses || null }), saved);
     }}>
       <DialogContent>
         <Stack spacing={2}>
-          <TextField autoFocus fullWidth label="Trusted proxy IP" value={address} disabled={save.pending}
-            onChange={event => setAddress(event.target.value)} slotProps={{ htmlInput: { maxLength: 64, spellCheck: false } }} />
+          <TextField autoFocus fullWidth multiline minRows={3} maxRows={8} label="Trusted proxy IPs" value={address} disabled={save.pending}
+            onChange={event => setAddress(event.target.value)} slotProps={{ htmlInput: { spellCheck: false } }} />
           {save.error && <Failure error={save.error} />}
         </Stack>
       </DialogContent>

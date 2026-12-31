@@ -76,34 +76,38 @@ describe('application routes', () => {
     expect(api.getIntegrationProxy).not.toHaveBeenCalled();
   });
 
-  it('updates and clears the trusted proxy from Integrations', async () => {
+  it('updates and clears multiple trusted proxies from Integrations', async () => {
     const api = testApi();
     const user = userEvent.setup();
     api.getIntegrationProxy.mockResolvedValueOnce({ trustedProxyIp: '172.30.0.2' });
-    api.saveIntegrationProxy.mockRejectedValueOnce(new ApiError(400, 'Enter a single non-loopback unicast IP address.'))
+    api.saveIntegrationProxy.mockRejectedValueOnce(new ApiError(400, 'Enter up to 16 non-loopback unicast IP addresses.'))
       .mockImplementation(async setting => {
-        api.getIntegrationProxy.mockResolvedValue(setting);
-        return setting;
+        const saved = { trustedProxyIp: setting.trustedProxyIp?.split(',').join(', ') ?? null };
+        api.getIntegrationProxy.mockResolvedValue(saved);
+        return saved;
       });
     render(<TestProviders api={api} path="/settings/integrations"><AccessGate api={api}><AppRoutes /></AccessGate></TestProviders>);
     await user.click(await screen.findByRole('button', { name: 'Edit trusted proxy' }));
     const dialog = within(screen.getByRole('dialog', { name: 'Edit trusted proxy' }));
-    const input = dialog.getByRole('textbox', { name: 'Trusted proxy IP' });
+    const input = dialog.getByRole('textbox', { name: 'Trusted proxy IPs' });
     expect(input).toHaveValue('172.30.0.2');
     await user.clear(input);
     await user.type(input, 'http://home-maintenance:8080');
     await user.click(dialog.getByRole('button', { name: 'Save' }));
-    expect(await dialog.findByText('Enter a single non-loopback unicast IP address.')).toBeVisible();
+    expect(await dialog.findByText('Enter up to 16 non-loopback unicast IP addresses.')).toBeVisible();
     await user.clear(input);
-    await user.type(input, '172.30.0.3');
+    await user.type(input, '172.30.0.3{Enter}172.30.0.4');
     await user.click(dialog.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('Trusted proxy IP: 172.30.0.3')).toBeVisible();
+    expect(api.saveIntegrationProxy).toHaveBeenLastCalledWith({ trustedProxyIp: '172.30.0.3,172.30.0.4' });
+    expect(await screen.findByText('Trusted proxy IPs: 172.30.0.3, 172.30.0.4')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Edit trusted proxy' }));
     const reopened = within(screen.getByRole('dialog', { name: 'Edit trusted proxy' }));
-    await user.clear(reopened.getByRole('textbox', { name: 'Trusted proxy IP' }));
+    const reopenedInput = reopened.getByRole('textbox', { name: 'Trusted proxy IPs' });
+    expect(reopenedInput).toHaveValue('172.30.0.3\n172.30.0.4');
+    await user.clear(reopenedInput);
     await user.click(reopened.getByRole('button', { name: 'Save' }));
     expect(api.saveIntegrationProxy).toHaveBeenLastCalledWith({ trustedProxyIp: null });
-    expect(await screen.findByText('Trusted proxy IP: Disabled')).toBeVisible();
+    expect(await screen.findByText('Trusted proxy IPs: Disabled')).toBeVisible();
   });
 
   it('requires confirmation before deleting a backup and refreshes the list', async () => {

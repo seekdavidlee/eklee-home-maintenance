@@ -12,5 +12,5 @@ public sealed record IntegrationKey(long Id, string Name, string Prefix, DateTim
 /// <summary>The one-time response containing a newly created credential.</summary>
 public sealed record CreatedIntegrationKey(IntegrationKey Metadata, string Key);
 
-/// <summary>Single trusted proxy IP, or null to require HTTPS at the API.</summary>
+/// <summary>Comma-separated trusted proxy IPs, or null to require HTTPS at the API.</summary>
 public sealed record IntegrationProxySetting([property: JsonRequired] string? TrustedProxyIp);

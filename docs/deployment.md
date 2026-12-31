@@ -680,8 +680,9 @@ TLS instead when you need encryption on that hop.
   ```
 
 4. As an Admin, open **Settings > Integrations > Edit trusted proxy**, enter
-  Caddy's IP address (`172.30.0.2` in this example), and save. Use one
-  non-loopback unicast IP, not a hostname, URL, or subnet. Later edits take
+  Caddy's IP address (`172.30.0.2` in this example), and save. For multiple
+  trusted proxies on the private network, enter up to 16 non-loopback unicast
+  IPs, one per line. Do not enter hostnames, URLs, or subnets. Later edits take
   effect without recreating the container. Save an empty field to disable trust.
 5. Configure the integration client to use the Caddy HTTPS hostname, not a
   Docker HTTP URL. Verify a permitted read succeeds through Caddy. A request
@@ -689,7 +690,8 @@ TLS instead when you need encryption on that hop.
   with an integration key, even if it supplies `X-Forwarded-Proto: https`.
 
 The optional `IntegrationKeys__TrustedProxyIp` environment variable provides a
-default until an Admin saves a setting. A saved empty value overrides that
+default until an Admin saves a setting. Separate multiple IPs with commas.
+A saved empty value overrides that
 default and requires HTTPS at the API. The setting is stored in SQLite; verify
 the address after restoring a backup or moving to a different Docker network.
 No global forwarded-header middleware is needed.

@@ -119,6 +119,7 @@ public sealed class IntegrationKeyContractTests
     {
         const string original = "172.30.0.2";
         const string replacement = "172.30.0.3";
+        const string additional = "172.30.0.4";
         using var factory = new ApiFactory(overrides: new() { ["IntegrationKeys:TrustedProxyIp"] = original });
         using var admin = factory.AuthorizedClient();
         using var issued = await admin.PostAsJsonAsync(Endpoint, new CreateIntegrationKeyRequest("homeapp", true, false));
@@ -126,7 +127,8 @@ public sealed class IntegrationKeyContractTests
         var created = (await issued.Content.ReadFromJsonAsync<CreatedIntegrationKey>())!;
         Assert.Equal(new IntegrationProxySetting(original), await admin.GetFromJsonAsync<IntegrationProxySetting>(ProxyEndpoint));
 
-        foreach (var invalid in new[] { "http://home-maintenance:8080", "172.30.0.0/24", "::ffff:127.0.0.1", "0.0.0.0" })
+        foreach (var invalid in new[] { "http://home-maintenance:8080", "172.30.0.0/24", "::ffff:127.0.0.1", "0.0.0.0",
+            $"{replacement}, 127.0.0.1", string.Join(',', Enumerable.Repeat(replacement, 17)) })
         {
             using var rejected = await admin.PutAsJsonAsync(ProxyEndpoint, new IntegrationProxySetting(invalid));
             Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
@@ -136,16 +138,20 @@ public sealed class IntegrationKeyContractTests
         Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
         Assert.Equal(HttpStatusCode.OK, await SendProxiedAsync(factory, created.Key, original));
 
-        using var updated = await admin.PutAsJsonAsync(ProxyEndpoint, new IntegrationProxySetting(replacement));
+        var allowed = new IntegrationProxySetting($"{replacement}, {additional}");
+        using var updated = await admin.PutAsJsonAsync(ProxyEndpoint,
+            new IntegrationProxySetting($"{replacement},{additional},::ffff:{replacement}"));
         Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
-        Assert.Equal(new IntegrationProxySetting(replacement), await admin.GetFromJsonAsync<IntegrationProxySetting>(ProxyEndpoint));
+        Assert.Equal(allowed, await admin.GetFromJsonAsync<IntegrationProxySetting>(ProxyEndpoint));
         Assert.Equal(HttpStatusCode.Unauthorized, await SendProxiedAsync(factory, created.Key, original));
         Assert.Equal(HttpStatusCode.OK, await SendProxiedAsync(factory, created.Key, replacement));
+        Assert.Equal(HttpStatusCode.OK, await SendProxiedAsync(factory, created.Key, additional));
 
         using var disabled = await admin.PutAsJsonAsync(ProxyEndpoint, new IntegrationProxySetting(null));
         Assert.Equal(HttpStatusCode.OK, disabled.StatusCode);
         Assert.Equal(new IntegrationProxySetting(null), await admin.GetFromJsonAsync<IntegrationProxySetting>(ProxyEndpoint));
         Assert.Equal(HttpStatusCode.Unauthorized, await SendProxiedAsync(factory, created.Key, replacement));
+        Assert.Equal(HttpStatusCode.Unauthorized, await SendProxiedAsync(factory, created.Key, additional));
         Assert.Equal(HttpStatusCode.Unauthorized, await SendProxiedAsync(factory, created.Key, original));
     }
 
