@@ -1,10 +1,7 @@
 import { useState } from 'react';
-import { Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, FormControlLabel, FormGroup, FormLabel, IconButton, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography } from '@mui/material';
-import Add from '@mui/icons-material/Add';
+import { Alert, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, FormControlLabel, FormGroup, FormLabel, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import Block from '@mui/icons-material/Block';
 import ContentCopyOutlined from '@mui/icons-material/ContentCopyOutlined';
-import EditOutlined from '@mui/icons-material/EditOutlined';
-import Remove from '@mui/icons-material/Remove';
 import VpnKeyOutlined from '@mui/icons-material/VpnKeyOutlined';
 import { Confirmation } from '../components/Confirmation';
 import { Pagination } from '../components/Pagination';
@@ -21,24 +18,14 @@ export function Integrations() {
   const [query, setQuery] = useState({ page: 1, pageSize: 20 });
   const [generating, setGenerating] = useState(false);
   const [revoking, setRevoking] = useState<IntegrationKey | null>(null);
-  const [editingProxy, setEditingProxy] = useState(false);
   const keys = useResource(`integration-keys:${query.page}:${query.pageSize}:${revision}`,
     signal => api.listIntegrationKeys(query, signal));
-  const proxy = useResource(`integration-proxy:${revision}`, signal => api.getIntegrationProxy(signal));
 
   return <Stack spacing={2}>
     <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
       <Typography variant="h2">Integrations</Typography>
       <Button variant="contained" startIcon={<VpnKeyOutlined />} onClick={() => setGenerating(true)}>Generate key</Button>
     </Stack>
-    {proxy.loading && <Loading label="Loading trusted proxy" />}
-    {proxy.error && <Failure error={proxy.error} retry={proxy.retry} />}
-    {proxy.data && <Stack direction="row" sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
-      <Typography sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>Trusted proxy IPs: {proxy.data.trustedProxyIp ?? 'Disabled'}</Typography>
-      <Button size="small" startIcon={<EditOutlined />} onClick={() => setEditingProxy(true)}>Edit trusted proxy</Button>
-      {editingProxy && <TrustedProxyDialog initialAddresses={proxy.data.trustedProxyIp}
-        close={() => setEditingProxy(false)} saved={() => { setEditingProxy(false); changed(); }} />}
-    </Stack>}
     {keys.loading && <Loading label="Loading integration keys" />}
     {keys.error && <Failure error={keys.error} retry={keys.retry} />}
     {keys.data && (keys.data.totalCount === 0 ? <Empty title="No integration keys" /> : <>
@@ -71,54 +58,6 @@ export function Integrations() {
       Revoke the {revoking.name} key ({revoking.prefix})? Requests using it will no longer be authorized.
     </Confirmation>}
   </Stack>;
-}
-
-function TrustedProxyDialog({ initialAddresses, close, saved }: { initialAddresses: string | null; close: () => void; saved: () => void }) {
-  const { api } = useRuntime();
-  const visible = usePrivateDialogOpen();
-  const save = useMutation();
-  const [rows, setRows] = useState(() => initialAddresses?.split(',').map((address, id) => ({ id, address: address.trim() })) ?? []);
-
-  if (!visible) return null;
-
-  return <Dialog open fullWidth maxWidth="sm" aria-labelledby="trusted-proxy-title" onClose={save.pending ? undefined : close}>
-    <DialogTitle id="trusted-proxy-title">Edit trusted proxy</DialogTitle>
-    <Box component="form" sx={{ display: 'flex', flexDirection: 'column', minHeight: 0 }} onSubmit={event => {
-      event.preventDefault();
-      const addresses = rows.map(row => row.address.trim()).filter(Boolean).join(',');
-      void save.run(() => api.saveIntegrationProxy({ trustedProxyIp: addresses || null }), saved);
-    }}>
-      <DialogContent>
-        <Stack spacing={2}>
-          {rows.length === 0 ? <Typography color="text.secondary">No trusted proxy IPs</Typography> :
-            <Stack component="ul" aria-label="Trusted proxy IPs" spacing={1.5} sx={{ listStyle: 'none', m: 0, p: 0, pt: 1 }}>
-              {rows.map((row, index) => <Stack component="li" key={row.id} direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                <TextField autoFocus={row.address === ''} fullWidth size="small" label={`Proxy IP ${index + 1}`} value={row.address}
-                  disabled={save.pending} slotProps={{ htmlInput: { spellCheck: false } }} onChange={event => {
-                    const address = event.target.value;
-                    setRows(previous => previous.map(item => item.id === row.id ? { ...item, address } : item));
-                  }} />
-                <Tooltip title={`Remove proxy IP ${index + 1}`}>
-                  <IconButton aria-label={`Remove proxy IP ${index + 1}`} disabled={save.pending}
-                    onClick={() => setRows(previous => previous.filter(item => item.id !== row.id))}>
-                    <Remove />
-                  </IconButton>
-                </Tooltip>
-              </Stack>)}
-            </Stack>}
-          <Button type="button" startIcon={<Add />} sx={{ alignSelf: 'flex-start' }} disabled={save.pending || rows.length >= 16}
-            onClick={() => setRows(previous => [...previous, { id: (previous.at(-1)?.id ?? -1) + 1, address: '' }])}>
-            Add IP address
-          </Button>
-          {save.error && <Failure error={save.error} />}
-        </Stack>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={close} disabled={save.pending}>Cancel</Button>
-        <Button type="submit" variant="contained" disabled={save.pending}>{save.pending ? 'Saving...' : 'Save'}</Button>
-      </DialogActions>
-    </Box>
-  </Dialog>;
 }
 
 function GenerateKeyDialog({ close, created }: { close: () => void; created: () => void }) {

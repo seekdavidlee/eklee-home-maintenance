@@ -62,7 +62,6 @@ public static class Extensions
         services.AddScoped<IMaintenanceEntryService, MaintenanceEntryService>();
         services.AddScoped<AccessRequestService>();
         services.AddScoped<IntegrationKeyService>();
-        services.AddScoped<IntegrationProxySettings>();
         services.AddSingleton<BackupSasSettings>();
         services.AddScoped<IDatabaseBackupStore, AzureDatabaseBackupStore>();
         services.AddSingleton(BackupApplicationVersion.FromReleaseManifest());
