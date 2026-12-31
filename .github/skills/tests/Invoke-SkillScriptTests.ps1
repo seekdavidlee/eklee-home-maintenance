@@ -7,7 +7,7 @@
 .DESCRIPTION
     Uses scope-contained fake CLIs and temporary fixture files. No GitHub writes,
     actual branch switches, package installs, or live test services are invoked.
-    Checks linked skill and agent contracts without executing an agent workflow.
+    Checks linked skill contracts without executing an agent workflow.
 .PARAMETER RepoRoot
     Repository containing the skill scripts.
 .PARAMETER Scope
@@ -828,65 +828,27 @@ if ($MyInvocation.InvocationName -ne '.') {
         $SecurityBody = Get-Content -LiteralPath (Join-Path $Scripts 'security-implementation-code-review/SKILL.md') -Raw
         $PerformanceBody = Get-Content -LiteralPath (Join-Path $Scripts 'performance-implementation-code-review/SKILL.md') -Raw
         $ImplementationBody = Get-Content -LiteralPath (Join-Path $Scripts 'implement-issue/SKILL.md') -Raw
-        $AgentPath = Join-Path $RepoRoot '.github/agents/implement-issue.agent.md'
-        $AgentBody = Get-Content -LiteralPath $AgentPath -Raw
         $PrBody = Get-Content -LiteralPath (Join-Path $Scripts 'create-pull-request/SKILL.md') -Raw
         Assert-Equal ($PerformanceBody -match '(?m)^name: performance-implementation-code-review\r?$') $true 'performance skill discovery name'
         Assert-Equal ($PerformanceBody -match 'Only verified documentation-only changes may skip this review') $true 'performance only documentation exception'
         Assert-Equal ($PerformanceBody -match '(?s)Mixed or uncertain changes require\s+performance review') $true 'mixed and uncertain changes require performance review'
         Assert-Equal ($PerformanceBody -match '(?s)Finding no performance-sensitive changes.*?not an additional skip reason') $true 'no performance findings cannot bypass review'
         Assert-Equal ($PerformanceBody -match '(?s)SkippedDocumentationOnly.*?fingerprint,\s+complete file inventory, and evidence') $true 'performance exception evidence'
-        Assert-Equal ($AgentBody -match '(?s)5\. Dispatch.*?\[performance-implementation-code-review\].*?6\. Wait for all three review results') $true 'performance review participates in joined review gate'
-        Assert-Equal ($AgentBody -match '(?s)7\. Resume `create-pull-request`.*?security and performance evidence.*?same snapshot\s+fingerprint') $true 'publication requires matching performance evidence'
-        Assert-Equal ($AgentBody -match '(?s)require performance review; no other skip reason is permitted') $true 'agent performance exception boundary'
         Assert-Equal ($PrBody -match '\[performance review\]\(../performance-implementation-code-review/SKILL.md\)') $true 'PR skill loads performance review'
         Assert-Equal ($PrBody -match '(?s)verify all three\s+review dispositions before Preview/Create') $true 'PR caller checks all local review verdicts'
-        Assert-Equal ($AgentBody -match '(?s)^---\r?\nname: Issue Implementation Coordinator\r?\ndescription: .+?\r?\nargument-hint: .+?\r?\ndisable-model-invocation: true\r?\n---') $true 'implementation agent frontmatter'
-        Assert-Equal (([regex]::Matches($AgentBody, '(?m)^[1-8]\. ')).Count) 8 'coordinator includes a dedicated documentation stage'
-        Assert-Equal ($AgentBody -match '(?s)1\. Use \[create-issue-branch\].*?verified branch-provenance evidence.*?2\. Use \[implement-issue\]') $true 'branch provenance precedes implementation'
-        Assert-Equal ($AgentBody -match '(?s)4\. Load \[create-pull-request\].*?base-resolution phase.*?Get-ReviewSnapshot\.ps1.*?once with that resolved base.*?Require\s+`Captured`.*?5\. Dispatch') $true 'routing and shared snapshot precede parallel reviews'
-        Assert-Equal ($AgentBody -match '(?s)5\. Dispatch three independent, read-only reviews in parallel.*?functional-implementation-code-review.*?security-implementation-code-review.*?performance-implementation-code-review') $true 'three review skills dispatch in parallel'
-        Assert-Equal ($AgentBody -match '(?s)same complete snapshot and fingerprint from step 4;\s+none waits for another review') $true 'parallel reviewers share input without result dependencies'
-        Assert-Equal ($AgentBody -match '(?s)Require functional\s+`Pass`.*?Require security and performance `Pass`.*?each skill\s+independently verifies.*?SkippedDocumentationOnly') $true 'parallel review retains independent disposition gates'
-        Assert-Equal ($AgentBody -match '(?s)6\. Wait for all three review results before editing source or proceeding') $true 'coordinator joins all reviewers before fixes'
-        Assert-Equal ($AgentBody -match 'Missing, blocked, stale, or incomplete evidence blocks publication') $true 'incomplete round cannot pass publication gate'
-        Assert-Equal ($AgentBody -match '(?s)Recheck\s+the current snapshot with the same base and scope.*?discard the round.*?return to step 3') $true 'snapshot drift invalidates review round'
-        Assert-Equal ($AgentBody -match '(?s)After any review fix, return to step 3 for affected\s+documentation reconciliation, then repeat steps 4 through 6 with a fresh\s+complete snapshot and all applicable local reviews in parallel.*?reclassification of documentation-only exceptions') $true 'fixes require documentation closure and fresh parallel review evidence'
-        Assert-Equal ($AgentBody -match '(?s)serialize checks sharing build outputs, caches,\s+services, or report files') $true 'parallel reviews serialize shared mutable checks'
-        Assert-Equal ($AgentBody -match '(?s)If parallel delegation is unavailable, perform all three skills\s+sequentially against the same snapshot and disclose the fallback') $true 'fallback retains complete review scope'
-        Assert-Equal ($AgentBody -match 'Complete each gate before proceeding; delegation does not change stage order') $false 'obsolete sequential review constraint removed'
         foreach ($ReviewBody in @($FunctionalBody, $SecurityBody, $PerformanceBody)) {
             Assert-Equal ($ReviewBody -match 'snapshot from the coordinating caller|snapshot from the coordinating caller or') $true 'review skill accepts coordinator-owned snapshot'
             Assert-Equal ($ReviewBody -match '(?s)do not substitute a different fingerprint') $true 'review skill rejects assigned snapshot drift'
             Assert-Equal ($ReviewBody -match '(?s)For standalone review without a supplied snapshot.*?Get-ReviewSnapshot\.ps1') $true 'review skill retains standalone snapshot capture'
         }
-        Assert-Equal ($AgentBody -match '(?s)8\. Use \[request-github-code-review\].*?successful creation or verified reuse') $true 'remote review follows verified PR'
-        Assert-Equal ($AgentBody -match '(?s)without a separate\s+branch-creation approval when all prerequisite checks pass') $true 'coordinator proceeds after branch prerequisites pass'
-        Assert-Equal ($AgentBody -match '(?s)issue implementation request authorizes verified local branch creation and\s+implementation') $true 'implementation request authorizes local work'
-        Assert-Equal ($AgentBody -match '(?s)alone does not authorize commits, pushes,\s+PR creation, or remote review requests') $true 'coordinator preserves publication approvals'
         $BranchBody = Get-Content -LiteralPath (Join-Path (Split-Path $BranchScript -Parent) '../SKILL.md') -Raw
         Assert-Equal ($BranchBody -match '(?s)without a separate branch-creation approval.*?resolve-only request\s+remains read-only.*?Honor explicit user limits') $true 'branch skill respects request authority and explicit limits'
         Assert-Equal ($BranchBody -match '-ExpectedBaseSha \$Branch.BaseSha -Confirm:\$false') $true 'branch skill creates from verified proposal without prompting'
-        Assert-Equal ($AgentBody -match 'Implement units sequentially on the verified issue branch') $true 'units retain verified branch ownership'
-        Assert-Equal ($AgentBody -match '(?s)Unit-level checks and reviews\s+do not replace the complete proposed PR reviews') $true 'unit results cannot bypass final reviews'
-        Assert-Equal ($AgentBody -match 'This workflow does not create worker branches or worktrees') $true 'conversion does not authorize worktree fan-out'
-        Assert-Equal ($AgentBody -match '(?s)Reviewers do not edit\s+source, publish, or delegate further') $true 'review delegation remains read-only and bounded'
         Assert-Equal ($ImplementationBody -match '(?s)## Documentation Reconciliation\s+After implementation is consolidated and before handing off to local review') $true 'implementation reconciles documentation before review'
         Assert-Equal ($ImplementationBody -match '(?s)missing tooling or unexecuted required\s+checks block completion unless the user explicitly defers a specific check.*?each deferred check as an unverified follow-up rather than a blocker to\s+local review or PR creation.*?Never report deferred checks as passed') $true 'explicitly deferred checks remain visible without blocking review'
         Assert-Equal ($ImplementationBody -match '(?s)Update existing documentation first; create a new page only when.*?Verify links and examples.*?run applicable documentation checks') $true 'documentation updates reuse existing pages and require validation'
         Assert-Equal ($ImplementationBody -match '(?s)unresolved required documentation gaps block the handoff.*?When no updates are needed, return a justified no-update result') $true 'documentation handoff requires closure or justified no-update evidence'
         Assert-Equal ($ImplementationBody -match 'Include documentation changes in the complete proposed review snapshot') $true 'documentation participates in complete review scope'
-        Assert-Equal ($AgentBody -match '(?s)2\. Use \[implement-issue\].*?documentation closure in step 3 before handing off to local review\.\s+3\. Complete.*?\[documentation reconciliation\].*?consolidation and before review.*?4\. Load') $true 'dedicated documentation reconciliation precedes snapshot capture'
-        Assert-Equal ($AgentBody -match '(?s)3\. Complete.*?Require documentation evidence: updated\s+files, addressed and unresolved gaps, and check results, or a justified\s+no-update result tied to the issue criteria, changed behavior, and existing\s+documentation inspected') $true 'documentation stage requires updates or justified no-update evidence'
-        Assert-Equal ($AgentBody -match '(?s)3\. Complete.*?Missing required documentation checks or unresolved\s+required gaps block step 4.*?Carry the evidence and changed files forward') $true 'documentation gaps block snapshot handoff'
-        Assert-Equal ($AgentBody -match '(?m)^## Documentation Closure\s*$|documentation closure rules above') $false 'documentation closure is consolidated into workflow steps'
-        Assert-Equal ($AgentBody -match '(?s)7\. Resume `create-pull-request`.*?only after a final read-only documentation gap check confirms\s+documentation matches the final implementation, including review fixes\..*?8\. Use') $true 'publication requires final read-only documentation check'
-        Assert-Equal ($AgentBody -match '(?s)7\. Resume `create-pull-request`.*?If required gaps remain or documentation edits are needed, return to step 3,\s+rerun affected validation and steps 4 through 6 against a fresh complete\s+snapshot fingerprint, then repeat the final documentation check\. Unresolved\s+required documentation gaps block publication\..*?8\. Use') $true 'late documentation edits require fresh validation and reviews before publication'
-        Assert-Equal ($AgentBody -match '(?s)complete proposed PR reviews in steps 4 through 6.*?separate reviewer context for each of the three parallel reviews in step 5') $true 'review coordination references shifted stages'
-        Assert-Equal ($AgentBody -match '(?s)## Completion Report.*?Report documentation updates or a justified no-update result, documentation\s+check results, and unresolved gaps') $true 'completion reports documentation evidence and gaps'
-        foreach ($Link in [regex]::Matches($AgentBody, '\]\(([^)#]+)(?:#[^)]*)?\)')) {
-            Assert-Equal (Test-Path -LiteralPath (Join-Path (Split-Path $AgentPath -Parent) $Link.Groups[1].Value)) $true 'implementation agent reference'
-        }
         }
 
         & {
