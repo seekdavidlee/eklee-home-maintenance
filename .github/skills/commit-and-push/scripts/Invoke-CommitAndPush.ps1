@@ -63,7 +63,14 @@ try {
     if (@($Staged | Where-Object { $_ -cnotin $TaskFiles }).Count) { throw 'Staged files exceed the approved scope; stop without committing.' }
     $null = Invoke-SkillCommand git @('commit', '--cleanup=verbatim', '-m', $FinalMessage)
     $Commit = (Invoke-SkillCommand git @('rev-parse', 'HEAD')).Trim()
-    $CommittedMessage = (Invoke-SkillCommand git @('show', '-s', '--format=%B', $Commit)).TrimEnd() -replace "`r`n", "`n"
+    $PreviousOutputEncoding = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+        $CommittedMessage = (Invoke-SkillCommand git @('show', '-s', '--encoding=UTF-8', '--format=%B', $Commit)).TrimEnd() -replace "`r`n", "`n"
+    }
+    finally {
+        [Console]::OutputEncoding = $PreviousOutputEncoding
+    }
     $Parent = (Invoke-SkillCommand git @('rev-parse', 'HEAD^')).Trim()
     $CommittedFiles = @((Invoke-SkillCommand git @('diff-tree', '--no-commit-id', '--name-only', '-r', '-z', $Commit)) -split "`0" | Where-Object { $_ })
     if ($CommittedMessage -cne $FinalMessage -or $Parent -cne $ExpectedHead -or
