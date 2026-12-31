@@ -34,6 +34,17 @@ describe('shared activity form', () => {
       vi.useRealTimers();
     }
   });
+  it('creates a log-only activity without schedule fields', async () => {
+    const value = runtime();
+    renderForm(value);
+    await userEvent.type(screen.getByRole('textbox', { name: 'Name' }), 'Inspection');
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Log only' }));
+    expect(screen.queryByRole('spinbutton', { name: 'Repeat every' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Interval unit')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/^First due date/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Create activity' }));
+    expect(value.api.createActivity).toHaveBeenCalledWith({ name: 'Inspection', description: null, schedule: null, equipmentId: null });
+  });
   it('validates nonblank names before requesting', async () => {
     const value = runtime();
     renderForm(value);
@@ -126,17 +137,21 @@ describe('shared activity form', () => {
     expect(api.createActivity).toHaveBeenCalledWith({ name: 'Inspection', description: 'Check pressure', equipmentId: 5,
       schedule: { interval: 3, unit: 'months', firstDueDate: '2027-03-01' } });
   }, 15_000);
-  it('returns to activity details on cancel with the draft and old selection intact', async () => {
+  it('returns to activity details on cancel with the log-only draft and old selection intact', async () => {
     const api = testApi();
-    api.getActivity.mockResolvedValue({ id: 1, name: 'Inspection', equipmentId: 2, equipmentName: 'Furnace' });
+    api.getActivity.mockResolvedValue({ id: 1, name: 'Inspection', equipmentId: 2, equipmentName: 'Furnace',
+      schedule: { interval: 3, unit: 'weeks', firstDueDate: '2027-03-01' }, nextDueDate: '2027-03-01' });
     api.listEquipment.mockResolvedValue([{ id: 2, name: 'Furnace' }, { id: 3, name: 'Water heater' }]);
     render(<TestProviders api={api} path="/activities/1"><AppRoutes /></TestProviders>);
     fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), { target: { value: 'Draft name' } });
     await screen.findByRole('option', { name: 'Water heater' });
     fireEvent.change(screen.getByRole('combobox', { name: 'Equipment (optional)' }), { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Log only' }));
     fireEvent.click(screen.getByRole('button', { name: 'Add equipment' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
     expect(await screen.findByRole('textbox', { name: 'Name' })).toHaveValue('Draft name');
+    expect(screen.getByRole('checkbox', { name: 'Log only' })).toBeChecked();
+    expect(screen.queryByLabelText(/^First due date/)).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'Equipment (optional)' })).toHaveValue('3'));
     expect(api.createEquipment).not.toHaveBeenCalled();
   });

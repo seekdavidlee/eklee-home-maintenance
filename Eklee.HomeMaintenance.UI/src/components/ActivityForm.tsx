@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Box, Button, Dialog, DialogContent, DialogTitle, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Box, Button, Checkbox, Dialog, DialogContent, DialogTitle, FormControlLabel, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import Add from '@mui/icons-material/Add';
 import SaveOutlined from '@mui/icons-material/SaveOutlined';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -31,6 +31,7 @@ export function ActivityForm({ activity, saved, cancel, busyChanged, query }: {
   const draft = restored?.draft;
   const [name, setName] = useState(draft?.name ?? activity?.name ?? '');
   const [description, setDescription] = useState(draft?.description ?? activity?.description ?? '');
+  const [logOnly, setLogOnly] = useState(draft?.logOnly ?? Boolean(activity && !activity.schedule));
   const [interval, setInterval] = useState(draft?.interval ?? String(activity?.schedule?.interval ?? 1));
   const [unit, setUnit] = useState<ActivitySchedule['unit']>(draft?.unit ?? activity?.schedule?.unit ?? 'months');
   const [firstDueDate, setFirstDueDate] = useState(() => draft?.firstDueDate ?? (activity ? activity.schedule?.firstDueDate ?? '' : localToday()));
@@ -51,13 +52,13 @@ export function ActivityForm({ activity, saved, cancel, busyChanged, query }: {
   const mutation = useMutation();
   const fields = { ...errors, ...(mutation.error instanceof ApiError ? mutation.error.fields : {}) };
   const addEquipment = () => navigate('/equipment/new', { state: { equipmentReturn: {
-    path: location.pathname, activity, query, draft: { name, description, interval, unit, firstDueDate, equipmentId },
+    path: location.pathname, activity, query, draft: { name, description, logOnly, interval, unit, firstDueDate, equipmentId },
     equipment: restored?.equipment?.id === equipmentId ? restored.equipment : selectedEquipment,
   } } });
   const submit = () => {
     if (mutation.pending) return;
     const body = { name: name.trim(), description: description || null,
-      schedule: { interval: Number(interval), unit, firstDueDate }, equipmentId };
+      schedule: logOnly ? null : { interval: Number(interval), unit, firstDueDate }, equipmentId };
     const validation = activityErrors(body);
     setErrors(validation);
     if (Object.keys(validation).length) return;
@@ -95,13 +96,15 @@ export function ActivityForm({ activity, saved, cancel, busyChanged, query }: {
           </Box>)}
         </Box>
       </Box>}
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+      <FormControlLabel label="Log only" control={<Checkbox checked={logOnly} disabled={mutation.pending}
+        onChange={event => { setLogOnly(event.target.checked); setErrors({}); }} />} />
+      {!logOnly && <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
         <TextField label="Repeat every" type="number" required fullWidth value={interval} onChange={event => { setInterval(event.target.value); setErrors({}); }} error={Boolean(fields['schedule.interval'])} helperText={fields['schedule.interval']} disabled={mutation.pending} slotProps={{ htmlInput: { min: 1, max: 999, step: 1 } }} />
         <TextField label="Interval unit" select fullWidth value={unit} onChange={event => { const selected = scheduleUnits.find(option => option === event.target.value); if (selected) setUnit(selected); }} error={Boolean(fields['schedule.unit'])} helperText={fields['schedule.unit']} disabled={mutation.pending}>
           {scheduleUnits.map(option => <MenuItem key={option} value={option}>{option}</MenuItem>)}
         </TextField>
         <TextField label="First due date" type="date" required fullWidth value={firstDueDate} onChange={event => { setFirstDueDate(event.target.value); setErrors({}); }} error={Boolean(fields['schedule.firstduedate'])} helperText={fields['schedule.firstduedate']} disabled={mutation.pending} slotProps={{ inputLabel: { shrink: true } }} />
-      </Stack>
+      </Stack>}
       <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end', flexWrap: 'wrap', gap: 1 }}>
         <Button onClick={cancel} disabled={mutation.pending}>Cancel</Button>
         <Button type="submit" variant="contained" startIcon={<SaveOutlined />} disabled={mutation.pending}>{mutation.pending ? 'Saving activity...' : activity ? 'Save activity' : 'Create activity'}</Button>

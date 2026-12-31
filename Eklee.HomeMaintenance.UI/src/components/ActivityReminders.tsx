@@ -25,7 +25,7 @@ function attemptDateTime(attemptHour: string, timeZone: string) {
   return `${localDate} · ${localTime} ${zones[timeZone as keyof typeof zones]}`;
 }
 
-export function ActivityReminders({ activityId }: { activityId: number }) {
+export function ActivityReminders({ activityId, paused }: { activityId: number; paused: boolean }) {
   const dialogOpen = usePrivateDialogOpen();
   const { api } = useRuntime();
   const result = useResource(`reminders:${activityId}`, signal => api.listReminders(activityId, signal));
@@ -41,7 +41,7 @@ export function ActivityReminders({ activityId }: { activityId: number }) {
   }
 
   async function save() {
-    if (!form) return;
+    if (paused || !form) return;
     const daysBefore = Number(form.days);
     if (!/^\d+$/.test(form.days) || !Number.isInteger(daysBefore) || daysBefore > 2147483647) return;
     setBusy(true);
@@ -61,7 +61,7 @@ export function ActivityReminders({ activityId }: { activityId: number }) {
   return <Stack component="section" aria-label="Email reminders" spacing={1}>
     <Stack direction="row" sx={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
       <Typography variant="h2">Email reminders</Typography>
-      {result.data && <Button startIcon={<Add />} disabled={atLimit} onClick={() => open()}>Add reminder</Button>}
+      {!paused && result.data && <Button startIcon={<Add />} disabled={atLimit} onClick={() => open()}>Add reminder</Button>}
     </Stack>
     {result.loading && <Loading label="Loading reminders" />}
     {result.error && <Failure error={result.error} retry={result.retry} />}
@@ -70,6 +70,7 @@ export function ActivityReminders({ activityId }: { activityId: number }) {
       <Stack sx={{ flex: 1, minWidth: 0 }}>
         <Typography>{reminder.daysBefore === 0 ? 'On the due date' : `${reminder.daysBefore} days before`} · {hours[reminder.localHour]} {zones[reminder.timeZone as keyof typeof zones]}</Typography>
         <Typography variant="body2" color="text.secondary">{reminder.recurring ? 'Recurring' : 'One-time'}</Typography>
+        {paused && <Typography variant="body2" color="text.secondary">Paused (log only)</Typography>}
         {reminder.delivery && (reminder.delivery.state !== 'Claimed'
           ? <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
             <Tooltip title={deliveryLabels[reminder.delivery.state]}><Box component="span" role="img" tabIndex={0} aria-label={deliveryLabels[reminder.delivery.state]} sx={{ display: 'inline-flex' }}>{reminder.delivery.state === 'Sent' ? <CheckCircleOutline color="success" fontSize="small" /> : <ErrorOutline color="error" fontSize="small" />}</Box></Tooltip>
@@ -77,11 +78,13 @@ export function ActivityReminders({ activityId }: { activityId: number }) {
           </Stack>
           : <Typography variant="body2" color="text.secondary">{deliveryLabels[reminder.delivery.state]} · Due {reminder.delivery.dueDate}</Typography>)}
       </Stack>
-      <Tooltip title={atLimit ? 'An activity can have at most five reminders' : 'Duplicate reminder'}><span><IconButton aria-label="Duplicate reminder" disabled={atLimit} onClick={() => open(reminder, true)}><ContentCopyOutlined /></IconButton></span></Tooltip>
-      <Tooltip title={reminder.delivery ? 'Reminders with delivery attempts cannot be edited' : 'Edit reminder'}><span><IconButton aria-label="Edit reminder" disabled={!!reminder.delivery} onClick={() => open(reminder)}><EditOutlined /></IconButton></span></Tooltip>
+      {!paused && <>
+        <Tooltip title={atLimit ? 'An activity can have at most five reminders' : 'Duplicate reminder'}><span><IconButton aria-label="Duplicate reminder" disabled={atLimit} onClick={() => open(reminder, true)}><ContentCopyOutlined /></IconButton></span></Tooltip>
+        <Tooltip title={reminder.delivery ? 'Reminders with delivery attempts cannot be edited' : 'Edit reminder'}><span><IconButton aria-label="Edit reminder" disabled={!!reminder.delivery} onClick={() => open(reminder)}><EditOutlined /></IconButton></span></Tooltip>
+      </>}
       <Tooltip title="Remove reminder"><IconButton aria-label="Remove reminder" onClick={() => setRemoving(reminder)}><DeleteOutline /></IconButton></Tooltip>
     </Stack>)}
-    {form && <Dialog open={dialogOpen} onClose={busy ? undefined : () => setForm(null)} aria-labelledby="reminder-title" fullWidth maxWidth="xs">
+    {!paused && form && <Dialog open={dialogOpen} onClose={busy ? undefined : () => setForm(null)} aria-labelledby="reminder-title" fullWidth maxWidth="xs">
       <DialogTitle id="reminder-title">{form.id === null ? 'Add reminder' : 'Edit reminder'}</DialogTitle>
       <Stack component="form" onSubmit={event => { event.preventDefault(); void save(); }}>
         <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>

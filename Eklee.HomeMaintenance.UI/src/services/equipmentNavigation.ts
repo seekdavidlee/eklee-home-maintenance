@@ -3,6 +3,7 @@ import type { Activity, ActivityQuery, ActivitySchedule, Equipment } from '../ty
 export interface ActivityDraft {
   name: string;
   description: string;
+  logOnly: boolean;
   interval: string;
   unit: ActivitySchedule['unit'];
   firstDueDate: string;

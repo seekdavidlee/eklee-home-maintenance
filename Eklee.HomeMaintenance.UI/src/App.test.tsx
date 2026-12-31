@@ -7,6 +7,14 @@ import { ApiError } from './services/errors';
 import { localToday } from './services/validation';
 import { AccessGate } from './auth/AccessGate';
 
+const scheduledActivity = { ...activity, schedule: { interval: 1, unit: 'months' as const, firstDueDate: '2026-11-01' }, nextDueDate: '2026-11-01' };
+
+function scheduledActivityApi() {
+  const api = testApi();
+  api.getActivity.mockResolvedValue(scheduledActivity);
+  return api;
+}
+
 describe('application routes', () => {
   it('creates an integration key with independently selected permissions and shows it only once', async () => {
     const api = testApi();
@@ -380,7 +388,7 @@ describe('application routes', () => {
     expect(api.saveSmtp).not.toHaveBeenCalled();
   });
   it.each([false, true])('gates reminder controls on SMTP readiness (%s)', async smtpConfigured => {
-    const api = testApi();
+    const api = scheduledActivityApi();
     const user = userEvent.setup();
     api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured });
     render(<TestProviders api={api} path="/activities/1"><AppRoutes /></TestProviders>);
@@ -396,9 +404,65 @@ describe('application routes', () => {
     await user.click(dialog.getByRole('button', { name: 'Save reminder' }));
     expect(api.saveReminder).toHaveBeenCalledWith(1, null, { daysBefore: 0, localHour: 9, timeZone: 'America/New_York', recurring: false });
   });
+  it('pauses saved reminders when switching to log only and resumes their controls when rescheduled', async () => {
+    const api = scheduledActivityApi();
+    const user = userEvent.setup();
+    api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
+    api.listReminders.mockResolvedValue([{ id: 8, daysBefore: 2, localHour: 9, timeZone: 'America/Chicago', recurring: true,
+      delivery: { dueDate: '2026-11-01', state: 'Sent', attemptHour: '2026-10-30T14:00:00Z' } }]);
+    api.updateActivity.mockImplementation(async (_id, body) => {
+      const saved = { ...activity, ...body, nextDueDate: body.schedule?.firstDueDate ?? null };
+      api.getActivity.mockResolvedValue(saved);
+      return saved;
+    });
+    render(<TestProviders api={api} path="/activities/1"><AppRoutes /></TestProviders>);
+    expect(await screen.findByRole('button', { name: 'Add reminder' })).toBeVisible();
+    await user.click(screen.getByRole('checkbox', { name: 'Log only' }));
+    await user.click(screen.getByRole('button', { name: 'Save activity' }));
+    expect(await screen.findByText('Paused (log only)')).toBeVisible();
+    expect(api.updateActivity).toHaveBeenCalledWith(1, expect.objectContaining({ schedule: null }));
+    expect(screen.getByRole('checkbox', { name: 'Log only' })).toBeChecked();
+    expect(screen.getByText('Next due: Not scheduled')).toBeVisible();
+    const reminders = within(screen.getByRole('region', { name: 'Email reminders' }));
+    expect(reminders.getByText('2 days before · 9:00 AM US Central')).toBeVisible();
+    expect(reminders.getByRole('img', { name: 'Sent' })).toBeVisible();
+    expect(reminders.queryByRole('button', { name: /Add|Edit|Duplicate/ })).not.toBeInTheDocument();
+    await user.click(reminders.getByRole('button', { name: 'Remove reminder' }));
+    await user.click(within(screen.getByRole('dialog', { name: 'Remove reminder' })).getByRole('button', { name: 'Cancel' }));
+    expect(api.deleteReminder).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('checkbox', { name: 'Log only' }));
+    fireEvent.change(screen.getByLabelText(/^First due date/), { target: { value: '2027-03-01' } });
+    await user.click(screen.getByRole('button', { name: 'Save activity' }));
+    expect(await screen.findByRole('button', { name: 'Duplicate reminder' })).toBeEnabled();
+    expect(api.updateActivity).toHaveBeenLastCalledWith(1, expect.objectContaining({
+      schedule: { interval: 1, unit: 'months', firstDueDate: '2027-03-01' },
+    }));
+    expect(screen.getByRole('img', { name: 'Sent' })).toBeVisible();
+    expect(screen.queryByText('Paused (log only)')).not.toBeInTheDocument();
+    expect(api.saveReminder).not.toHaveBeenCalled();
+  });
+  it('keeps reminders paused when log-only save succeeds but reloading the activity fails', async () => {
+    const api = scheduledActivityApi();
+    api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
+    api.listReminders.mockResolvedValue([{ id: 8, daysBefore: 2, localHour: 9, timeZone: 'America/Chicago', recurring: true, delivery: null }]);
+    api.updateActivity.mockImplementation(async (_id, body) => {
+      api.getActivity.mockRejectedValue(new ApiError(503, 'Activity refresh failed.'));
+      return { ...activity, ...body, nextDueDate: null };
+    });
+    render(<TestProviders api={api} path="/activities/1"><AppRoutes /></TestProviders>);
+    expect(await screen.findByRole('button', { name: 'Add reminder' })).toBeVisible();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Log only' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save activity' }));
+    expect(await screen.findByText('Activity refresh failed.')).toBeVisible();
+    expect(screen.getByText('Next due: Not scheduled')).toBeVisible();
+    const reminders = within(screen.getByRole('region', { name: 'Email reminders' }));
+    expect(reminders.getByText('Paused (log only)')).toBeVisible();
+    expect(reminders.queryByRole('button', { name: /Add|Edit|Duplicate/ })).not.toBeInTheDocument();
+    expect(reminders.getByRole('button', { name: 'Remove reminder' })).toBeEnabled();
+  });
   it.each([[0, '12:00 AM'], [12, '12:00 PM'], [19, '7:00 PM'], [23, '11:00 PM']] as const)(
     'shows hour %s as %s in the reminder and selector', async (hour, label) => {
-      const api = testApi();
+      const api = scheduledActivityApi();
       const user = userEvent.setup();
       api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
       api.listReminders.mockResolvedValue([{ id: 1, daysBefore: 89, localHour: hour, timeZone: 'America/Chicago', recurring: false, delivery: null }]);
@@ -409,7 +473,7 @@ describe('application routes', () => {
     },
   );
   it('saves recurrence and the selected 12-hour time as a numeric hour', async () => {
-    const api = testApi();
+    const api = scheduledActivityApi();
     const user = userEvent.setup();
     api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
     render(<TestProviders api={api} path="/activities/1"><AppRoutes /></TestProviders>);
@@ -427,7 +491,7 @@ describe('application routes', () => {
     ['Retry', 'Delivery failed (temporary error)'],
     ['Failed', 'Delivery failed'],
   ] as const)('shows %s delivery and prevents editing', async (state, label) => {
-    const api = testApi();
+    const api = scheduledActivityApi();
     api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
     api.listReminders.mockResolvedValue([{ id: 1, daysBefore: 89, localHour: 19, timeZone: 'America/Chicago', recurring: false,
       delivery: { dueDate: '2027-03-04', state, attemptHour: state === 'Retry' ? '2026-12-06T02:00:00Z' : '2026-12-06T01:00:00Z' } }]);
@@ -446,7 +510,7 @@ describe('application routes', () => {
     expect(screen.getByRole('button', { name: 'Remove reminder' })).toBeEnabled();
   });
   it('allows editing a reminder without delivery attempts', async () => {
-    const api = testApi();
+    const api = scheduledActivityApi();
     const user = userEvent.setup();
     api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
     api.listReminders.mockResolvedValue([{ id: 1, daysBefore: 89, localHour: 19, timeZone: 'America/Chicago', recurring: false, delivery: null }]);
@@ -455,7 +519,7 @@ describe('application routes', () => {
     expect(screen.getByRole('dialog', { name: 'Edit reminder' })).toBeVisible();
   });
   it('duplicates a locked reminder as a new prefilled reminder', async () => {
-    const api = testApi();
+    const api = scheduledActivityApi();
     const user = userEvent.setup();
     api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
     api.listReminders.mockResolvedValue([{ id: 1, daysBefore: 89, localHour: 19, timeZone: 'America/Chicago', recurring: true,
@@ -471,7 +535,7 @@ describe('application routes', () => {
     expect(api.saveReminder).toHaveBeenCalledWith(1, null, { daysBefore: 89, localHour: 19, timeZone: 'America/Chicago', recurring: true });
   });
   it('disables duplication at the reminder limit', async () => {
-    const api = testApi();
+    const api = scheduledActivityApi();
     api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
     api.listReminders.mockResolvedValue(Array.from({ length: 5 }, (_, index) => ({
       id: index + 1, daysBefore: index, localHour: 9, timeZone: 'America/Chicago', recurring: false, delivery: null,
@@ -482,7 +546,7 @@ describe('application routes', () => {
     expect(screen.getAllByRole('button', { name: 'Duplicate reminder' }).every(button => button.hasAttribute('disabled'))).toBe(true);
   });
   it('refreshes delivery status when saving an out-of-date reminder fails', async () => {
-    const api = testApi();
+    const api = scheduledActivityApi();
     const user = userEvent.setup();
     const reminder = { id: 1, daysBefore: 89, localHour: 19, timeZone: 'America/Chicago', recurring: false, delivery: null };
     api.getReminderStatus.mockResolvedValue({ enabled: true, smtpConfigured: true });
@@ -516,7 +580,6 @@ describe('application routes', () => {
   it('logs a completion and refreshes the next due date without opening history', async () => {
     const api = testApi();
     const user = userEvent.setup();
-    const scheduledActivity = { ...activity, schedule: { interval: 1, unit: 'months', firstDueDate: '2026-11-01' }, nextDueDate: '2026-11-01' };
     api.getActivity.mockResolvedValueOnce(scheduledActivity).mockResolvedValue({ ...scheduledActivity, nextDueDate: '2026-12-08' });
     render(<TestProviders api={api} path="/activities/1"><AppRoutes /></TestProviders>);
     expect(await screen.findByRole('textbox', { name: 'Name' })).toHaveValue('Activity one');
