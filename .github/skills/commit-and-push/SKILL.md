@@ -15,7 +15,9 @@ reviewed issue, release, or Dependabot changes.
     message. Run the relevant checks before publishing.
 - `-IssueNumber`: supply the associated GitHub issue if known and not evident
     from the branch. Ask the user if the script requires an issue you cannot
-    identify. Issue-free releases and Dependabot changes can omit it.
+    identify. Use a standalone `Refs #<issue-number>` line to make the issue
+    discoverable by release PR generation. Issue-free releases and Dependabot
+    changes can omit `-IssueNumber`.
 - `-Dependabot`: use for Dependabot remediation. Put alert links in the commit
     body, not in `-IssueNumber`.
 

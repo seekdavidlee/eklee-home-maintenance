@@ -1,18 +1,19 @@
 ---
 name: request-github-code-review
-description: "Kick off GitHub Copilot code review on a verified existing PR after local review and PR creation. Use to request the remote code review agent, not the coding agent."
+description: "Kick off Balanced GitHub Copilot code review on a verified existing PR. Use for standalone requests or retries, not the coding agent."
 ---
 
 ## Goal
 
-Request code review on the verified PR returned by
+Request Balanced code review on the verified PR returned by
 [PR creation](../create-pull-request/SKILL.md), using
 [Request-CopilotReview.ps1](scripts/Request-CopilotReview.ps1).
 
 ## Inputs And Invocation
 
-Supply `Repository`, `Number`, `Source`, `Base`, and reviewed published `Head`
-from the passing PR handoff. `RepoRoot` is optional. Run from the repository root:
+Supply `Repository`, `Number`, `Source`, `Base`, and the verified published
+`Head` from the PR handoff. No local review is required. `RepoRoot` is optional.
+Run from the repository root:
 
 ```powershell
 $Arguments = @{
@@ -20,7 +21,7 @@ $Arguments = @{
     Number = $PrNumber
     Source = $Source
     Base = $Base
-    Head = $ReviewedHead
+    Head = $PublishedHead
 }
 $Preview = & ./.github/skills/request-github-code-review/scripts/Request-CopilotReview.ps1 @Arguments -WhatIf
 ```
@@ -37,12 +38,15 @@ explicit approval to repeat a completed review of the same head.
 * `Requested`: a pending request or new same-head review was observed.
 * `Blocked` or error: report the evidence or cause without claiming success.
 
-Return status, PR URL, branch pair, head, and observed evidence. Changed content
-goes back through local review. On uncertainty, rerun the preview before any
+Return status, PR URL, branch pair, head, and observed evidence. For changed
+content, verify the new PR head. On uncertainty, rerun the preview before any
 write. Stop after kickoff, not review completion; acceptance is not approval.
 Do not invoke the coding agent, merge, or auto-apply suggestions.
 
 ## Reference
 
 The official [Copilot code review guide](https://docs.github.com/en/copilot/how-tos/use-copilot-agents/request-a-code-review/use-code-review)
-documents the remote code-review capability.
+documents the remote code-review capability. The script uses the
+[Copilot review REST endpoint](https://docs.github.com/en/rest/pulls/copilot-code-review#request-a-copilot-code-review-for-a-pull-request)
+to set Balanced explicitly. If GitHub rejects the request, report the error; do
+not silently request a different effort.

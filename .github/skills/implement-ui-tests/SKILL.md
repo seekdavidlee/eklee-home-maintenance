@@ -41,7 +41,7 @@ $Specs = @('e2e/maintenance.spec.ts')
 
 When a compatible hosted workflow is available, capture scope before editing
 and publish only after reviewing the diff. This example assumes issue #60 and
-publication consent; use the actual issue and [commit reference](../create-pull-request/SKILL.md#issue-commit-references).
+publication consent; use the actual issue and [commit reference](../commit-and-push/SKILL.md#inputs).
 
 ```powershell
 $Scope = & $Runner -Action Begin -TaskFiles 'Eklee.HomeMaintenance.UI/e2e/maintenance.spec.ts'

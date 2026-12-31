@@ -3,7 +3,7 @@
 
 <#
 .SYNOPSIS
-    Requests Copilot code review on an exact, verified PR head.
+    Requests Balanced Copilot code review on an exact, verified PR head.
 .PARAMETER Repository
     Expected owner/name, verified against the checkout.
 .PARAMETER Number
@@ -13,7 +13,7 @@
 .PARAMETER Base
     Expected base branch.
 .PARAMETER Head
-    Reviewed published commit SHA.
+    Verified published commit SHA.
 .PARAMETER ReReview
     Allows an explicitly approved repeat review of an already reviewed head.
 .PARAMETER RepoRoot
@@ -65,24 +65,27 @@ if ($MyInvocation.InvocationName -ne '.') {
         Assert-SkillPullRequest $PullRequest $Context.Repository $Source $Base $Head
         $Before = Get-CopilotReviewState
         $Status = 'Preview'
+        $Request = $null
         if ($Before.Pending.Count -gt 0) { $Status = 'AlreadyPending' }
         elseif ($Before.Reviews.Count -gt 0 -and -not $ReReview) { $Status = 'ReReviewApprovalRequired' }
-        elseif ($PSCmdlet.ShouldProcess($PullRequest.html_url, 'Request Copilot code review')) {
-            $null = Invoke-SkillCommand gh @(
-                'pr', 'edit', "$Number", '--repo', $Context.Repository, '--add-reviewer', '@copilot'
+        elseif ($PSCmdlet.ShouldProcess($PullRequest.html_url, 'Request Balanced Copilot code review')) {
+            $Request = Invoke-SkillJson @(
+                'api', '--method', 'POST', '-H', 'X-GitHub-Api-Version: 2026-03-10',
+                '-f', 'review_effort=balanced', "repos/$($Context.Repository)/pulls/$Number/copilot-code-review"
             )
             $PullRequest = Get-SkillPullRequest $Context.Repository $Number
             Assert-SkillPullRequest $PullRequest $Context.Repository $Source $Base $Head
             $After = Get-CopilotReviewState
             $NewReviews = @($After.Reviews | Where-Object { $_.id -notin $Before.Reviews.id })
             $Status = 'Blocked'
-            if ($After.Pending.Count -gt 0 -or $NewReviews.Count -gt 0) { $Status = 'Requested' }
+            if (($Request.node_id -and $Request.state -eq 'PENDING') -or
+                $After.Pending.Count -gt 0 -or $NewReviews.Count -gt 0) { $Status = 'Requested' }
             $Before = $After
         }
         return [pscustomobject]@{
             Status = $Status; Repository = $Context.Repository; Number = $Number
             Url = $PullRequest.html_url; Source = $Source; Base = $Base; Head = $Head
-            Evidence = $Before
+            Evidence = $Before; Request = $Request
         }
     }
     finally {

@@ -1,6 +1,6 @@
 ---
 name: implement-issue
-description: "Implement a GitHub issue, reconcile affected documentation, and run focused validation. Use for issue implementation before local review and PR creation."
+description: "Implement a GitHub issue, reconcile affected documentation, and run focused validation before PR creation."
 ---
 
 ## Goal
@@ -43,7 +43,7 @@ in-scope failures.
 
 ## Documentation Reconciliation
 
-After implementation is consolidated and before handing off to local review,
+After implementation is consolidated and before handing off for PR creation,
 inspect the issue criteria and final changes for missing or outdated user,
 developer, and operator documentation. Cover affected behavior, API contracts,
 setup, configuration, operational guidance, and migration steps when applicable.
@@ -66,10 +66,8 @@ documentation affected by implementation or review fixes before a new handoff.
 Return repository, issue number and URL, source, release base and starting SHA,
 changed files, criterion evidence, documentation updates or a justified
 no-update result, checks, and blockers to
-[local review](../functional-implementation-code-review/SKILL.md).
-Include documentation changes in the complete proposed review snapshot.
-Carry the verified numeric issue number forward as `IssueNumber` for publication
-and require the [Issue Commit References](../create-pull-request/SKILL.md#issue-commit-references)
-policy when a later stage receives commit approval. Every issue-work commit,
-including fixes and tests, must include `#<issue-number>` in its message.
+[PR creation](../create-pull-request/SKILL.md). Include documentation changes
+in the complete proposed PR snapshot.
+Carry the verified numeric issue number forward as `IssueNumber` for the
+[commit and push skill](../commit-and-push/SKILL.md#inputs) and PR creation.
 This stage does not authorize commits, pushes, PR creation, or remote review.
