@@ -26,6 +26,8 @@ export function testApi() {
     restoreBackup: vi.fn().mockResolvedValue(undefined),
     deleteBackup: vi.fn().mockResolvedValue(undefined),
     listIntegrationKeys: vi.fn().mockResolvedValue({ items: [], page: 1, pageSize: 20, totalCount: 0 }),
+    getIntegrationProxy: vi.fn().mockResolvedValue({ trustedProxyIp: null }),
+    saveIntegrationProxy: vi.fn(),
     createIntegrationKey: vi.fn(),
     revokeIntegrationKey: vi.fn().mockResolvedValue(undefined),
     changeMigration: vi.fn().mockResolvedValue(undefined),

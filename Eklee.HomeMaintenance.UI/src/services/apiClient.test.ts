@@ -98,11 +98,16 @@ describe('authenticated live client', () => {
     await api.listIntegrationKeys({ page: 1, pageSize: 20 });
     await api.createIntegrationKey({ name: 'Reports', readActivities: true, readMaintenanceEntries: false });
     await api.revokeIntegrationKey(1);
+    await api.getIntegrationProxy();
+    await api.saveIntegrationProxy({ trustedProxyIp: '172.30.0.2' });
     expect(adapter.mock.calls.map(([request]) => [request.method, axios.getUri(request), request.headers.get('Authorization')])).toEqual([
       ['get', '/api/integration-keys?page=1&pageSize=20', 'Bearer test-access-token'],
       ['post', '/api/integration-keys', 'Bearer test-access-token'],
       ['post', '/api/integration-keys/1/revoke', 'Bearer test-access-token'],
+      ['get', '/api/integration-keys/proxy', 'Bearer test-access-token'],
+      ['put', '/api/integration-keys/proxy', 'Bearer test-access-token'],
     ]);
+    expect(adapter.mock.calls[4]?.[0].data).toBe(JSON.stringify({ trustedProxyIp: '172.30.0.2' }));
   });
   it.each(['/integration-keys/1', '/integration-keys/1/other', '/integration-keys/../revoke'])('blocks unsupported integration key path %s', async url => {
     const { client, token, adapter } = setup();

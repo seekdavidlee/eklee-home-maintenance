@@ -14,11 +14,29 @@ namespace Eklee.HomeMaintenance.Controllers;
 [ProducesResponseType<ErrorEnvelope>(401)]
 [ProducesResponseType<ErrorEnvelope>(403)]
 [ProducesResponseType<ErrorEnvelope>(503)]
-public sealed class IntegrationKeysController(IntegrationKeyService service) : ControllerBase
+public sealed class IntegrationKeysController(IntegrationKeyService service, IntegrationProxySettings proxySettings) : ControllerBase
 {
     [HttpGet]
     public Task<PagedResult<IntegrationKey>> List(int page = 1, int pageSize = 20,
         CancellationToken cancellationToken = default) => service.ListAsync(page, pageSize, cancellationToken);
+
+    [HttpGet("proxy")]
+    public async Task<IntegrationProxySetting> GetProxy(CancellationToken cancellationToken) =>
+        new(IntegrationProxySettings.FormatAddresses(await proxySettings.GetAsync(cancellationToken)));
+
+    [HttpPut("proxy")]
+    public async Task<ActionResult<IntegrationProxySetting>> SetProxy(IntegrationProxySetting request,
+        CancellationToken cancellationToken)
+    {
+        var addresses = IntegrationProxySettings.ParseAddresses(request.TrustedProxyIp);
+        if (addresses is null)
+        {
+            return BadRequest(Extensions.Envelope(ErrorCode.BAD_REQUEST, "Enter up to 16 non-loopback unicast IP addresses."));
+        }
+
+        await proxySettings.SaveAsync(addresses, cancellationToken);
+        return new IntegrationProxySetting(IntegrationProxySettings.FormatAddresses(addresses));
+    }
 
     [HttpPost]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
