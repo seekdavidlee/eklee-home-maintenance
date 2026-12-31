@@ -231,7 +231,7 @@ public sealed class ApiContractTests
         await using var connection = await factory.Storage.OpenAsync();
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT MAX(Version) FROM SchemaMigrations;";
-        Assert.Equal("20261230153124", await command.ExecuteScalarAsync());
+        Assert.Equal("20261230233531", await command.ExecuteScalarAsync());
     }
 
     [Fact]
@@ -270,10 +270,13 @@ public sealed class ApiContractTests
         var paths = json.RootElement.GetProperty("paths");
         var count = paths.EnumerateObject()
             .Sum(path => path.Value.EnumerateObject().Count(operation => methods.Contains(operation.Name)));
-        Assert.Equal(47, count);
+        Assert.Equal(49, count);
         var integrationKeys = paths.GetProperty("/api/integration-keys");
         Assert.True(integrationKeys.TryGetProperty("get", out _));
         Assert.True(integrationKeys.TryGetProperty("post", out _));
+        var integrationProxy = paths.GetProperty("/api/integration-keys/proxy");
+        Assert.True(integrationProxy.TryGetProperty("get", out _));
+        Assert.True(integrationProxy.TryGetProperty("put", out _));
         Assert.True(paths.GetProperty("/api/integration-keys/{id}/revoke").TryGetProperty("post", out _));
         Assert.True(paths.TryGetProperty("/api/access/requests/{id}/approve", out _));
         Assert.True(paths.TryGetProperty("/api/access/requests/{id}/decline", out _));

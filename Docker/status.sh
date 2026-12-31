@@ -94,17 +94,70 @@ for slot in dev release branch; do
   fi
 done
 
-if next_check=$(systemctl --user show homemaint-preview.timer \
-  --property=NextElapseUSecRealtime --value 2>/dev/null) &&
-  [[ -n "$next_check" && "$next_check" != n/a ]] &&
-  next_epoch=$(date -d "$next_check" +%s 2>/dev/null) &&
-  now_epoch=$(date +%s); then
-  remaining=$((next_epoch - now_epoch))
-  if (( remaining < 0 )); then
-    remaining=0
+report_schedule() {
+  local timer service property value next_check='' last_check='' load_state='' timer_state=''
+  local service_state='' started='' invocation='' latest next_epoch now_epoch remaining
+
+  printf '\n'
+  if ! timer=$(systemctl --user show homemaint-preview.timer \
+    --property=LoadState,SubState,LastTriggerUSec,NextElapseUSecRealtime 2>/dev/null); then
+    printf 'Next scheduled update check: cannot query user systemd timer\n'
+    return
   fi
-  printf '\nNext update check in %d mins %d secs\n' "$((remaining / 60))" "$((remaining % 60))"
-else
-  printf '\nNext scheduled update check: unavailable\n'
-fi
+  while IFS='=' read -r property value; do
+    case "$property" in
+      LoadState) load_state=$value ;;
+      SubState) timer_state=$value ;;
+      LastTriggerUSec) last_check=$value ;;
+      NextElapseUSecRealtime) next_check=$value ;;
+    esac
+  done <<< "$timer"
+
+  if [[ -n "$last_check" && "$last_check" != n/a ]]; then
+    printf 'Last scheduled update check: %s\n' "$last_check"
+  fi
+  if service=$(systemctl --user show homemaint-preview.service \
+    --property=ActiveState,ExecMainStartTimestamp,InvocationID 2>/dev/null); then
+    while IFS='=' read -r property value; do
+      case "$property" in
+        ActiveState) service_state=$value ;;
+        ExecMainStartTimestamp) started=$value ;;
+        InvocationID) invocation=$value ;;
+      esac
+    done <<< "$service"
+  fi
+
+  if [[ -n "$next_check" && "$next_check" != n/a ]]; then
+    if next_epoch=$(date -d "$next_check" +%s 2>/dev/null) && now_epoch=$(date +%s); then
+      remaining=$((next_epoch - now_epoch))
+      if (( remaining < 0 )); then
+        remaining=0
+      fi
+      printf 'Next update check in %d mins %d secs\n' "$((remaining / 60))" "$((remaining % 60))"
+    else
+      printf 'Next scheduled update check: %s\n' "$next_check"
+    fi
+  elif [[ "$timer_state" == running && -n "$service" ]]; then
+    printf 'Next scheduled update check: not yet scheduled (updater: %s)\n' "${service_state:-unknown}"
+  elif [[ "$load_state" != loaded ]]; then
+    printf 'Next scheduled update check: timer not loaded (%s)\n' "${load_state:-unknown}"
+  else
+    printf 'Next scheduled update check: none reported (timer: %s)\n' "${timer_state:-unknown}"
+  fi
+
+  if [[ "$service_state" == activating || "$service_state" == active ]]; then
+    printf 'Update in progress (started: %s)\n' "${started:-unknown}"
+    if [[ "$invocation" =~ ^[[:xdigit:]]{32}$ ]] &&
+      latest=$(journalctl --user --user-unit=homemaint-preview.service \
+        "_SYSTEMD_INVOCATION_ID=$invocation" --lines=1 --output=json --no-pager --quiet 2>/dev/null |
+        jq -er '[ (.__REALTIME_TIMESTAMP | tonumber / 1000000 | floor | todateiso8601),
+          (.MESSAGE | strings | gsub("[[:cntrl:]]"; " ")) ] | join(" | ")') && [[ -n "$latest" ]]; then
+      printf 'Latest update log: %s\n' "$latest"
+    else
+      printf 'Latest update log: no entry available for this run\n'
+    fi
+  fi
+}
+
+report_schedule
 exit "$status"

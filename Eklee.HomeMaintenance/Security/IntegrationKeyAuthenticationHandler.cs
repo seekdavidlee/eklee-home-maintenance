@@ -15,7 +15,8 @@ public sealed class IntegrationReadRequirement(string permission) : SingleUserRe
 }
 
 public sealed class IntegrationKeyAuthenticationHandler(IOptionsMonitor<AuthenticationSchemeOptions> options,
-    ILoggerFactory logger, UrlEncoder encoder, IntegrationKeyService keys) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    ILoggerFactory logger, UrlEncoder encoder, IntegrationKeyService keys, IntegrationProxySettings proxySettings)
+    : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
     public const string SchemeName = "IntegrationKey";
     public const string ReadScheme = "EntraOrIntegrationKey";
@@ -32,8 +33,8 @@ public sealed class IntegrationKeyAuthenticationHandler(IOptionsMonitor<Authenti
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
-        if (!Request.IsHttps || !HttpMethods.IsGet(Request.Method)
-            || ReadCredential(Request)?.Parameter is not { } key)
+        if (!HttpMethods.IsGet(Request.Method) || ReadCredential(Request)?.Parameter is not { } key
+            || (!Request.IsHttps && !await IsTrustedProxyHttpsAsync()))
         {
             return AuthenticateResult.Fail("Integration key authentication failed.");
         }
@@ -52,6 +53,19 @@ public sealed class IntegrationKeyAuthenticationHandler(IOptionsMonitor<Authenti
             identity.AddClaim(new Claim(PermissionClaim, IntegrationReadRequirement.MaintenanceEntries));
         }
         return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName));
+    }
+
+    private async Task<bool> IsTrustedProxyHttpsAsync()
+    {
+        var schemes = Request.Headers["X-Forwarded-Proto"];
+        if (schemes.Count != 1 || !string.Equals(schemes[0], "https", StringComparison.OrdinalIgnoreCase)
+            || Context.Connection.RemoteIpAddress is not { } peer)
+        {
+            return false;
+        }
+
+        var proxies = await proxySettings.GetAsync(Context.RequestAborted);
+        return proxies.Contains(IntegrationProxySettings.NormalizeAddress(peer));
     }
 
     protected override Task HandleChallengeAsync(AuthenticationProperties properties)
