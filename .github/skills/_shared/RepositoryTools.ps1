@@ -20,13 +20,17 @@ function Invoke-SkillCommand {
         [Parameter(Mandatory)]
         [string]$Command,
         [Parameter(Mandatory)]
-        [string[]]$Arguments
+        [string[]]$Arguments,
+        [switch]$StdoutOnly
     )
 
     $null = Get-Command $Command -ErrorAction Stop
     $Output = @(& $Command @Arguments 2>&1)
     if ($LASTEXITCODE -ne 0) {
         throw "$Command failed ($LASTEXITCODE): $($Output -join [Environment]::NewLine)"
+    }
+    if ($StdoutOnly) {
+        $Output = $Output | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] }
     }
     return ($Output -join "`n")
 }
@@ -35,7 +39,7 @@ function Invoke-SkillJson {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string[]]$Arguments)
 
-    $Output = Invoke-SkillCommand -Command gh -Arguments $Arguments
+    $Output = Invoke-SkillCommand -Command gh -Arguments $Arguments -StdoutOnly
     return ConvertFrom-Json -InputObject $Output -AsHashtable -Depth 100
 }
 
