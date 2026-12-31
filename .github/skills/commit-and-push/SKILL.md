@@ -5,61 +5,38 @@ description: "Commit and push reviewed issue, release, or Dependabot changes. Us
 
 # Commit And Push
 
-Use [Invoke-CommitAndPush.ps1](./scripts/Invoke-CommitAndPush.ps1) for issue,
-release, and Dependabot work. A separate issue is not required for Dependabot
-remediation: on the approved `security/*` branch, pass `-Dependabot` and omit
-`-IssueNumber` when there is no associated issue. Dependabot alert numbers are
-not issue numbers; link to the alerts in the commit body instead.
+Use [Invoke-CommitAndPush.ps1](./scripts/Invoke-CommitAndPush.ps1) to publish
+reviewed issue, release, or Dependabot changes.
 
-On `release/*` branches, an issue is also optional. For other work, identify the
-issue from the task or the issue branch and verify it in the repository. If a
-required issue cannot be established, ask the user; do not invent one. An
-explicit issue number must agree with the issue branch and is always verified.
+## Inputs
 
-Review the changes, run the relevant checks, and select only the task files.
-The script requires an empty index so unrelated staged changes are never
-included. It adds `Refs #<issue-number>` when an issue is associated and always
-adds the repository's generated-by footer to the supplied message. Issue-free
-release and Dependabot commits receive no automatic issue reference. Existing issue commits
-are not rewritten.
+- `-ExpectedBranch`, `-TaskFiles`, and `-Message`: the intended branch, explicit
+    repository-relative paths for the reviewed changes, and the proposed commit
+    message. Run the relevant checks before publishing.
+- `-IssueNumber`: supply the associated GitHub issue if known and not evident
+    from the branch. Ask the user if the script requires an issue you cannot
+    identify. Issue-free releases and Dependabot changes can omit it.
+- `-Dependabot`: use for Dependabot remediation. Put alert links in the commit
+    body, not in `-IssueNumber`.
 
-Run the preview from the repository root, supplying the actual branch, files,
-message, and, when needed, the verified issue number:
+An explicit commit-and-push request authorizes `-CommitAuthorized` and
+`-PushAuthorized`. Do not ask again for message approval or push confirmation.
+Do not run `Publish` on a commit-only request.
 
-```powershell
-$Preview = & ./.github/skills/commit-and-push/scripts/Invoke-CommitAndPush.ps1 `
-    -Action Preview -ExpectedBranch 'feature/60-example' `
-    -TaskFiles @('path/to/file') -Message 'fix: example' -IssueNumber 60
-$Preview | Format-List
-```
-
-Show the complete message, selected files, branch, repository, and checks to the
-user. Obtain approval for the commit and for an ordinary push to that named
-branch. After approval, pass the exact preview values:
+## Example
 
 ```powershell
 & ./.github/skills/commit-and-push/scripts/Invoke-CommitAndPush.ps1 `
-    -Action Publish -ExpectedBranch $Preview.Branch -ExpectedHead $Preview.Head `
-    -TaskFiles $Preview.TaskFiles -Message 'fix: example' `
-    -IssueNumber $Preview.IssueNumber -ApprovedMessage $Preview.Message `
-    -CommitAuthorized -PushAuthorized
+    -Action Publish -ExpectedBranch 'feature/60-example' `
+    -TaskFiles @('path/to/file') -Message 'fix: example' `
+    -CommitAuthorized -PushAuthorized -Confirm:$false
 ```
 
-For issue-free work, use the actual `release/*` or `security/*` branch and omit
-`-IssueNumber` in the preview. The preview returns `IssueNumber = 0`, which can
-be passed unchanged to Publish as shown above. For Dependabot work, pass
-`-Dependabot` to both Preview and Publish. All approval and push safeguards still
-apply.
+## Outputs
 
-The script verifies the committed message before pushing and never force-pushes,
-amends, rebases, or pushes tags. If a check fails after the commit, leave it
-local and report the failure. A successful new commit does not fix missing
-references in earlier commits; PR publication checks still apply to the entire
-source-only history.
-
-Run the isolated [commit-and-push tests](../tests/Test-CommitAndPush.ps1) after
-changing the workflow:
-
-```powershell
-& ./.github/skills/tests/Test-CommitAndPush.ps1
-```
+- `Published` includes the commit ID, repository, branch, issue number, files,
+  and final message. Report the commit ID and branch to the user.
+- `-Action Preview` is optional and read-only. It returns the final message,
+  selected files, branch, current HEAD, issue number, and push destination.
+- On failure, report the script error. If it says the push outcome is uncertain,
+  inspect remote state before retrying.

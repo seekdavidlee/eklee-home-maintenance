@@ -73,13 +73,16 @@ Assert-Test ($State.Writes -eq 0) 'Preview must not write.'
 Assert-Rejected { & $ScriptPath @Arguments -Action Preview -Dependabot } '*requires a security/* branch*'
 Assert-Rejected { & $ScriptPath @Arguments -Action Preview -IssueNumber 61 } '*does not match source branch issue*'
 Assert-Rejected { & $ScriptPath @Arguments -Action Publish } '*Separate commit and named-branch push authorization*'
+Assert-Rejected { & $ScriptPath @Arguments -Action Publish -CommitAuthorized } '*named-branch push authorization*'
 Assert-Rejected { & $ScriptPath @Arguments -Action Publish -CommitAuthorized -PushAuthorized -ExpectedHead ('c' * 40) -ApprovedMessage $Preview.Message } '*HEAD or the approved commit message differs*'
 $State.Staged = @('unrelated.txt')
-Assert-Rejected { & $ScriptPath @Arguments -Action Preview } '*index must be empty*'
+Assert-Rejected { & $ScriptPath @Arguments -Action Publish -CommitAuthorized -PushAuthorized } '*index must be empty*'
 $State.Staged = @()
-$Published = & $ScriptPath @Arguments -Action Publish -CommitAuthorized -PushAuthorized -ExpectedHead $Preview.Head -ApprovedMessage $Preview.Message -Confirm:$false
+Assert-Test ($State.Writes -eq 0) 'Rejected publications must not write.'
+$Published = & $ScriptPath @Arguments -Action Publish -CommitAuthorized -PushAuthorized -Confirm:$false
 Assert-Test ($Published.Status -eq 'Published' -and $Published.Commit -eq ('b' * 40) -and $State.Published -eq $Published.Commit) 'Authorized publication must commit and push the verified head.'
 Assert-Test ($Published.TaskFiles.Count -eq 1 -and $Published.TaskFiles[0] -eq 'docs/api.md') 'Publication must include only selected files.'
+Assert-Test ($Published.Message -ceq $Preview.Message) 'One-call publication must use the same message as Preview.'
 
 $State.Branch = 'release/1.2.0'
 $State.Staged = @()

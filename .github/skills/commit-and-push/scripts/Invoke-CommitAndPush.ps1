@@ -53,7 +53,8 @@ try {
     }
     if ($Action -eq 'Preview') { return $Preview }
     if (-not $CommitAuthorized -or -not $PushAuthorized) { throw 'Separate commit and named-branch push authorization are required.' }
-    if (-not $ExpectedHead -or $Context.Head -cne $ExpectedHead -or $ApprovedMessage -cne $FinalMessage) {
+    if (($PSBoundParameters.ContainsKey('ExpectedHead') -or $PSBoundParameters.ContainsKey('ApprovedMessage')) -and
+        ($Context.Head -cne $ExpectedHead -or $ApprovedMessage -cne $FinalMessage)) {
         throw 'HEAD or the approved commit message differs from the preview.'
     }
     if (-not $PSCmdlet.ShouldProcess("$($Context.Repository)/$ExpectedBranch", 'Commit selected files and ordinarily push')) { return $Preview }
@@ -73,7 +74,7 @@ try {
     }
     $Parent = (Invoke-SkillCommand git @('rev-parse', 'HEAD^')).Trim()
     $CommittedFiles = @((Invoke-SkillCommand git @('diff-tree', '--no-commit-id', '--name-only', '-r', '-z', $Commit)) -split "`0" | Where-Object { $_ })
-    if ($CommittedMessage -cne $FinalMessage -or $Parent -cne $ExpectedHead -or
+    if ($CommittedMessage -cne $FinalMessage -or $Parent -cne $Context.Head -or
         (Invoke-SkillCommand git @('branch', '--show-current')).Trim() -cne $ExpectedBranch -or
         @($CommittedFiles | Where-Object { $_ -cnotin $TaskFiles }).Count) {
         throw "Commit $Commit failed the post-commit check and remains local."
