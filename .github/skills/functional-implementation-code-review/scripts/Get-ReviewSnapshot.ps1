@@ -43,7 +43,7 @@ if ($MyInvocation.InvocationName -ne '.') {
             throw 'ExpectedFingerprint requires the assigned snapshot Base and the same TaskFiles selection.'
         }
         $Context = Get-SkillContext
-        $Routing = Get-SkillRouting -Source $Context.Source -Base $Base
+        $Routing = Get-SkillRouting -Source $Context.Source -Repository $Context.Repository -Base $Base
         if ($Routing.Status -eq 'BaseSelectionRequired') {
             return $Routing
         }

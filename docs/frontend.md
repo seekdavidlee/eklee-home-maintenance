@@ -173,8 +173,8 @@ migrations are applied, **Push** appears below the empty list. Back up before
 rolling back; pending migrations are applied on restart, but reapplying them
 does not restore deleted data.
 
-Once SMTP is configured, open an active activity to add, edit, or remove up to
-five reminders. Choose the calendar days before the next due date, a whole local
+Once SMTP is configured, open an active, scheduled activity to add, edit, or
+remove up to five reminders. Choose the calendar days before the next due date, a whole local
 hour, and US Eastern, Central, or Pacific time. **Recurring** is off for new
 reminders and enabled for reminders saved before the option was introduced.
 Once sent, a recurring reminder is scheduled again only when **Log completion**
@@ -184,7 +184,11 @@ one-time reminder stays sent. A reminder shows its latest delivery outcome and
 due date once an attempt is claimed. It cannot be edited
 after an attempt, including a failed attempt, even for later due dates. Duplicate
 it to create a new reminder with the same settings, subject to the five-reminder
-limit. Removing a reminder deletes its delivery records. Reminder controls are hidden if
+limit. In **Log only** mode, no reminders are sent. Saved reminders and their
+delivery history stay visible, and the reminders are marked paused. You can
+remove them, but cannot add, edit, or duplicate them until you restore a schedule.
+Restoring a schedule makes saved reminders eligible under the same delivery rules.
+Removing a reminder deletes its delivery records. Reminder controls are hidden if
 SMTP is unconfigured; saved reminders are retained. See the
 [deployment guide](deployment.md#email-reminders) for provider and delivery details.
 
@@ -193,14 +197,19 @@ with the same due date are ordered by identifier; unscheduled activities appear
 last, also ordered by identifier. The first 10 are shown initially, and **Show
 more** reveals five more at a time. When no active activities exist, the app
 opens Activities and its create dialog after a successful load. A failed load
-shows an error and retry action instead. Every activity created or edited in the
-UI has a repeat interval and first due date.
+shows an error and retry action instead.
+
+New activities default to repeating monthly, with the first due date set to
+today. Select **Log only** when creating or editing an activity to record work
+without an interval, due date, or overdue status. Clear **Log only** and supply
+the schedule fields to restore a schedule. Changing modes keeps maintenance history.
 
 To record completed work, select **Mark complete** on a dashboard tile, or use
 **Log completion** on an active activity. Confirm or change the completion date,
-optionally add notes, and select **Save entry**. The next due date updates based
-on the latest recorded completion. Until the first completion, the first due
-date is used. Dashboard tiles show the latest completion date when available.
+optionally add notes, and select **Save entry**. For scheduled activities, the
+next due date is based on the latest recorded completion, or the first due date
+when there are no completions. A log-only activity stays unscheduled after
+logging. Dashboard tiles show the latest completion date when available.
 Select **View maintenance history** to open the activity's paginated history.
 
 When creating or editing an activity, leave **Equipment** set to **No equipment**,
@@ -209,7 +218,8 @@ its serial number, manufacturer, purchase date, warranty date, warranty details,
 and additional information are optional. Additional information is limited to 300 characters.
 **Add equipment** opens a separate page. Saving returns to the activity with your
 draft restored and the new equipment selected. Canceling restores the draft and
-the previous selection. Save the activity to apply the link.
+the previous selection. Both preserve your **Log only** selection. Save the
+activity to apply the link.
 
 Names are trimmed and limited to 200 characters, and descriptions to 2,000.
 Dates use native calendar inputs and `yyyy-MM-dd` strings without timezone

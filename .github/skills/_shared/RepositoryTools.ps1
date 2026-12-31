@@ -20,13 +20,17 @@ function Invoke-SkillCommand {
         [Parameter(Mandatory)]
         [string]$Command,
         [Parameter(Mandatory)]
-        [string[]]$Arguments
+        [string[]]$Arguments,
+        [switch]$StdoutOnly
     )
 
     $null = Get-Command $Command -ErrorAction Stop
     $Output = @(& $Command @Arguments 2>&1)
     if ($LASTEXITCODE -ne 0) {
         throw "$Command failed ($LASTEXITCODE): $($Output -join [Environment]::NewLine)"
+    }
+    if ($StdoutOnly) {
+        $Output = $Output | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] }
     }
     return ($Output -join "`n")
 }
@@ -35,7 +39,7 @@ function Invoke-SkillJson {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string[]]$Arguments)
 
-    $Output = Invoke-SkillCommand -Command gh -Arguments $Arguments
+    $Output = Invoke-SkillCommand -Command gh -Arguments $Arguments -StdoutOnly
     return ConvertFrom-Json -InputObject $Output -AsHashtable -Depth 100
 }
 
@@ -102,6 +106,7 @@ function Get-SkillRouting {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Source,
+        [Parameter(Mandatory)][string]$Repository,
         [string]$Base
     )
 
@@ -115,15 +120,27 @@ function Get-SkillRouting {
             $Base = 'main'
             $Reason = 'Release branch targets main'
         }
-        elseif ($Candidates.Count -eq 1) {
+        else {
+            if ($Candidates.Count -gt 0) {
+                $ReleasePages = @(Invoke-SkillJson @('api', '--paginate', '--slurp', "repos/$Repository/releases?per_page=100"))
+                $PublishedBranches = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+                foreach ($Page in $ReleasePages) {
+                    foreach ($Release in $Page) {
+                        if (-not $Release.draft -and -not $Release.prerelease) {
+                            $null = $PublishedBranches.Add("release/$($Release.tag_name)")
+                        }
+                    }
+                }
+                $Candidates = @($Candidates | Where-Object { -not $PublishedBranches.Contains($_) })
+            }
+            if ($Candidates.Count -ne 1) {
+                return [pscustomobject]@{
+                    Status = 'BaseSelectionRequired'; Source = $Source
+                    Base = $null; Candidates = $Candidates; Reason = 'No unique active release'
+                }
+            }
             $Base = $Candidates[0]
             $Reason = 'Sole active release branch'
-        }
-        else {
-            return [pscustomobject]@{
-                Status = 'BaseSelectionRequired'; Source = $Source
-                Base = $null; Candidates = $Candidates; Reason = 'No unique active release'
-            }
         }
     }
     $null = Invoke-SkillCommand git @('check-ref-format', '--branch', $Base)

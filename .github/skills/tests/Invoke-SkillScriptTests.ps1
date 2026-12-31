@@ -7,7 +7,7 @@
 .DESCRIPTION
     Uses scope-contained fake CLIs and temporary fixture files. No GitHub writes,
     actual branch switches, package installs, or live test services are invoked.
-    Checks linked skill and agent contracts without executing an agent workflow.
+    Checks linked skill contracts without executing an agent workflow.
 .PARAMETER RepoRoot
     Repository containing the skill scripts.
 .PARAMETER Scope
@@ -59,8 +59,8 @@ function git {
     switch ($args[0]) {
         'rev-parse' {
             if ($args[1] -eq '--show-toplevel') { return $Fixture }
-            if ($args[1] -in @('refs/remotes/origin/release/1.2.0', 'refs/remotes/origin/main')) { return $SkillTestState.BaseSha }
             if ($args[1] -eq "refs/remotes/origin/$($SkillTestState.Branch)") { return $SkillTestState.Published }
+            if ($args[1] -in @('refs/remotes/origin/release/1.2.0', 'refs/remotes/origin/main')) { return $SkillTestState.BaseSha }
             return $SkillTestState.Head
         }
         'branch' { return $SkillTestState.Branch }
@@ -123,6 +123,9 @@ function gh {
         }
         'repo' {
             if ($args -contains '--jq') { return 'owner/repo' }
+            if ($args[-1] -eq 'defaultBranchRef') {
+                return (@{ defaultBranchRef = @{ name = $SkillTestState.DefaultBranch } } | ConvertTo-Json -Compress)
+            }
             if ($args -contains 'other/repo') { return '{"nameWithOwner":"other/repo","url":"https://github.com/other/repo"}' }
             return '{"nameWithOwner":"owner/repo","url":"https://github.com/owner/repo","defaultBranchRef":{"name":"main"}}'
         }
@@ -155,16 +158,28 @@ function gh {
                 $SkillTestState.ResolutionComments += @{ body = $Body }
                 return 'https://github.com/owner/repo/pull/61#issuecomment-1'
             }
-            if ($args[1] -eq 'edit') {
-                Assert-Equal $args[-1] '@copilot' 'reviewer selector'
-                $SkillTestState.Pending = $SkillTestState.AcceptRequest
-                return ''
+            if ($args[1] -eq 'create' -and $SkillTestState.ReleaseIssueFixture) {
+                $SkillTestState.CreatedReleaseBody = $args[[array]::IndexOf($args, '--body') + 1]
+                if (-not $SkillTestState.ReturnStaleReleaseBody) {
+                    $SkillTestState.ResolutionPr.body = $SkillTestState.CreatedReleaseBody
+                }
             }
             return 'https://github.com/owner/repo/pull/61'
         }
         'api' {
             $Endpoint = $args[-1]
             if ($SkillTestState.ApiFailure) { $global:LASTEXITCODE = 1; return 'API denied' }
+            if ($Endpoint -eq 'repos/owner/repo/pulls/61/copilot-code-review') {
+                Assert-Equal $args[2] 'POST' 'Copilot review request is a POST'
+                Assert-Equal ($args -contains 'review_effort=balanced') $true 'explicit Balanced review effort'
+                $SkillTestState.GhWrites++
+                if ($SkillTestState.AcceptRequest) {
+                    $SkillTestState.Pending = $true
+                    return '{"node_id":"review-request","state":"PENDING"}'
+                }
+                $global:LASTEXITCODE = 1
+                return 'Review request denied'
+            }
             if ($args[1] -eq 'graphql') {
                 Assert-Equal ($args -contains '--paginate' -and $args -contains '--slurp') $true 'paginated closing links'
                 Assert-Equal ($Endpoint -match 'closingIssuesReferences\(first: 100, after: \$endCursor\)') $true 'structured closing-link query'
@@ -173,10 +188,17 @@ function gh {
             if ($Endpoint -match '/(?:pulls|reviews|alerts)\?') {
                 Assert-Equal ($args -contains '--paginate' -and $args -contains '--slurp') $true 'paginated collection'
             }
+            if ($Endpoint -eq 'repos/owner/repo/releases?per_page=100') {
+                Assert-Equal ($args -contains '--paginate' -and $args -contains '--slurp') $true 'paginated releases'
+                return (ConvertTo-Json -InputObject $SkillTestState.ReleasePages -Depth 10 -Compress)
+            }
             if ($Endpoint -like '*requested_reviewers') {
                 $Users = @()
                 if ($SkillTestState.Pending) { $Users = @(@{ login = 'copilot-pull-request-reviewer[bot]' }) }
                 return (@{ users = $Users } | ConvertTo-Json -Depth 10 -Compress)
+            }
+            if ($Endpoint -match '/commits/[a-f0-9]+/pulls\?') {
+                return ConvertTo-TestPages $SkillTestState.AssociatedReleasePrs
             }
             if ($Endpoint -match '/reviews\?') { return ConvertTo-TestPages $SkillTestState.Reviews }
             if ($Endpoint -match '/pulls\?') { return ConvertTo-TestPages $SkillTestState.SourcePrs }
@@ -279,6 +301,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     $SkillTestState = @{
         Branch = 'feature/60'; Head = ('a' * 40); Published = ('a' * 40); BaseSha = ('b' * 40)
         Releases = @('release/1.2.0'); Worktree = ''; Working = @(); Committed = @('LICENSE'); Untracked = @()
+        ReleasePages = @()
         GhWrites = 0; GitWrites = 0; Pending = $false; AcceptRequest = $true; Reviews = @(); SourcePrs = @()
         AuthFailure = $false; ApiFailure = $false; FetchFailure = $false; NativeFailure = $false
         IssueUrl = 'https://github.com/owner/repo/issues/60'; Passed = 2; Skipped = 0; Alerts = @()
@@ -307,6 +330,13 @@ if ($MyInvocation.InvocationName -ne '.') {
         Assert-Throws { Assert-ReleaseApplicationVersion -Source 'release/1.2.0' -Base 'main' -Commit $SkillTestState.Head } '*Cannot read committed application version metadata*'
         Assert-ReleaseApplicationVersion -Source 'feature/60' -Base 'main' -Commit $SkillTestState.Head
         Assert-ReleaseApplicationVersion -Source 'release/1.2.0' -Base 'other' -Commit $SkillTestState.Head
+        $SkillTestState.DefaultBranch = 'main'
+        Assert-ReleaseDefaultBranch -Repository 'owner/repo' -Source 'release/1.2.0' -Base 'main'
+        $SkillTestState.DefaultBranch = 'trunk'
+        Assert-Throws { Assert-ReleaseDefaultBranch -Repository 'owner/repo' -Source 'release/1.2.0' -Base 'main' } '*not the GitHub default branch*'
+        Assert-ReleaseDefaultBranch -Repository 'owner/repo' -Source 'release/1.2.0' -Base 'trunk'
+        Assert-ReleaseDefaultBranch -Repository 'owner/repo' -Source 'feature/60' -Base 'main'
+        $SkillTestState.DefaultBranch = 'main'
         $script:Assertions += 2
         foreach ($Type in @('feature', 'fix', 'doc', 'refactor')) {
             Assert-Equal (Get-SkillCommitIssue -Source "$Type/60-example") 60 "$Type resolves commit issue"
@@ -428,8 +458,27 @@ if ($MyInvocation.InvocationName -ne '.') {
         Assert-Equal (& $BranchScript -Issue 60 -Type fix -RepoRoot $Fixture).Status 'BaseSelectionRequired' 'branch lookup without a release'
         $SkillTestState.Releases = @('release/1.2.0', 'release/1.3.0')
         Assert-Equal (& $BranchScript -Issue 60 -Type fix -RepoRoot $Fixture).Status 'BaseSelectionRequired' 'ambiguous branch release'
-        Assert-Equal (& $BranchScript -Issue 60 -Type doc -Base release/1.2.0 -RepoRoot $Fixture).Base 'release/1.2.0' 'explicit branch release selection'
+        $SkillTestState.Releases = @('release/1.1.0', 'release/1.2.0')
+        $SkillTestState.ReleasePages = @(
+            @(
+                @{ tag_name = '1.2.0'; draft = $true; prerelease = $false }
+                @{ tag_name = '1.2.0-preview'; draft = $false; prerelease = $true }
+            ),
+            @(@{ tag_name = '1.1.0'; draft = $false; prerelease = $false })
+        )
+        $AfterPublication = & $BranchScript -Issue 60 -Type fix -RepoRoot $Fixture
+        Assert-Equal $AfterPublication.Status 'Resolved' 'published branch does not cause ambiguity'
+        Assert-Equal $AfterPublication.Base 'release/1.2.0' 'draft and preview do not retire a release branch'
         $SkillTestState.Releases = @('release/1.2.0')
+        $SkillTestState.ReleasePages = ,@(@{ tag_name = '1.2.0'; draft = $false; prerelease = $false })
+        $OnlyPublished = & $BranchScript -Issue 60 -Type fix -RepoRoot $Fixture
+        Assert-Equal $OnlyPublished.Status 'BaseSelectionRequired' 'only published release is not selected'
+        Assert-Equal $OnlyPublished.Candidates.Count 0 'published branches are not offered'
+        Assert-Equal (& $BranchScript -Issue 60 -Type doc -Base release/1.2.0 -RepoRoot $Fixture).Base 'release/1.2.0' 'explicit published release selection'
+        $SkillTestState.ReleasePages = @()
+        $SkillTestState.ApiFailure = $true
+        Assert-Throws { & $BranchScript -Issue 60 -Type fix -RepoRoot $Fixture } '*API denied*'
+        $SkillTestState.ApiFailure = $false
         $SkillTestState.FetchFailure = $true
         Assert-Throws { & $BranchScript @BranchArguments -Confirm:$false } '*fetch failed*'
         $SkillTestState.FetchFailure = $false
@@ -514,7 +563,12 @@ if ($MyInvocation.InvocationName -ne '.') {
         Assert-Equal ((& $SnapshotScript -RepoRoot $Fixture).Snapshot.Fingerprint -ne $Snapshot.Fingerprint) $true 'changed content invalidates review'
         Set-Content -LiteralPath (Join-Path $Fixture 'LICENSE') -Value 'fixture' -NoNewline
         $SkillTestState.Head = ('a' * 40)
-        $PrArguments = @{ Action = 'Create'; Base = 'release/1.2.0'; Title = 'Example'; BodyFile = (Join-Path $Fixture 'LICENSE'); ReviewedFingerprint = $Snapshot.Fingerprint; RepoRoot = $Fixture }
+        $PrArguments = @{ Action = 'Preview'; Base = 'release/1.2.0'; Title = 'Example'; BodyFile = (Join-Path $Fixture 'LICENSE'); RepoRoot = $Fixture }
+        $InitialPreview = & $PrScript @PrArguments
+        Assert-Equal $InitialPreview.Status 'Preview' 'PR preview needs no local review'
+        $PrArguments.Action = 'Create'
+        Assert-Throws { & $PrScript @PrArguments -WhatIf } '*fingerprint returned by Preview*'
+        $PrArguments.ExpectedFingerprint = $InitialPreview.Fingerprint
         $PrPreview = & $PrScript @PrArguments -WhatIf
         Assert-Equal $PrPreview.Status 'Preview' 'PR creation preview'
         Assert-Equal $SkillTestState.GhWrites 0 'PR preview has no write'
@@ -527,9 +581,9 @@ if ($MyInvocation.InvocationName -ne '.') {
         Assert-Equal (& $PrScript @PrArguments -WhatIf).Status 'Preview' 'PR preview accepts an inline issue reference'
         $SkillTestState.CommitMessage = "feat: implement issue`n`nRefs #60"
         Assert-Throws { & $PrScript @PrArguments -IssueNumber 61 -WhatIf } '*does not match source branch issue*'
-        $PrArguments.ReviewedFingerprint = 'stale'
-        Assert-Throws { & $PrScript @PrArguments -WhatIf } '*changed after local review*'
-        $PrArguments.ReviewedFingerprint = $Snapshot.Fingerprint
+        $PrArguments.ExpectedFingerprint = 'stale'
+        Assert-Throws { & $PrScript @PrArguments -WhatIf } '*changed since Preview*'
+        $PrArguments.ExpectedFingerprint = $InitialPreview.Fingerprint
         $SkillTestState.Published = 'old'
         Assert-Throws { & $PrScript @PrArguments -WhatIf } '*not the published source tip*'
         $SkillTestState.Published = $SkillTestState.Head
@@ -549,7 +603,72 @@ if ($MyInvocation.InvocationName -ne '.') {
         $SkillTestState.SourcePrs = @((New-TestPullRequest), (New-TestPullRequest))
         Assert-Equal (& $PrScript @PrArguments -WhatIf).Status 'PullRequestSelectionRequired' 'multiple PRs'
         $SkillTestState.SourcePrs = @()
-        Assert-Equal (& $PrScript @PrArguments -Confirm:$false).Status 'Created' 'mocked PR creation'
+        $PrArguments.RequestCopilotReview = $true
+        Assert-Equal (& $PrScript @PrArguments -WhatIf).Status 'Preview' 'combined create preview'
+        Assert-Equal $SkillTestState.GhWrites 0 'combined preview does not request review'
+        $CreatedPr = & $PrScript @PrArguments -Confirm:$false
+        Assert-Equal $CreatedPr.Status 'Created' 'mocked PR creation'
+        Assert-Equal $CreatedPr.CopilotReview.Status 'Requested' 'created PR starts review'
+        $SkillTestState.SourcePrs = @((New-TestPullRequest))
+        $WritesAfterCreation = $SkillTestState.GhWrites
+        $ReusedPreview = & $PrScript @PrArguments -WhatIf
+        Assert-Equal ($null -eq $ReusedPreview.CopilotReview) $true 'reuse dry run does not invoke review'
+        Assert-Equal (& $PrScript @PrArguments -Confirm:$false).CopilotReview.Status 'AlreadyPending' 'reuse avoids duplicate review'
+        Assert-Equal $SkillTestState.GhWrites $WritesAfterCreation 'pending review means no more writes'
+        $SkillTestState.Pending = $false
+        $SkillTestState.AcceptRequest = $false
+        $ReusedPr = & $PrScript @PrArguments -Confirm:$false
+        Assert-Equal $ReusedPr.Status 'Reused' 'review failure preserves PR outcome'
+        Assert-Equal $ReusedPr.CopilotReview.Status 'Blocked' 'review failure reported separately'
+        $SkillTestState.AcceptRequest = $true
+
+        $SavedState = $SkillTestState.Clone()
+        try {
+            $SkillTestState.ReleaseIssueFixture = $true
+            $SkillTestState.DefaultBranch = 'main'
+            $SkillTestState.PackageJson = '{"version":"1.2.0"}'
+            $SkillTestState.LockJson = '{"version":"1.2.0","packages":{"":{"version":"1.2.0"}}}'
+            $SkillTestState.SourcePrs = @()
+            $SkillTestState.ResolutionPr = New-TestPullRequest
+            $SkillTestState.ResolutionPr.head.ref = 'release/1.2.0'
+            $SkillTestState.ResolutionPr.base.ref = 'main'
+            $SkillTestState.Branch = 'release/1.2.0'
+            $SkillTestState.CommitMessage = 'feat: unrelated (#999)'
+            $SkillTestState.AssociatedReleasePrs = @(@{
+                body = "Refs #60`nRefs #60`nRefs #59`nRelated to #999"
+                merged_at = '2026-12-01T00:00:00Z'; base = @{ ref = 'release/1.2.0'; repo = @{ full_name = 'owner/repo' } }
+            })
+            $SkillTestState.ResolutionIssues = @{ 59 = @{ number = 59 }; 60 = @{ number = 60 } }
+            $ReleaseArgs = @{ Action = 'Preview'; Base = 'main'; Title = 'Example'; BodyFile = (Join-Path $Fixture 'LICENSE'); RepoRoot = $Fixture }
+            $WritesBeforeRelease = $SkillTestState.GhWrites
+            $ReleasePreview = & $PrScript @ReleaseArgs
+            Assert-Equal ($ReleasePreview.ClosingIssues -join ',') '59,60' 'release discovers distinct verified issues, not incidental numbers'
+            Assert-Equal $ReleasePreview.Body "## Issues Closed On Merge`n`nCloses #59`nCloses #60`n`nfixture" 'preview generates the final release body'
+            Assert-Equal (Format-ReleasePullRequestBody -Body '```text' -ClosingIssues 59) "## Issues Closed On Merge`n`nCloses #59`n`n$('```text')" 'draft fences cannot enclose generated references'
+            Assert-Throws { Format-ReleasePullRequestBody -Body 'Closes: #999' -ClosingIssues 59 } '*script generates them*'
+            $SkillTestState.ResolutionIssues[59].pull_request = @{}
+            Assert-Throws { & $PrScript @ReleaseArgs } '*#59 is not an issue*'
+            $SkillTestState.ResolutionIssues[59].Remove('pull_request')
+            $AssociatedPrs = $SkillTestState.AssociatedReleasePrs
+            $SkillTestState.AssociatedReleasePrs = @()
+            $SkillTestState.CommitMessage = "feat: release issues`n`nRefs #59`nRefs #60"
+            Assert-Throws { & $PrScript @ReleaseArgs } '*no unique associated PR*'
+            $SkillTestState.CommitMessage = 'chore: no issue references (#999)'
+            Assert-Equal (& $PrScript @ReleaseArgs).Body "## Issues Closed On Merge`n`nNone`n`nfixture" 'release with no issues'
+            $ReleaseArgs.Action = 'Create'
+            $ReleaseArgs.ExpectedFingerprint = $ReleasePreview.Fingerprint
+            Assert-Throws { & $PrScript @ReleaseArgs -WhatIf } '*changed since Preview*'
+            $SkillTestState.CommitMessage = "feat: release issues`n`nRefs #59`nRefs #60"
+            $SkillTestState.AssociatedReleasePrs = $AssociatedPrs
+            Assert-Equal $SkillTestState.GhWrites $WritesBeforeRelease 'release validation and preview are read-only'
+            $SkillTestState.ReturnStaleReleaseBody = $true
+            Assert-Throws { & $PrScript @ReleaseArgs -RequestCopilotReview -Confirm:$false } '*Created release PR body differs from Preview*'
+            Assert-Equal $SkillTestState.GhWrites ($WritesBeforeRelease + 1) 'verification failure does not start Copilot review'
+            $SkillTestState.ReturnStaleReleaseBody = $false
+            Assert-Equal (& $PrScript @ReleaseArgs -Confirm:$false).Status 'Created' 'release creation verifies live body'
+            Assert-Equal $SkillTestState.CreatedReleaseBody $ReleasePreview.Body 'create sends the exact preview body'
+        }
+        finally { $SkillTestState = $SavedState }
 
         if ($Scope -ne 'CommitReference') {
         $ReviewArguments = @{ Repository = 'owner/repo'; Number = 61; Source = 'feature/60'; Base = 'release/1.2.0'; Head = $SkillTestState.Head; RepoRoot = $Fixture }
@@ -564,7 +683,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         Assert-Equal (& $ReviewScript @ReviewArguments -Confirm:$false).Status 'Requested' 'observed request'
         $SkillTestState.Pending = $false
         $SkillTestState.AcceptRequest = $false
-        Assert-Equal (& $ReviewScript @ReviewArguments -Confirm:$false).Status 'Blocked' 'unobserved request is not success'
+        Assert-Throws { & $ReviewScript @ReviewArguments -Confirm:$false } '*Review request denied*'
         $ReviewArguments.Head = 'stale'
         Assert-Throws { & $ReviewScript @ReviewArguments -WhatIf } '*differs from the reviewed handoff*'
 
@@ -828,65 +947,27 @@ if ($MyInvocation.InvocationName -ne '.') {
         $SecurityBody = Get-Content -LiteralPath (Join-Path $Scripts 'security-implementation-code-review/SKILL.md') -Raw
         $PerformanceBody = Get-Content -LiteralPath (Join-Path $Scripts 'performance-implementation-code-review/SKILL.md') -Raw
         $ImplementationBody = Get-Content -LiteralPath (Join-Path $Scripts 'implement-issue/SKILL.md') -Raw
-        $AgentPath = Join-Path $RepoRoot '.github/agents/implement-issue.agent.md'
-        $AgentBody = Get-Content -LiteralPath $AgentPath -Raw
         $PrBody = Get-Content -LiteralPath (Join-Path $Scripts 'create-pull-request/SKILL.md') -Raw
         Assert-Equal ($PerformanceBody -match '(?m)^name: performance-implementation-code-review\r?$') $true 'performance skill discovery name'
         Assert-Equal ($PerformanceBody -match 'Only verified documentation-only changes may skip this review') $true 'performance only documentation exception'
         Assert-Equal ($PerformanceBody -match '(?s)Mixed or uncertain changes require\s+performance review') $true 'mixed and uncertain changes require performance review'
         Assert-Equal ($PerformanceBody -match '(?s)Finding no performance-sensitive changes.*?not an additional skip reason') $true 'no performance findings cannot bypass review'
         Assert-Equal ($PerformanceBody -match '(?s)SkippedDocumentationOnly.*?fingerprint,\s+complete file inventory, and evidence') $true 'performance exception evidence'
-        Assert-Equal ($AgentBody -match '(?s)5\. Dispatch.*?\[performance-implementation-code-review\].*?6\. Wait for all three review results') $true 'performance review participates in joined review gate'
-        Assert-Equal ($AgentBody -match '(?s)7\. Resume `create-pull-request`.*?security and performance evidence.*?same snapshot\s+fingerprint') $true 'publication requires matching performance evidence'
-        Assert-Equal ($AgentBody -match '(?s)require performance review; no other skip reason is permitted') $true 'agent performance exception boundary'
-        Assert-Equal ($PrBody -match '\[performance review\]\(../performance-implementation-code-review/SKILL.md\)') $true 'PR skill loads performance review'
-        Assert-Equal ($PrBody -match '(?s)verify all three\s+review dispositions before Preview/Create') $true 'PR caller checks all local review verdicts'
-        Assert-Equal ($AgentBody -match '(?s)^---\r?\nname: Issue Implementation Coordinator\r?\ndescription: .+?\r?\nargument-hint: .+?\r?\ndisable-model-invocation: true\r?\n---') $true 'implementation agent frontmatter'
-        Assert-Equal (([regex]::Matches($AgentBody, '(?m)^[1-8]\. ')).Count) 8 'coordinator includes a dedicated documentation stage'
-        Assert-Equal ($AgentBody -match '(?s)1\. Use \[create-issue-branch\].*?verified branch-provenance evidence.*?2\. Use \[implement-issue\]') $true 'branch provenance precedes implementation'
-        Assert-Equal ($AgentBody -match '(?s)4\. Load \[create-pull-request\].*?base-resolution phase.*?Get-ReviewSnapshot\.ps1.*?once with that resolved base.*?Require\s+`Captured`.*?5\. Dispatch') $true 'routing and shared snapshot precede parallel reviews'
-        Assert-Equal ($AgentBody -match '(?s)5\. Dispatch three independent, read-only reviews in parallel.*?functional-implementation-code-review.*?security-implementation-code-review.*?performance-implementation-code-review') $true 'three review skills dispatch in parallel'
-        Assert-Equal ($AgentBody -match '(?s)same complete snapshot and fingerprint from step 4;\s+none waits for another review') $true 'parallel reviewers share input without result dependencies'
-        Assert-Equal ($AgentBody -match '(?s)Require functional\s+`Pass`.*?Require security and performance `Pass`.*?each skill\s+independently verifies.*?SkippedDocumentationOnly') $true 'parallel review retains independent disposition gates'
-        Assert-Equal ($AgentBody -match '(?s)6\. Wait for all three review results before editing source or proceeding') $true 'coordinator joins all reviewers before fixes'
-        Assert-Equal ($AgentBody -match 'Missing, blocked, stale, or incomplete evidence blocks publication') $true 'incomplete round cannot pass publication gate'
-        Assert-Equal ($AgentBody -match '(?s)Recheck\s+the current snapshot with the same base and scope.*?discard the round.*?return to step 3') $true 'snapshot drift invalidates review round'
-        Assert-Equal ($AgentBody -match '(?s)After any review fix, return to step 3 for affected\s+documentation reconciliation, then repeat steps 4 through 6 with a fresh\s+complete snapshot and all applicable local reviews in parallel.*?reclassification of documentation-only exceptions') $true 'fixes require documentation closure and fresh parallel review evidence'
-        Assert-Equal ($AgentBody -match '(?s)serialize checks sharing build outputs, caches,\s+services, or report files') $true 'parallel reviews serialize shared mutable checks'
-        Assert-Equal ($AgentBody -match '(?s)If parallel delegation is unavailable, perform all three skills\s+sequentially against the same snapshot and disclose the fallback') $true 'fallback retains complete review scope'
-        Assert-Equal ($AgentBody -match 'Complete each gate before proceeding; delegation does not change stage order') $false 'obsolete sequential review constraint removed'
+        Assert-Equal ($PrBody -match '(?s)Local code review is not a\s+prerequisite for PR creation') $true 'PR skill does not require local review'
+        Assert-Equal ($PrBody -match '-ExpectedFingerprint \$Preview.Fingerprint -RequestCopilotReview -Confirm:\$false') $true 'PR skill requests Balanced review in the authorized create call'
         foreach ($ReviewBody in @($FunctionalBody, $SecurityBody, $PerformanceBody)) {
             Assert-Equal ($ReviewBody -match 'snapshot from the coordinating caller|snapshot from the coordinating caller or') $true 'review skill accepts coordinator-owned snapshot'
             Assert-Equal ($ReviewBody -match '(?s)do not substitute a different fingerprint') $true 'review skill rejects assigned snapshot drift'
             Assert-Equal ($ReviewBody -match '(?s)For standalone review without a supplied snapshot.*?Get-ReviewSnapshot\.ps1') $true 'review skill retains standalone snapshot capture'
         }
-        Assert-Equal ($AgentBody -match '(?s)8\. Use \[request-github-code-review\].*?successful creation or verified reuse') $true 'remote review follows verified PR'
-        Assert-Equal ($AgentBody -match '(?s)without a separate\s+branch-creation approval when all prerequisite checks pass') $true 'coordinator proceeds after branch prerequisites pass'
-        Assert-Equal ($AgentBody -match '(?s)issue implementation request authorizes verified local branch creation and\s+implementation') $true 'implementation request authorizes local work'
-        Assert-Equal ($AgentBody -match '(?s)alone does not authorize commits, pushes,\s+PR creation, or remote review requests') $true 'coordinator preserves publication approvals'
         $BranchBody = Get-Content -LiteralPath (Join-Path (Split-Path $BranchScript -Parent) '../SKILL.md') -Raw
         Assert-Equal ($BranchBody -match '(?s)without a separate branch-creation approval.*?resolve-only request\s+remains read-only.*?Honor explicit user limits') $true 'branch skill respects request authority and explicit limits'
         Assert-Equal ($BranchBody -match '-ExpectedBaseSha \$Branch.BaseSha -Confirm:\$false') $true 'branch skill creates from verified proposal without prompting'
-        Assert-Equal ($AgentBody -match 'Implement units sequentially on the verified issue branch') $true 'units retain verified branch ownership'
-        Assert-Equal ($AgentBody -match '(?s)Unit-level checks and reviews\s+do not replace the complete proposed PR reviews') $true 'unit results cannot bypass final reviews'
-        Assert-Equal ($AgentBody -match 'This workflow does not create worker branches or worktrees') $true 'conversion does not authorize worktree fan-out'
-        Assert-Equal ($AgentBody -match '(?s)Reviewers do not edit\s+source, publish, or delegate further') $true 'review delegation remains read-only and bounded'
-        Assert-Equal ($ImplementationBody -match '(?s)## Documentation Reconciliation\s+After implementation is consolidated and before handing off to local review') $true 'implementation reconciles documentation before review'
+        Assert-Equal ($ImplementationBody -match '(?s)## Documentation Reconciliation\s+After implementation is consolidated and before handing off for PR creation') $true 'implementation reconciles documentation before PR creation'
         Assert-Equal ($ImplementationBody -match '(?s)missing tooling or unexecuted required\s+checks block completion unless the user explicitly defers a specific check.*?each deferred check as an unverified follow-up rather than a blocker to\s+local review or PR creation.*?Never report deferred checks as passed') $true 'explicitly deferred checks remain visible without blocking review'
         Assert-Equal ($ImplementationBody -match '(?s)Update existing documentation first; create a new page only when.*?Verify links and examples.*?run applicable documentation checks') $true 'documentation updates reuse existing pages and require validation'
         Assert-Equal ($ImplementationBody -match '(?s)unresolved required documentation gaps block the handoff.*?When no updates are needed, return a justified no-update result') $true 'documentation handoff requires closure or justified no-update evidence'
-        Assert-Equal ($ImplementationBody -match 'Include documentation changes in the complete proposed review snapshot') $true 'documentation participates in complete review scope'
-        Assert-Equal ($AgentBody -match '(?s)2\. Use \[implement-issue\].*?documentation closure in step 3 before handing off to local review\.\s+3\. Complete.*?\[documentation reconciliation\].*?consolidation and before review.*?4\. Load') $true 'dedicated documentation reconciliation precedes snapshot capture'
-        Assert-Equal ($AgentBody -match '(?s)3\. Complete.*?Require documentation evidence: updated\s+files, addressed and unresolved gaps, and check results, or a justified\s+no-update result tied to the issue criteria, changed behavior, and existing\s+documentation inspected') $true 'documentation stage requires updates or justified no-update evidence'
-        Assert-Equal ($AgentBody -match '(?s)3\. Complete.*?Missing required documentation checks or unresolved\s+required gaps block step 4.*?Carry the evidence and changed files forward') $true 'documentation gaps block snapshot handoff'
-        Assert-Equal ($AgentBody -match '(?m)^## Documentation Closure\s*$|documentation closure rules above') $false 'documentation closure is consolidated into workflow steps'
-        Assert-Equal ($AgentBody -match '(?s)7\. Resume `create-pull-request`.*?only after a final read-only documentation gap check confirms\s+documentation matches the final implementation, including review fixes\..*?8\. Use') $true 'publication requires final read-only documentation check'
-        Assert-Equal ($AgentBody -match '(?s)7\. Resume `create-pull-request`.*?If required gaps remain or documentation edits are needed, return to step 3,\s+rerun affected validation and steps 4 through 6 against a fresh complete\s+snapshot fingerprint, then repeat the final documentation check\. Unresolved\s+required documentation gaps block publication\..*?8\. Use') $true 'late documentation edits require fresh validation and reviews before publication'
-        Assert-Equal ($AgentBody -match '(?s)complete proposed PR reviews in steps 4 through 6.*?separate reviewer context for each of the three parallel reviews in step 5') $true 'review coordination references shifted stages'
-        Assert-Equal ($AgentBody -match '(?s)## Completion Report.*?Report documentation updates or a justified no-update result, documentation\s+check results, and unresolved gaps') $true 'completion reports documentation evidence and gaps'
-        foreach ($Link in [regex]::Matches($AgentBody, '\]\(([^)#]+)(?:#[^)]*)?\)')) {
-            Assert-Equal (Test-Path -LiteralPath (Join-Path (Split-Path $AgentPath -Parent) $Link.Groups[1].Value)) $true 'implementation agent reference'
-        }
+        Assert-Equal ($ImplementationBody -match 'Include documentation changes\s+in the complete proposed PR snapshot') $true 'documentation participates in complete PR scope'
         }
 
         & {
@@ -1080,16 +1161,18 @@ if ($MyInvocation.InvocationName -ne '.') {
                 $HostedState.Unmerged = ''
                 Assert-Throws { Assert-UiTaskScope $null $Context $HostedState.Urls[0] @('LICENSE') } '*original Begin task scope*'
                 $Scope = [pscustomobject]@{
-                    Status = 'ScopeCaptured'; Repository = 'owner/repo'; Source = 'feature/60'
+                    Status = 'ScopeCaptured'; Repository = 'owner/repo'; Source = 'feature/60'; TaskFiles = @('LICENSE')
                     PushUrl = $HostedState.Urls[0]; InitialDirtyFiles = @('LICENSE'); TestUrl = 'https://branch.example'
                 }
                 Assert-Throws { Assert-UiTaskScope $Scope $Context $HostedState.Urls[0] @('LICENSE') } '*pre-existing edits*'
+                $Scope.TaskFiles = @('license')
                 if ($IsWindows) {
                     Assert-Throws { Assert-UiTaskScope $Scope $Context $HostedState.Urls[0] @('license') } '*pre-existing edits*'
                 }
                 else {
                     Assert-UiTaskScope $Scope $Context $HostedState.Urls[0] @('license')
                 }
+                $Scope.TaskFiles = @('LICENSE')
                 $Scope.InitialDirtyFiles = @('unrelated.txt')
                 Assert-UiTaskScope $Scope $Context $HostedState.Urls[0] @('LICENSE')
                 $HostedState.ConfiguredTarget = 'https://other.example/'
@@ -1106,11 +1189,11 @@ if ($MyInvocation.InvocationName -ne '.') {
                 Assert-Equal $HostedState.Writes 0 'hosted guard tests never commit or push'
                 $Context.Source = 'feature/60'
                 foreach ($Package in @('typescript', 'eslint', '@playwright/test')) {
-                    $PackageDirectory = Join-Path $Fixture "Eklee.KeyVault.UI/node_modules/$Package"
+                    $PackageDirectory = Join-Path $Fixture "Eklee.HomeMaintenance.UI/node_modules/$Package"
                     $null = [IO.Directory]::CreateDirectory($PackageDirectory)
                     Set-Content -LiteralPath (Join-Path $PackageDirectory 'package.json') -Value '{}'
                 }
-                $SpecDirectory = Join-Path $Fixture 'Eklee.KeyVault.UI/e2e'
+                $SpecDirectory = Join-Path $Fixture 'Eklee.HomeMaintenance.UI/e2e'
                 $null = [IO.Directory]::CreateDirectory($SpecDirectory)
                 Set-Content -LiteralPath (Join-Path $SpecDirectory 'categories-crud.spec.ts') -Value 'fixture'
                 $HostedState.Dirty = @('unrelated.txt')
@@ -1119,6 +1202,7 @@ if ($MyInvocation.InvocationName -ne '.') {
                 Assert-Equal $Begin.Repository 'owner/repo' 'Begin resolves repository input'
                 Assert-Equal $Begin.Source 'feature/60' 'Begin resolves source branch input'
                 Assert-Equal $Begin.TestUrl 'https://branch.example' 'Begin captures configured cloud target'
+                Assert-Equal ($Begin.TaskFiles -join ',') 'LICENSE' 'Begin captures exact task files'
                 Assert-Equal ($Begin.InitialDirtyFiles -join ',') 'unrelated.txt' 'Begin preserves initial dirty file evidence'
                 $PublishArgs = @{
                     Action = 'Publish'; Repository = 'owner/repo'; ExpectedBranch = 'feature/60'
@@ -1130,6 +1214,11 @@ if ($MyInvocation.InvocationName -ne '.') {
                 Assert-Throws { & $HostedScript @PublishArgs -Confirm:$false } "*include '#60'*"
                 Assert-Equal $HostedState.Writes 0 'missing commit issue blocks staging and publication'
                 $PublishArgs.Message = $ValidMessage
+                $PublishArgs.TaskFiles = @('LICENSE', 'unrelated.txt')
+                Assert-Throws { & $HostedScript @PublishArgs -Confirm:$false } '*Task files must match the original Begin scope*'
+                Assert-Equal $HostedState.Writes 0 'expanded file scope never staged'
+                Assert-Equal $HostedState.LocalChecks 0 'expanded file scope rejected before validation'
+                $PublishArgs.TaskFiles = @('LICENSE')
                 Assert-Equal (& $HostedScript @PublishArgs -WhatIf).Status 'Preview' 'publish preview does not commit or push'
                 Assert-Equal $HostedState.Writes 0 'publication preview has no Git mutations'
                 Assert-Equal $HostedState.LocalChecks 0 'publication preview has no local check side effects'

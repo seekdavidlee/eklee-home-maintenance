@@ -8,7 +8,7 @@
 .DESCRIPTION
     Accepts either a stable semantic version or a semantic-version increment
     (major, minor, or patch). Increment requests are calculated from the highest
-    existing release branch. The script completes its read-only Git and GitHub
+    existing release branch or stable tag on origin. The script completes its read-only Git and GitHub
     preflight checks before creating a local release/<version>
     branch at main, a commit setting the frontend application version and npm
     lockfile to the release version, and the remote branch on origin. After a
@@ -26,7 +26,7 @@
 
 .PARAMETER Version
     A stable semantic version in MAJOR.MINOR.PATCH form, or the major, minor, or
-    patch segment to increment from the highest existing release branch.
+    patch segment to increment from the highest existing release branch or stable tag on origin.
 
 .PARAMETER Force
     Allows release preparation to continue with uncommitted changes checked out
@@ -230,14 +230,21 @@ function Get-PreviousReleaseVersion {
     param()
 
     $previousVersion = $null
-    foreach ($branchName in Get-KnownReleaseBranchNames) {
-        $branchVersion = $branchName -replace '^release/', ''
-        if (-not (Test-StableVersion -Version $branchVersion)) {
+    $branchVersions = Get-KnownReleaseBranchNames | ForEach-Object { $_ -replace '^release/', '' }
+    $remoteTags = Invoke-Git -Arguments @('ls-remote', '--tags', '--refs', 'origin')
+    $tagVersions = foreach ($remoteTag in $remoteTags.Output) {
+        if ($remoteTag -match '^[0-9a-fA-F]+\s+refs/tags/(?<version>.+)$') {
+            $Matches['version']
+        }
+    }
+
+    foreach ($candidateVersion in (@($branchVersions) + @($tagVersions))) {
+        if (-not (Test-StableVersion -Version $candidateVersion)) {
             continue
         }
 
-        if ($null -eq $previousVersion -or (Compare-StableVersions -Left $branchVersion -Right $previousVersion) -gt 0) {
-            $previousVersion = $branchVersion
+        if ($null -eq $previousVersion -or (Compare-StableVersions -Left $candidateVersion -Right $previousVersion) -gt 0) {
+            $previousVersion = $candidateVersion
         }
     }
 
@@ -310,7 +317,7 @@ function Resolve-ReleaseVersion {
 
     $null = Get-StableVersionParts -Version $RequestedVersion
     if (-not [string]::IsNullOrWhiteSpace($PreviousVersion) -and (Compare-StableVersions -Left $RequestedVersion -Right $PreviousVersion) -le 0) {
-        throw "Version '$RequestedVersion' must be greater than the highest existing release branch version '$PreviousVersion'."
+        throw "Version '$RequestedVersion' must be greater than the highest existing release branch or remote tag version '$PreviousVersion'."
     }
 
     return [pscustomobject]@{

@@ -79,9 +79,13 @@ $Resumed = & ./.github/skills/create-issue-branch/scripts/New-IssueBranch.ps1 -I
 
 ## Outputs
 
+- Automatic routing excludes an `origin/release/<version>` branch when GitHub
+	has published a stable release tagged `<version>`. Drafts and prereleases do
+	not exclude it. Pass an explicit `-Base` for a deliberate backport.
 - `Resolved`: proposal ready for prerequisite checks and creation.
 - `BaseSelectionRequired`: ask the user to select from `Candidates`, then rerun
-	with `Base`; no release creation or fallback is authorized.
+	with `Base`. If the list is empty, report that there is no active release.
+	No release creation or fallback is authorized.
 - `Preview`: `Create -WhatIf` made no branch change.
 - `Created` or `Resumed`: verified `Context`, `Issue`, `Source`, `Base`, `BaseSha`,
 	and `Routing` evidence for [implementation](../implement-issue/SKILL.md).

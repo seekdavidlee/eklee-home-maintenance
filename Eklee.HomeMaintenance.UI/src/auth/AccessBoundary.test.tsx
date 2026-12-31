@@ -137,7 +137,7 @@ describe('shared access boundary', () => {
       .mockImplementationOnce(() => new Promise<typeof access>(resolve => { verifyAccess = resolve; }));
     api.listReminders.mockResolvedValue([]);
     const user = userEvent.setup();
-    render(<TestProviders api={api}><SessionContext.Provider value={session}><AccessBoundary><AccessGate api={api}><ActivityReminders activityId={1} /></AccessGate></AccessBoundary></SessionContext.Provider></TestProviders>);
+    render(<TestProviders api={api}><SessionContext.Provider value={session}><AccessBoundary><AccessGate api={api}><ActivityReminders activityId={1} paused={false} /></AccessGate></AccessBoundary></SessionContext.Provider></TestProviders>);
     await user.click(await screen.findByRole('button', { name: 'Add reminder' }));
     const days = screen.getByRole('spinbutton', { name: 'Days before due date' });
     await user.clear(days);
